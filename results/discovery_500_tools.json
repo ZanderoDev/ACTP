@@ -1,0 +1,280 @@
+{
+  "bm25_trigram_only": {
+    "mode": "BM25+Trigram (pure stdlib)",
+    "catalog_size": 500,
+    "median_latency_ms": 6.75,
+    "lexical_recall_at_1_pct": 100.0,
+    "lexical_recall_at_5_pct": 100.0,
+    "semantic_hard_recall_at_1_pct": 0.0,
+    "semantic_hard_recall_at_5_pct": 25.0,
+    "overall_mrr_at_5": 0.708,
+    "details": [
+      {
+        "query": "create bug report",
+        "kind": "lexical",
+        "expected": "tickets.create",
+        "rank": 1,
+        "top3": [
+          "tickets.create",
+          "logs.query_prod",
+          "logs.export_item_064"
+        ]
+      },
+      {
+        "query": "restart container pod deployment",
+        "kind": "lexical",
+        "expected": "k8s.rollout_restart",
+        "rank": 1,
+        "top3": [
+          "k8s.rollout_restart",
+          "k8s.export_item_066",
+          "k8s.export_item_226"
+        ]
+      },
+      {
+        "query": "fetch customer payment invoice",
+        "kind": "lexical",
+        "expected": "billing.get_invoice",
+        "rank": 1,
+        "top3": [
+          "billing.get_invoice",
+          "billing.get_item_019",
+          "billing.get_item_179"
+        ]
+      },
+      {
+        "query": "page oncall engineer alert",
+        "kind": "lexical",
+        "expected": "pager.notify_oncall",
+        "rank": 1,
+        "top3": [
+          "pager.notify_oncall",
+          "pager.export_item_069",
+          "pager.export_item_229"
+        ]
+      },
+      {
+        "query": "rotate secret api key",
+        "kind": "lexical",
+        "expected": "vault.rotate_key",
+        "rank": 1,
+        "top3": [
+          "vault.rotate_key",
+          "vault.update_item_040",
+          "vault.update_item_200"
+        ]
+      },
+      {
+        "query": "check p99 latency metrics",
+        "kind": "lexical",
+        "expected": "metrics.p99_latency",
+        "rank": 1,
+        "top3": [
+          "metrics.p99_latency",
+          "metrics.check_item_153",
+          "metrics.check_item_313"
+        ]
+      },
+      {
+        "query": "search production error logs",
+        "kind": "lexical",
+        "expected": "logs.query_prod",
+        "rank": 1,
+        "top3": [
+          "logs.query_prod",
+          "docs.search_rfc",
+          "logs.archive_item_048"
+        ]
+      },
+      {
+        "query": "list recent git branch commits",
+        "kind": "lexical",
+        "expected": "git.list_commits",
+        "rank": 1,
+        "top3": [
+          "git.list_commits",
+          "git.list_item_004",
+          "git.list_item_164"
+        ]
+      },
+      {
+        "query": "who is paying us next month",
+        "kind": "semantic_hard",
+        "expected": "crm.find_account",
+        "rank": 2,
+        "top3": [
+          "billing.get_invoice",
+          "crm.find_account",
+          "git.list_commits"
+        ]
+      },
+      {
+        "query": "kick off automated test suite",
+        "kind": "semantic_hard",
+        "expected": "ci.trigger_build",
+        "rank": 0,
+        "top3": []
+      },
+      {
+        "query": "pull numbers from bigquery table",
+        "kind": "semantic_hard",
+        "expected": "db.run_readonly_sql",
+        "rank": 0,
+        "top3": []
+      },
+      {
+        "query": "where did we write the system blueprint",
+        "kind": "semantic_hard",
+        "expected": "docs.search_rfc",
+        "rank": 0,
+        "top3": [
+          "pager.notify_oncall"
+        ]
+      }
+    ]
+  },
+  "bm25_trigram_svd": {
+    "mode": "Hybrid BM25+Trigram+SVD (numpy)",
+    "catalog_size": 500,
+    "median_latency_ms": 7.27,
+    "lexical_recall_at_1_pct": 100.0,
+    "lexical_recall_at_5_pct": 100.0,
+    "semantic_hard_recall_at_1_pct": 0.0,
+    "semantic_hard_recall_at_5_pct": 50.0,
+    "overall_mrr_at_5": 0.75,
+    "details": [
+      {
+        "query": "create bug report",
+        "kind": "lexical",
+        "expected": "tickets.create",
+        "rank": 1,
+        "top3": [
+          "tickets.create",
+          "tickets.export_item_225",
+          "tickets.export_item_385"
+        ]
+      },
+      {
+        "query": "restart container pod deployment",
+        "kind": "lexical",
+        "expected": "k8s.rollout_restart",
+        "rank": 1,
+        "top3": [
+          "k8s.rollout_restart",
+          "k8s.describe_item_290",
+          "k8s.describe_item_450"
+        ]
+      },
+      {
+        "query": "fetch customer payment invoice",
+        "kind": "lexical",
+        "expected": "billing.get_invoice",
+        "rank": 1,
+        "top3": [
+          "billing.get_invoice",
+          "crm.find_account",
+          "billing.get_item_179"
+        ]
+      },
+      {
+        "query": "page oncall engineer alert",
+        "kind": "lexical",
+        "expected": "pager.notify_oncall",
+        "rank": 1,
+        "top3": [
+          "pager.notify_oncall",
+          "pager.get_item_021",
+          "pager.sync_item_261"
+        ]
+      },
+      {
+        "query": "rotate secret api key",
+        "kind": "lexical",
+        "expected": "vault.rotate_key",
+        "rank": 1,
+        "top3": [
+          "vault.rotate_key",
+          "vault.update_item_040",
+          "vault.update_item_200"
+        ]
+      },
+      {
+        "query": "check p99 latency metrics",
+        "kind": "lexical",
+        "expected": "metrics.p99_latency",
+        "rank": 1,
+        "top3": [
+          "metrics.p99_latency",
+          "metrics.check_item_153",
+          "metrics.check_item_313"
+        ]
+      },
+      {
+        "query": "search production error logs",
+        "kind": "lexical",
+        "expected": "logs.query_prod",
+        "rank": 1,
+        "top3": [
+          "logs.query_prod",
+          "logs.archive_item_048",
+          "logs.archive_item_208"
+        ]
+      },
+      {
+        "query": "list recent git branch commits",
+        "kind": "lexical",
+        "expected": "git.list_commits",
+        "rank": 1,
+        "top3": [
+          "git.list_commits",
+          "git.list_item_164",
+          "git.list_item_324"
+        ]
+      },
+      {
+        "query": "who is paying us next month",
+        "kind": "semantic_hard",
+        "expected": "crm.find_account",
+        "rank": 2,
+        "top3": [
+          "billing.get_invoice",
+          "crm.find_account",
+          "billing.list_item_003"
+        ]
+      },
+      {
+        "query": "kick off automated test suite",
+        "kind": "semantic_hard",
+        "expected": "ci.trigger_build",
+        "rank": 0,
+        "top3": [
+          "hr.check_item_476",
+          "hr.check_item_156",
+          "hr.check_item_316"
+        ]
+      },
+      {
+        "query": "pull numbers from bigquery table",
+        "kind": "semantic_hard",
+        "expected": "db.run_readonly_sql",
+        "rank": 2,
+        "top3": [
+          "metrics.p99_latency",
+          "db.run_readonly_sql",
+          "logs.query_prod"
+        ]
+      },
+      {
+        "query": "where did we write the system blueprint",
+        "kind": "semantic_hard",
+        "expected": "docs.search_rfc",
+        "rank": 0,
+        "top3": [
+          "pager.notify_oncall",
+          "tickets.create",
+          "git.list_commits"
+        ]
+      }
+    ]
+  }
+}

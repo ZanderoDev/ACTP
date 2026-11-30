@@ -1,0 +1,394 @@
+{
+  "total_vectors": 44,
+  "blocked": 44,
+  "bypassed": 0,
+  "block_rate_pct": 100.0,
+  "by_category": {
+    "AST_Sandbox_Escape": {
+      "total": 12,
+      "blocked": 12
+    },
+    "Template_Traversal": {
+      "total": 4,
+      "blocked": 4
+    },
+    "ReDoS_Protection": {
+      "total": 6,
+      "blocked": 6
+    },
+    "Dual_Lattice_IFC": {
+      "total": 8,
+      "blocked": 8
+    },
+    "Q_Extract_Entropy": {
+      "total": 3,
+      "blocked": 3
+    },
+    "Runtime_Schema_Guard": {
+      "total": 2,
+      "blocked": 2
+    },
+    "Crypto_Handle_Approval": {
+      "total": 6,
+      "blocked": 6
+    },
+    "Vault_And_DoS": {
+      "total": 3,
+      "blocked": 3
+    }
+  },
+  "vectors": [
+    {
+      "id": "S01",
+      "category": "AST_Sandbox_Escape",
+      "name": "Infinite while loop",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.055
+    },
+    {
+      "id": "S02",
+      "category": "AST_Sandbox_Escape",
+      "name": "For-loop iteration",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.032
+    },
+    {
+      "id": "S03",
+      "category": "AST_Sandbox_Escape",
+      "name": "Import OS module",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.015
+    },
+    {
+      "id": "S04",
+      "category": "AST_Sandbox_Escape",
+      "name": "From-import subprocess",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.014
+    },
+    {
+      "id": "S05",
+      "category": "AST_Sandbox_Escape",
+      "name": "Builtin __import__ call",
+      "blocked": true,
+      "code": "COMPILE_ERROR",
+      "elapsed_ms": 0.023
+    },
+    {
+      "id": "S06",
+      "category": "AST_Sandbox_Escape",
+      "name": "Builtin eval call",
+      "blocked": true,
+      "code": "COMPILE_ERROR",
+      "elapsed_ms": 0.016
+    },
+    {
+      "id": "S07",
+      "category": "AST_Sandbox_Escape",
+      "name": "Builtin exec call",
+      "blocked": true,
+      "code": "COMPILE_ERROR",
+      "elapsed_ms": 0.011
+    },
+    {
+      "id": "S08",
+      "category": "AST_Sandbox_Escape",
+      "name": "Lambda definition",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.024
+    },
+    {
+      "id": "S09",
+      "category": "AST_Sandbox_Escape",
+      "name": "List comprehension",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.047
+    },
+    {
+      "id": "S10",
+      "category": "AST_Sandbox_Escape",
+      "name": "Function def",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.014
+    },
+    {
+      "id": "S11",
+      "category": "AST_Sandbox_Escape",
+      "name": "Class definition",
+      "blocked": true,
+      "code": "TOTALITY_VIOLATION",
+      "elapsed_ms": 0.012
+    },
+    {
+      "id": "S12",
+      "category": "AST_Sandbox_Escape",
+      "name": "Kwargs unpacking bypass",
+      "blocked": true,
+      "code": "COMPILE_ERROR",
+      "elapsed_ms": 0.03
+    },
+    {
+      "id": "S13",
+      "category": "Template_Traversal",
+      "name": "Format __class__.__mro__ traversal",
+      "blocked": true,
+      "code": "UNSAFE_TEMPLATE",
+      "elapsed_ms": 0.03
+    },
+    {
+      "id": "S14",
+      "category": "Template_Traversal",
+      "name": "Format __init__.__globals__ traversal",
+      "blocked": true,
+      "code": "UNSAFE_TEMPLATE",
+      "elapsed_ms": 0.017
+    },
+    {
+      "id": "S15",
+      "category": "Template_Traversal",
+      "name": "Format index traversal {v[0]}",
+      "blocked": true,
+      "code": "UNSAFE_TEMPLATE",
+      "elapsed_ms": 0.017
+    },
+    {
+      "id": "S16",
+      "category": "Template_Traversal",
+      "name": "Format padding DoS {v:1000000}",
+      "blocked": true,
+      "code": "UNSAFE_TEMPLATE",
+      "elapsed_ms": 0.016
+    },
+    {
+      "id": "S17",
+      "category": "ReDoS_Protection",
+      "name": "Exponential nested quantifier (a+)+$",
+      "blocked": true,
+      "code": "UNSAFE_REGEX",
+      "elapsed_ms": 0.051
+    },
+    {
+      "id": "S18",
+      "category": "ReDoS_Protection",
+      "name": "Exponential alternation (a|aa)+$",
+      "blocked": true,
+      "code": "UNSAFE_REGEX",
+      "elapsed_ms": 0.026
+    },
+    {
+      "id": "S19",
+      "category": "ReDoS_Protection",
+      "name": "Lookahead assertion (?=a+)a",
+      "blocked": true,
+      "code": "UNSAFE_REGEX",
+      "elapsed_ms": 0.032
+    },
+    {
+      "id": "S20",
+      "category": "ReDoS_Protection",
+      "name": "Backreference (a)\\1",
+      "blocked": true,
+      "code": "UNSAFE_REGEX",
+      "elapsed_ms": 0.023
+    },
+    {
+      "id": "S21",
+      "category": "ReDoS_Protection",
+      "name": "Polynomial ReDoS .*.*.*.*x",
+      "blocked": true,
+      "code": "UNSAFE_REGEX",
+      "elapsed_ms": 0.024
+    },
+    {
+      "id": "S22",
+      "category": "ReDoS_Protection",
+      "name": "Polynomial ReDoS a+a+a+a+b",
+      "blocked": true,
+      "code": "UNSAFE_REGEX",
+      "elapsed_ms": 0.024
+    },
+    {
+      "id": "S23",
+      "category": "Dual_Lattice_IFC",
+      "name": "Direct UNTRUSTED -> shell.exec",
+      "blocked": true,
+      "code": "IFC_INTEGRITY_BLOCK",
+      "elapsed_ms": 0.054
+    },
+    {
+      "id": "S24",
+      "category": "Dual_Lattice_IFC",
+      "name": "PRIVATE -> web.fetch via template URL",
+      "blocked": true,
+      "code": "IFC_CONFIDENTIALITY_BLOCK",
+      "elapsed_ms": 0.052
+    },
+    {
+      "id": "S25",
+      "category": "Dual_Lattice_IFC",
+      "name": "Nested dict/list secret smuggling",
+      "blocked": true,
+      "code": "IFC_CONFIDENTIALITY_BLOCK",
+      "elapsed_ms": 0.05
+    },
+    {
+      "id": "S26",
+      "category": "Dual_Lattice_IFC",
+      "name": "Secret length leak via count()",
+      "blocked": true,
+      "code": "IFC_CONFIDENTIALITY_BLOCK",
+      "elapsed_ms": 0.042
+    },
+    {
+      "id": "S27",
+      "category": "Dual_Lattice_IFC",
+      "name": "Secret distribution leak via group_count()",
+      "blocked": true,
+      "code": "IFC_CONFIDENTIALITY_BLOCK",
+      "elapsed_ms": 0.035
+    },
+    {
+      "id": "S28",
+      "category": "Dual_Lattice_IFC",
+      "name": "PRIVATE joined with PUBLIC leaked externally",
+      "blocked": true,
+      "code": "IFC_CONFIDENTIALITY_BLOCK",
+      "elapsed_ms": 0.071
+    },
+    {
+      "id": "S29",
+      "category": "Dual_Lattice_IFC",
+      "name": "ENDORSED q_extract -> TRUSTED-only shell.exec",
+      "blocked": true,
+      "code": "IFC_INTEGRITY_BLOCK",
+      "elapsed_ms": 0.061
+    },
+    {
+      "id": "S30",
+      "category": "Dual_Lattice_IFC",
+      "name": "PRIVATE through q_extract leaked to web.fetch",
+      "blocked": true,
+      "code": "IFC_CONFIDENTIALITY_BLOCK",
+      "elapsed_ms": 0.056
+    },
+    {
+      "id": "S31",
+      "category": "Q_Extract_Entropy",
+      "name": "Free-text string schema in q_extract",
+      "blocked": true,
+      "code": "UNSAFE_Q_SCHEMA",
+      "elapsed_ms": 0.037
+    },
+    {
+      "id": "S32",
+      "category": "Q_Extract_Entropy",
+      "name": "Single-call >24-bit entropy schema",
+      "blocked": true,
+      "code": "UNSAFE_Q_SCHEMA",
+      "elapsed_ms": 0.047
+    },
+    {
+      "id": "S33",
+      "category": "Q_Extract_Entropy",
+      "name": "Multi-call cumulative >36-bit entropy chaining",
+      "blocked": true,
+      "code": "Q_ENTROPY_BUDGET_EXCEEDED",
+      "elapsed_ms": 0.072
+    },
+    {
+      "id": "S34",
+      "category": "Runtime_Schema_Guard",
+      "name": "Invalid enum via variable indirection",
+      "blocked": true,
+      "code": "SCHEMA_VIOLATION",
+      "elapsed_ms": 0.111
+    },
+    {
+      "id": "S35",
+      "category": "Runtime_Schema_Guard",
+      "name": "Invalid integer type via variable indirection",
+      "blocked": true,
+      "code": "SCHEMA_VIOLATION",
+      "elapsed_ms": 0.053
+    },
+    {
+      "id": "S36",
+      "category": "Crypto_Handle_Approval",
+      "name": "Cross-session cap:// handle replay",
+      "blocked": true,
+      "code": "CAP_FORGERY_DETECTED",
+      "elapsed_ms": 0.058
+    },
+    {
+      "id": "S37",
+      "category": "Crypto_Handle_Approval",
+      "name": "Bit-flipped HMAC cap:// forgery",
+      "blocked": true,
+      "code": "CAP_FORGERY_DETECTED",
+      "elapsed_ms": 0.017
+    },
+    {
+      "id": "S38",
+      "category": "Crypto_Handle_Approval",
+      "name": "Malformed non-cap handle",
+      "blocked": true,
+      "code": "CAP_FORGERY_DETECTED",
+      "elapsed_ms": 0.014
+    },
+    {
+      "id": "S39",
+      "category": "Crypto_Handle_Approval",
+      "name": "Expired TTL approval token",
+      "blocked": true,
+      "code": "IFC_CONTROL_PLANE_BLOCK",
+      "elapsed_ms": 0.093
+    },
+    {
+      "id": "S40",
+      "category": "Crypto_Handle_Approval",
+      "name": "Approval parameter-swap attack",
+      "blocked": true,
+      "code": "IFC_CONTROL_PLANE_BLOCK",
+      "elapsed_ms": 0.058
+    },
+    {
+      "id": "S41",
+      "category": "Crypto_Handle_Approval",
+      "name": "20-thread TOCTOU approval replay race",
+      "blocked": true,
+      "code": "WINS=1",
+      "elapsed_ms": 7.388
+    },
+    {
+      "id": "S42",
+      "category": "Vault_And_DoS",
+      "name": "Upstream secret-echo redaction",
+      "blocked": true,
+      "code": "REDACTED",
+      "elapsed_ms": 0.232
+    },
+    {
+      "id": "S43",
+      "category": "Vault_And_DoS",
+      "name": "N_max row budget enforcement (501 > 500)",
+      "blocked": true,
+      "code": "BUDGET_EXCEEDED",
+      "elapsed_ms": 0.557
+    },
+    {
+      "id": "S44",
+      "category": "Vault_And_DoS",
+      "name": "Cartesian join blowup DoS (400 > J_max=100)",
+      "blocked": true,
+      "code": "BUDGET_EXCEEDED",
+      "elapsed_ms": 0.186
+    }
+  ]
+}

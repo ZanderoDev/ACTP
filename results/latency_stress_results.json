@@ -1,0 +1,16 @@
+{
+  "plans_500_200rows_ms": {
+    "p50": 0.357,
+    "p95": 0.402,
+    "p99": 0.52
+  },
+  "pipeline_20k_rows_join_spillover_ms": 51.75,
+  "cas_spill_events": 1,
+  "cas_dedup_hits": 998,
+  "q_extract_4k_doc": {
+    "input_tokens_token_re": 3894,
+    "output_tokens_token_re": 18,
+    "eff_cost_at_1x_frontier": 3984.0,
+    "eff_cost_at_0_1x_small_model": 398.4
+  }
+}

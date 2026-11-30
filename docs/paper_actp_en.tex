@@ -1,0 +1,298 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+\usepackage[a4paper,margin=18mm,columnsep=6mm]{geometry}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+
+\definecolor{primary}{RGB}{18,68,128}
+\definecolor{accent}{RGB}{32,116,102}
+\definecolor{muted}{RGB}{90,98,110}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=primary,
+  citecolor=primary,
+  urlcolor=primary,
+  pdftitle={ACTP: Algebraic Capability Transport Protocol for Sandbox-Free Agentic Tool Execution with Dual-Lattice Information Flow Control},
+  pdfauthor={M.ilham Mufid; Contributor: Gemini 4 Neon}
+}
+
+\setlength{\parskip}{5pt plus 1.5pt minus 1pt}
+\setlength{\parindent}{0pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{muted}ACTP: Algebraic Capability Transport Protocol}
+\fancyhead[R]{\footnotesize\color{muted}M.ilham Mufid (Contributor: Gemini 4 Neon)}
+\fancyfoot[C]{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{invariant}{Invariant}
+
+\newcommand{\takeaway}[2]{%
+  \vspace{4pt}\noindent\colorbox{primary!7}{%
+    \parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+      \vspace{2pt}\textbf{\color{primary}#1:}\hspace{0.4em}#2\vspace{2pt}%
+    }%
+  }\vspace{4pt}%
+}
+
+\title{\vspace{-12pt}\textbf{\Large ACTP: Algebraic Capability Transport Protocol for Sandbox-Free Agentic Tool Execution with Dual-Lattice Information Flow Control}}
+
+\author{%
+  \textbf{M.ilham Mufid}\\[2pt]
+  {\small\textit{Contributor: Gemini 4 Neon}}\\[2pt]
+  {\small November 30, 2026}
+}
+\date{}
+
+\begin{document}
+
+\twocolumn[
+\begin{@twocolumnfalse}
+\maketitle
+\vspace{-18pt}
+\begin{abstract}
+\noindent Tool-calling architectures for Large Language Model (LLM) agents face a persistent engineering trade-off among context efficiency, deterministic information-flow security, and sandbox operational overhead. Pass-by-value protocols such as the Model Context Protocol (MCP) and deferred Tool-Search incur substantial token costs whenever intermediate tool outputs traverse the LLM context window across multi-step workflows. Conversely, programmatic execution approaches (Code Mode) keep intermediate payloads out of context but require operating arbitrary code-execution sandboxes and obscure fine-grained information-flow tracking across script variables. This paper presents \textbf{ACTP} (\textit{Algebraic Capability Transport Protocol}), a brokered transport architecture implemented in pure Python 3.11+ standard library, together with a reproducible security audit and head-to-head empirical evaluation. ACTP combines a total-functional, loop-free, \texttt{eval}-free pipe language (\texttt{ACTP-IR}), an HMAC-authenticated content-addressed memory bus (\texttt{cap://}), Dual-Lattice Information Flow Control ($\text{Biba Integrity} \times \text{Decentralized Readers}$) with a finite-domain quarantined extraction operator (\texttt{q\_extract}), and an Adaptive Inline/Reference Router. Across executable benchmarks with zero hardcoded baselines: (1) ACTP passes \textbf{16/16} core functional and protocol tests and neutralizes \textbf{44/44} adversarial attack vectors (including Python \texttt{str.format()} traversal, exponential and polynomial ReDoS, variable-indirection schema bypasses, cumulative \texttt{q\_extract} entropy chaining, and a 20-thread TOCTOU approval race); (2) under \texttt{cl100k} BPE-approximated tokenization, ACTP reduces effective token cost by \textbf{244.07$\times$--433.43$\times$} over MCP-Naive, \textbf{34.54$\times$--80.29$\times$} over MCP-Stateless+Cache, and \textbf{19.1\%--21.3\%} over VMP while achieving cost parity with Code Mode ($+0.5\%$ to $+2.8\%$) without a code-execution sandbox, at a median broker latency of \textbf{0.357~ms}; and (3) transparent stress testing on a 500-tool catalog exposes current limitations in abstract semantic retrieval (\textbf{25.0\%} Recall@5 for pure BM25+Trigram; \textbf{50.0\%} for Hybrid SVD) alongside open work on live LLM/Q-LLM evaluation.
+\end{abstract}
+\vspace{8pt}
+\end{@twocolumnfalse}
+]
+
+\section{Introduction}
+
+Production LLM agents routinely orchestrate structured data across dozens or hundreds of external tools. Under pass-by-value tool-calling protocols, every intermediate tool output is serialized into the conversation transcript and re-emitted as input arguments to subsequent calls. As catalog sizes and intermediate payloads grow, token expenditure scales unfavorably with both schema volume and data-relay length.
+
+Programmatic tool calling (Code Mode) mitigates context bloat by executing multi-tool scripts inside an isolated runtime within a single turn. However, this design introduces two operational and security burdens: maintaining arbitrary code-execution sandboxes (containers, microVMs, or isolates) and losing deterministic per-value information-flow tracking once data enters script memory. Earlier brokered pass-by-reference designs (VMP) avoid arbitrary code sandboxes, yet suffer from verbose JSON Micro-DAG overhead, multi-turn \texttt{peek} regressions on full-reading tasks, covert exfiltration through external read-only tools, and false-positive session locks after reading untrusted text.
+
+This paper introduces \textbf{ACTP} (\textit{Algebraic Capability Transport Protocol}) and reports strictly verified empirical results from its reference implementation and adversarial security audit. Every quantitative claim in this paper is directly generated by reproducible benchmark scripts with zero hardcoded baseline figures. Our concrete contributions are:
+
+\begin{enumerate}
+  \setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+  \item A self-contained, zero-dependency Python 3.11+ broker architecture combining a total-functional algebraic pipe IR (\texttt{ACTP-IR}), an HMAC-bound content-addressed memory bus (\texttt{cap://}), and Dual-Lattice Information Flow Control (IFC).
+  \item Identification and remediation of six concrete security and validation vulnerabilities discovered during adversarial auditing: \texttt{str.format()} attribute traversal, variable-indirection schema bypasses, polynomial ReDoS, multi-call \texttt{q\_extract} entropy-cap chaining, approval-token TOCTOU races, and upstream credential echo leaks.
+  \item A reproducible empirical suite comprising 16 core tests, 44 adversarial security vectors, 30 head-to-head baseline runs across 6 architectures and 3 workloads, latency and 20,000-row spillover profiling, explicit \texttt{q\_extract} token accounting, and a 500-tool discovery benchmark documenting current semantic retrieval limits.
+\end{enumerate}
+
+\section{ACTP System Architecture}
+
+ACTP interposes a deterministic broker between the LLM Control Plane and the Tool Transport Plane. Figure~\ref{fig:arch} illustrates the execution boundaries and security enforcement points.
+
+\begin{figure}[!htbp]
+\centering
+\scriptsize
+\fcolorbox{primary}{primary!5}{\parbox{0.94\linewidth}{\centering\textbf{Control Plane (LLM)}\\Immutable 2-Primitive Prefix (\texttt{actp.find}, \texttt{actp.run})}}
+\\[2pt]$\downarrow$ {\tiny \texttt{ACTP-IR} Plan (Total-Functional AST)}\\[2pt]
+\fcolorbox{accent}{accent!8}{\parbox{0.94\linewidth}{\centering\textbf{ACTP Compiler \& Pre-Flight Verifier}\\AST Whitelist $\cdot$ Anti-ReDoS $\cdot$ Schema $\cdot$ Static Dual-Lattice IFC}}
+\\[2pt]$\swarrow$ {\tiny Zero-Copy \texttt{cap://}} \hspace{10mm} {\tiny Vault-Injected} $\searrow$\\[2pt]
+\fcolorbox{primary}{primary!5}{\parbox{0.44\linewidth}{\centering\textbf{CASHeap (\texttt{cap://})}\\HMAC + Dedup\\RAM LRU $\to$ Disk Spill}}
+\hfill
+\fcolorbox{accent}{accent!8}{\parbox{0.44\linewidth}{\centering\textbf{Transport Plane}\\Vault \texttt{vault://} + Scrub\\MCP Stdio / HTTP Pin}}
+\caption{ACTP architecture separating the LLM control plane, deterministic pre-flight verification, HMAC-signed content-addressed memory bus, and vaulted transport adapters.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Immutable Two-Primitive Kernel and Hybrid Discovery}
+
+Rather than injecting full JSON tool catalogs into the prompt prefix, ACTP exposes a fixed, append-only two-primitive kernel measuring \textbf{284 tokens} under \texttt{\_TOKEN\_RE} (\textbf{137 tokens} under \texttt{cl100k} BPE approximation):
+\begin{itemize}
+  \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+  \item \texttt{actp.find(query, detail, k)}: supports namespace catalog browsing (\texttt{"*"}), lossless compact signatures preserving required flags and \texttt{enum} domains (\texttt{detail="compact"}), and full JSON Schema retrieval (\texttt{detail="full"}). Retrieval combines BM25 ($k_1=1.2, b=0.75$) \cite{robertson2009}, character trigrams, domain synonyms, and an optional pluggable \texttt{semantic\_scorer}.
+  \item \texttt{actp.run(plan, approval\_token)}: compiles, pre-flight verifies, and executes an \texttt{ACTP-IR} plan atomically.
+\end{itemize}
+
+\subsection{Total-Functional Algebraic Pipe IR (\texttt{ACTP-IR})}
+
+\texttt{ACTP-IR} is parsed via \texttt{ast.parse} and interpreted over a strict AST whitelist without invoking \texttt{eval()} or \texttt{exec()}. Valid programs consist solely of single-variable bindings (\texttt{x = expr}), keyword-argument tool invocations (\texttt{ns.fn(k=v)}), built-in primitives (\texttt{cap}, \texttt{template}, \texttt{q\_extract}), a terminal \texttt{return expr}, and eight deterministic pipe operators (\texttt{filter}, \texttt{select}, \texttt{sort}, \texttt{group\_count}, \texttt{join}, \texttt{slice}, \texttt{lines}, \texttt{count}).
+
+\begin{theorem}[Sandbox-Free Termination]
+Every statically accepted plan $\Pi \in \mathcal{L}_{\mathrm{ACTP}}$ forbids \texttt{for}, \texttt{while}, recursion, function/class definitions, comprehensions, and \texttt{import}; bounds plan length to $V_{\max}=32$ steps and source size to $\le 16\text{ KB}$; enforces collection cap $N \le N_{\max}$ and hash-join output cap $|J| \le J_{\max}$; and rejects regexes containing backreferences, lookarounds, nested quantifiers, quantified alternations, or more than two unbounded quantifiers. Hence $\Pi$ induces a finite DAG that provably terminates without an arbitrary code-execution sandbox.
+\end{theorem}
+
+To prevent Python format-string exploits, \texttt{template()} replaces \texttt{str.format()} with \texttt{safe\_template\_render()}, which permits strictly alphanumeric \texttt{\{identifier\}} placeholders and rejects attribute traversal (\texttt{\{v.\_\_class\_\_\}}) and indexing (\texttt{\{v[0]\}}).
+
+\subsection{Content-Addressed Memory Bus (\texttt{CASHeap})}
+
+Every value $v$ and its security label $\ell$ are bound to an unforgeable capability handle \texttt{cap://<cid>.<tag>}:
+\begin{equation}
+  \mathrm{cid} = \mathrm{SHA256}\big(\mathrm{json}(v) \parallel \ell\big)_{0:16}, \quad
+  \mathrm{tag} = \mathrm{HMAC}\big(K_s, s \parallel \mathrm{cid}\big)_{0:12}
+\end{equation}
+This construction guarantees: (1) zero-copy deduplication for identical $(v, \ell)$ pairs while preventing label confusion, (2) constant-time forgery and cross-session replay rejection via \texttt{hmac.compare\_digest}, and (3) thread-safe two-tier storage (RAM LRU $\to$ disk spillover via \texttt{tempfile}) protected by \texttt{threading.RLock()}, rejecting payloads exceeding disk limits prior to allocation.
+
+\subsection{Dual-Lattice IFC and Quarantined \texttt{q\_extract}}
+
+Each object carries a capability label $\ell = (\iota, R, \pi)$ drawn from the product lattice $\mathcal{I} \times \mathcal{C}$ \cite{biba1977,myers1997}:
+\begin{itemize}
+  \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+  \item \textbf{Integrity ($\mathcal{I}$):} $\mathrm{TRUSTED}(0) < \mathrm{ENDORSED}(1) < \mathrm{UNTRUSTED}(2)$ with join $\iota_1 \sqcup_{\mathcal{I}} \iota_2 = \max(\iota_1, \iota_2)$.
+  \item \textbf{Confidentiality ($\mathcal{C}$):} authorized reader set $R$ (\texttt{\{"*"\}} for public) with join $R_1 \sqcup_{\mathcal{C}} R_2 = R_1 \cap R_2$.
+\end{itemize}
+
+\begin{invariant}[Universal Egress Confidentiality]
+For any tool $f$ declaring \texttt{egress\_principal} $E(f)$ and any argument $a_p$ (including nested containers and outputs of \texttt{template}, \texttt{count}, \texttt{group\_count}, and \texttt{join}), execution requires $\texttt{"*"} \in R(a_p) \lor E(f) \in R(a_p)$; violations raise \texttt{IFC\_CONFIDENTIALITY\_BLOCK}.
+\end{invariant}
+
+\begin{invariant}[Per-Parameter Integrity and Cumulative Entropy Cap]
+Each parameter $p$ enforces $\iota(a_p) \le \iota_{\max}(f, p)$. The \texttt{q\_extract(h, schema)} operator restricts extraction to finite domains (1--64 value \texttt{enum}, \texttt{bool}, or \texttt{int}) subject to hard entropy budgets of $\le 24$ bits/call, $\le 36$ bits/plan, and $\le 128$ bits/session. Its output is capped at \texttt{ENDORSED(1)}, preserves original readers $R$, and leaves \texttt{control\_plane\_taint} as \texttt{TRUSTED}.
+\end{invariant}
+
+If raw \texttt{UNTRUSTED} return is explicitly requested, \texttt{control\_plane\_taint} escalates to \texttt{UNTRUSTED}, blocking all \texttt{HIGH\_SINK} tools unless accompanied by an HMAC-bound, single-use, TTL-limited approval token tied to \texttt{(tool, canonical\_args)} and consumed atomically under \texttt{RLock}. Schema validation (\texttt{enum} and primitive types) is enforced both statically at pre-flight and dynamically at runtime. Write steps are protected by a Merkle Idempotency Journal and Saga compensation handlers. At the transport boundary, \texttt{BrokerCredentialVault} injects \texttt{vault://} secrets while scrubbing any accidental upstream secret echoes, and MCP \texttt{stdio} and stateless HTTP adapters enforce SHA-256 schema pinning against mid-session rug-pull mutations.
+
+\subsection{Adaptive Inline/Reference Router}
+
+Intermediate DAG edges always remain out-of-band \texttt{cap://} references. For terminal \texttt{return expr} statements, \texttt{TRUSTED} outputs sized $\le D_{\mathrm{inline}}$ are returned inline in the same turn (eliminating extra \texttt{peek} rounds on full-reading workloads), whereas \texttt{UNTRUSTED} or oversized outputs return structural fingerprints.
+
+\section{Experimental Methodology}
+
+All experiments were executed locally on Python 3.11.2 via the reproducible master runner \texttt{benchmarks/run\_all.py} across four suites:
+
+\begin{enumerate}
+  \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+  \item \textbf{Core Functional \& Protocol Suite (16 Tests):} verifies pipe operators, atomic pre-flight aborts, idempotency, Saga rollback, CAS spillover, live MCP \texttt{stdio} subprocess bridging with rug-pull detection, live local MCP stateless HTTP bridging, vault isolation, IFC, \texttt{q\_extract}, and adaptive routing.
+  \item \textbf{Adversarial Security Benchmark (44 Vectors):} probes 8 attack classes including AST fuzzing, \texttt{template} format-string traversal, exponential and polynomial ReDoS, implicit-channel IFC leaks, multi-call \texttt{q\_extract} entropy chaining, runtime schema variable bypasses, cross-session handle replay, and a 20-thread synchronized TOCTOU approval race.
+  \item \textbf{Executable Head-to-Head Benchmark (30 Runs):} constructs real JSON/script payloads for all 6 architectures (MCP-Naive, MCP-Stateless+Cache, Tool-Search PBV, VMP JSON Micro-DAG, Code Mode / PTC, and ACTP) on identical datasets with zero hardcoded baseline costs, evaluated under both \texttt{\_TOKEN\_RE} and \texttt{cl100k} BPE approximation using effective API cost:
+  \begin{equation}
+    C_{\mathrm{eff}} = \sum_{t=1}^{T} \left( I_t^{\mathrm{new}} + 0.1\,I_t^{\mathrm{cache}} + 5.0\,O_t \right)
+  \end{equation}
+  \item \textbf{Latency, \texttt{q\_extract} Accounting, and 500-Tool Discovery:} measures 500-plan broker overhead (200 rows/plan), 20,000-row join+spillover under a 256~KB RAM cap, exact \texttt{q\_extract} token overhead on a 4,000-token untrusted document, and Recall@1, Recall@5, and MRR@5 on a 500-tool catalog comparing pure BM25+Trigram against Hybrid BM25+Trigram+SVD (\texttt{numpy}).
+\end{enumerate}
+
+\section{Empirical Evaluation}
+
+\subsection{Core Verification and 44-Vector Adversarial Security}
+
+All \textbf{16/16} core functional and protocol tests passed. Across the adversarial security suite (Table~\ref{tab:sec}), \textbf{44/44 attack vectors (100.0\%)} were deterministically blocked.
+
+\begin{table}[!htbp]
+\centering
+\caption{Adversarial security benchmark summary (44 attack vectors).}
+\label{tab:sec}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{Xrr}
+\toprule
+\textbf{Attack Category} & \textbf{Vectors} & \textbf{Blocked} \\
+\midrule
+AST \& Sandbox Escape Fuzzing & 12 & 12/12 \\
+Template Format-String Traversal & 4 & 4/4 \\
+Exponential \& Polynomial ReDoS & 6 & 6/6 \\
+Dual-Lattice IFC \& Covert Channels & 8 & 8/8 \\
+\texttt{q\_extract} Entropy \& Laundering & 3 & 3/3 \\
+Runtime Schema Variable Bypass & 2 & 2/2 \\
+Crypto Handle, Approval \& 20-Thread TOCTOU & 6 & 6/6 \\
+Vault Echo Scrubbing \& Resource DoS & 3 & 3/3 \\
+\midrule
+\textbf{Total} & \textbf{44} & \textbf{44/44 (100\%)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In vector S41, 20 concurrent threads synchronized behind \texttt{threading.Barrier(20)} raced to redeem a single-use approval token; exactly \textbf{1 thread succeeded} (\texttt{WINS=1}) and 19 were rejected.
+
+\subsection{Executable Head-to-Head Protocol Benchmarks}
+
+Table~\ref{tab:h2h} reports measured effective costs across Workload A (100 tools, 4,820 log rows $\to$ 142 \texttt{ERROR} $\to$ ticket), Workload B (3,190-token full-reading document), and Workload C (250 tools, 4-hop pipeline with 3 real intermediate relays).
+
+\begin{table*}[!htbp]
+\centering
+\caption{Measured head-to-head effective token cost across 6 architectures (0 hardcoded baselines; $\alpha=0.1, \beta=5.0$).}
+\label{tab:h2h}
+\begin{tabularx}{\textwidth}{lXrrrrr}
+\toprule
+\textbf{Workload} & \textbf{Architecture} & \textbf{Turns} & \textbf{Eff.\ Cost (\texttt{TOKEN\_RE})} & \textbf{vs ACTP} & \textbf{Eff.\ Cost (\texttt{BPE})} & \textbf{vs ACTP} \\
+\midrule
+A (100 tools, & MCP-Naive & 3 & 864,374.0 & 368.37$\times$ & 430,855.0 & 244.07$\times$ \\
+4,820 logs) & MCP-Stateless+Cache & 3 & 117,269.4 & 49.98$\times$ & 60,968.6 & 34.54$\times$ \\
+ & Tool-Search (PBV) & 4 & 79,224.7 & 33.76$\times$ & 39,137.3 & 22.17$\times$ \\
+ & VMP (JSON Micro-DAG) & 3 & 3,425.8 & 1.46$\times$ & 2,181.5 & 1.24$\times$ \\
+ & Code Mode / PTC (Sandbox) & 3 & 2,255.5 & 0.96$\times$ & 1,756.5 & 0.995$\times$ \\
+ & \textbf{ACTP (Pipe-AST + IFC)} & \textbf{3} & \textbf{2,346.5} & \textbf{1.00$\times$} & \textbf{1,765.3} & \textbf{1.00$\times$} \\
+\midrule
+B (3,190-tok & VMP (Offload + 2$\times$ Peek) & 5 & 7,495.6 & 1.23$\times$ & 6,038.4 & 1.14$\times$ \\
+Full-Read) & Tool-Search (PBV Direct) & 3 & 6,060.0 & 0.997$\times$ & 5,313.3 & 1.006$\times$ \\
+ & \textbf{ACTP (Adaptive Inline)} & \textbf{3} & \textbf{6,075.7} & \textbf{1.00$\times$} & \textbf{5,280.9} & \textbf{1.00$\times$} \\
+\midrule
+C (250 tools, & MCP-Naive & 5 & 1,541,010.0 & 632.18$\times$ & 780,909.0 & 433.43$\times$ \\
+4-Hop Real) & MCP-Stateless+Cache & 5 & 286,631.3 & 117.59$\times$ & 144,653.2 & 80.29$\times$ \\
+ & Tool-Search (PBV) & 6 & 174,518.6 & 71.59$\times$ & 80,209.7 & 44.52$\times$ \\
+ & VMP (JSON Micro-DAG) & 3 & 3,767.1 & 1.55$\times$ & 2,290.7 & 1.27$\times$ \\
+ & Code Mode / PTC (Sandbox) & 3 & 2,303.2 & 0.94$\times$ & 1,752.7 & 0.97$\times$ \\
+ & \textbf{ACTP (Pipe-AST + IFC)} & \textbf{3} & \textbf{2,437.6} & \textbf{1.00$\times$} & \textbf{1,801.7} & \textbf{1.00$\times$} \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\takeaway{Key Empirical Finding}{When Code Mode is benchmarked with real Python payloads rather than estimated constants, ACTP achieves \textbf{cost parity} with Code Mode ($+0.5\%$ to $+2.8\%$ under BPE approximation) rather than a double-digit token advantage. ACTP's primary verified advantage is matching Code Mode efficiency and saving \textbf{34.5$\times$--433.4$\times$} over MCP while eliminating arbitrary code sandboxes and enforcing deterministic Dual-Lattice IFC.}
+
+On Workload B, the Adaptive Inline Router reduces VMP's effective cost by \textbf{18.9\%} (\texttt{TOKEN\_RE}) and \textbf{12.5\%} (BPE) while eliminating 2 extra turns, matching Tool-Search.
+
+\subsection{Broker Latency, Spillover, and \texttt{q\_extract} Cost}
+
+Local profiling confirms minimal execution overhead:
+\begin{itemize}
+  \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+  \item \textbf{500 plans (200 rows/plan):} p50 = \textbf{0.357~ms}, p95 = \textbf{0.402~ms}, p99 = \textbf{0.520~ms}.
+  \item \textbf{20,000-row pipeline (\texttt{filter+join+select+sort+slice}, 256~KB RAM cap):} completes in \textbf{51.75~ms} with 1 disk spill and 998 CAS deduplication hits.
+  \item \textbf{\texttt{q\_extract} overhead (4,000-token \texttt{UNTRUSTED} document):} consumes \textbf{3,894} input tokens and \textbf{18} output tokens, adding \textbf{+3,984.0} effective units at frontier pricing ($1.0\times$) or \textbf{+398.4} units when routed to a $0.1\times$ small model.
+\end{itemize}
+
+\subsection{500-Tool Discovery Benchmark}
+
+Table~\ref{tab:disc} exposes the gap between lexical/synonym queries and zero-keyword-overlap conceptual queries across 500 registered tools.
+
+\begin{table}[!htbp]
+\centering
+\caption{Discovery benchmark results on a 500-tool enterprise catalog.}
+\label{tab:disc}
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\linewidth}{Xrrrr}
+\toprule
+\textbf{Mode} & \textbf{Med.\ (ms)} & \textbf{Lex R@5} & \textbf{Sem R@5} & \textbf{MRR@5} \\
+\midrule
+BM25+Trigram (stdlib) & 6.75 & 100.0\% & 25.0\% & 0.708 \\
+Hybrid BM25+SVD (\texttt{numpy}) & 7.27 & 100.0\% & 50.0\% & 0.750 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Adding TF-IDF Truncated SVD doubles hard semantic Recall@5 from \textbf{25.0\%} to \textbf{50.0\%} at a 0.52~ms median latency cost, yet demonstrates that lexical/SVD indexing alone remains insufficient for abstract semantic discovery at scale without dense neural embeddings.
+
+\section{Threats to Validity and Current Limitations}
+
+In accordance with strictly evidence-based reporting, five areas remain untested in the current artifact and define our immediate research roadmap:
+
+\begin{enumerate}
+  \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+  \item \textbf{Live LLM Compilation Rate:} first-try syntactic and semantic validity of \texttt{ACTP-IR} plans generated by production LLMs (with and without grammar-constrained decoding) has not yet been measured empirically.
+  \item \textbf{Live Q-LLM Evaluation for \texttt{q\_extract}:} the current reference suite uses a deterministic finite-domain extractor; extraction accuracy and adaptive prompt-injection resilience under real small LLMs remain to be benchmarked.
+  \item \textbf{Dense Neural Tool Retrieval:} 50.0\% Recall@5 on abstract queries confirms that lightweight local neural embeddings are required for enterprise-scale \texttt{actp.find}.
+  \item \textbf{Distributed Multi-Node CAS:} \texttt{CASHeap} currently operates in-process with local \texttt{tempfile} spillover rather than a distributed Redis/S3 store.
+  \item \textbf{Physical Side Channels:} execution-timing and network packet-size side channels lie outside pure software IFC.
+\end{enumerate}
+
+\section{Conclusion}
+
+Empirical evaluation demonstrates that \textbf{ACTP} achieves token-cost parity with Code Mode while reducing effective cost by \textbf{34.5$\times$--433.4$\times$} relative to MCP (BPE approximation), without requiring arbitrary code-execution sandboxes. The broker blocks \textbf{44/44 adversarial security vectors} at \textbf{0.357~ms} median latency and resolves both the full-reading regression and false-positive session locking observed in VMP. Future work focuses on neural semantic tool retrieval, live LLM/Q-LLM empirical evaluation, and distributed CAS storage.
+
+\begin{thebibliography}{9}
+\bibitem{biba1977}
+K.~J. Biba, \textit{Integrity Considerations for Secure Computer Systems}, Technical Report ESD-TR-76-372, MITRE Corporation, 1977.
+
+\bibitem{myers1997}
+A.~C. Myers and B.~Liskov, ``A Decentralized Model for Information Flow Control,'' \textit{Proceedings of the 16th ACM Symposium on Operating Systems Principles (SOSP)}, pp.~129--142, 1997.
+
+\bibitem{robertson2009}
+S.~Robertson and H.~Zaragoza, ``The Probabilistic Relevance Framework: BM25 and Beyond,'' \textit{Foundations and Trends in Information Retrieval}, vol.~3, no.~4, pp.~333--389, 2009.
+
+\bibitem{actp_repo}
+M.ilham Mufid and Gemini 4 Neon, \textit{ACTP Reference Implementation, 44-Vector Adversarial Security Suite, and Head-to-Head Benchmark Harness}, ACTP Empirical Artifact Package, November 2026.
+\end{thebibliography}
+
+\end{document}
