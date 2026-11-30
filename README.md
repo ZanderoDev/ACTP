@@ -1,93 +1,97 @@
 <p align="center">
-<img src="assets/actp_banner.jpg" alt="ACTP — Algebraic Capability Transport Protocol Banner" width="100%" />
+  <img src="assets/actp_banner.jpg" alt="ACTP — Algebraic Capability Transport Protocol Banner" width="100%" />
 </p>
 
 <h1 align="center">ACTP — Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-<strong>Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Content-Addressed Memory Bus</strong>
+  <strong>Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Content-Addressed Memory Bus</strong>
 </p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/Python-3.11%2B%20stdlib-3776AB?logo=python&logoColor=white" alt="Python 3.11+ stdlib" />
-<img src="https://www.google.com/search?q=https://img.shields.io/badge/Core%2520Tests-16%252F16%2520PASS-2EA043" alt="Core Tests 16/16" />
-<img src="https://www.google.com/search?q=https://img.shields.io/badge/Adversarial%2520Security-44%252F44%2520BLOCKED-2EA043" alt="Security 44/44" />
-<img src="https://www.google.com/search?q=https://img.shields.io/badge/Broker%2520Latency-0.357ms%2520p50-1F6FEB" alt="Latency 0.357ms" />
-<img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
+  <strong>English</strong> | <a href="README.id.md">Bahasa Indonesia</a>
 </p>
-
-**ACTP** (*Algebraic Capability Transport Protocol*) adalah lapisan *broker* transport antara LLM agen dan *tools* yang memadukan eksekusi bahasa pipa *total-functional* tanpa *sandbox* (`ACTP-IR`), bus memori *content-addressed* bertanda tangan HMAC (`cap://`), kontrol aliran informasi *Dual-Lattice* ($\text{Biba Integrity} \times \text{Decentralized Readers}$), serta adaptor transport ber-*vault* dan kompatibel MCP.
-
-Seluruh angka di repositori ini berasal **100% dari eksekusi lokal yang dapat direproduksi** (`python3 benchmarks/run_all.py`) tanpa angka *baseline* yang di-*hardcode*.
-
-## Arsitektur ACTP
 
 <p align="center">
-<img src="assets/actp_architecture.png" alt="ACTP Architecture Diagram" width="100%" />
+  <img src="https://img.shields.io/badge/Python-3.11%2B%20stdlib-3776AB?logo=python&logoColor=white" alt="Python 3.11+ stdlib" />
+  <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
+  <img src="https://img.shields.io/badge/Adversarial%20Security-44%2F44%20BLOCKED-2EA043" alt="Security 44/44" />
+  <img src="https://img.shields.io/badge/Broker%20Latency-0.357ms%20p50-1F6FEB" alt="Latency 0.357ms" />
+  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
-Komponen inti di `src/actp_core.py`:
+**ACTP** (*Algebraic Capability Transport Protocol*) is a brokered transport layer between LLM agents and external tools that combines sandbox-free total-functional pipe execution (`ACTP-IR`), an HMAC-authenticated content-addressed memory bus (`cap://`), Dual-Lattice Information Flow Control ($	ext{Biba Integrity} 	imes 	ext{Decentralized Readers}$), and vaulted, MCP-compatible transport adapters.
 
-* **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`):** prefiks tetap 284 token (`_TOKEN_RE`) / 137 token (`BPE-Approx`).
+All metrics in this repository are **100% locally reproducible** (`python3 benchmarks/run_all.py`) with zero hardcoded baseline costs.
 
-* **Total-Functional `ACTP-IR`:** diparsing lewat `ast.parse` tanpa `eval()`/`exec()`, bebas `for`/`while`/`import`, dilengkapi anti-ReDoS (eksponensial & polinomial) serta `safe_template_render()` anti-*attribute traversal*.
+---
 
-* **Content-Addressed Memory Bus (`CASHeap`):** *handle* `cap://<16-cid>.<12-hmac>` dengan deduplikasi otomatis, *RAM LRU* $\to$ *disk spillover*, dan `threading.RLock()`.
+## ACTP Architecture
 
-* **Dual-Lattice IFC & `q_extract`:** penegakan integritas per-parameter dan *egress confidentiality*, batas entropi kumulatif `q_extract` (24 bit/panggilan, 36 bit/rencana, 128 bit/sesi), serta token persetujuan sekali pakai *thread-safe*.
+<p align="center">
+  <img src="assets/actp_architecture.png" alt="ACTP Architecture Diagram" width="100%" />
+</p>
 
-* **Universal Transport Plane:** `DirectVaultedDriver` dengan `vault://` + *upstream secret-echo scrubbing*, serta `MCPStdioAdapter` dan `MCPStatelessHTTPAdapter` dengan *SHA-256 rug-pull pinning*.
+Core components in `src/actp_core.py`:
+- **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`):** fixed append-only prefix measuring 284 tokens (`_TOKEN_RE`) / 137 tokens (`BPE-Approx`).
+- **Total-Functional `ACTP-IR`:** parsed via `ast.parse` with zero `eval()`/`exec()`, forbidding `for`/`while`/`import`, enforced with exponential & polynomial anti-ReDoS checks and `safe_template_render()` against attribute traversal.
+- **Content-Addressed Memory Bus (`CASHeap`):** unforgeable `cap://<16-cid>.<12-hmac>` handles with automatic deduplication, RAM LRU $	o$ disk spillover, and `threading.RLock()` safety.
+- **Dual-Lattice IFC & `q_extract`:** per-parameter integrity and egress confidentiality enforcement, hard cumulative `q_extract` entropy budgets (24 bits/call, 36 bits/plan, 128 bits/session), and thread-safe single-use approval tokens.
+- **Universal Transport Plane:** `DirectVaultedDriver` with `vault://` injection + upstream secret-echo scrubbing, plus `MCPStdioAdapter` and `MCPStatelessHTTPAdapter` with SHA-256 rug-pull schema pinning.
 
-## Ringkasan Hasil Uji Empiris
+---
 
-| Pengujian | Hasil Terukur (`results/`) | 
-| ----- | ----- | 
-| **Uji Inti Fungsional & Protokol** | **16/16 PASS** (`benchmarks/test_core_16.py`) | 
-| **Audit Keamanan Adversarial** | **44/44 BLOCKED (100%)** termasuk *template traversal*, ReDoS polinomial, *bypass* skema via variabel, *chaining* entropi `q_extract`, dan *TOCTOU race* 20 *thread* (`WINS=1`) | 
-| **Head-to-Head Workload A** *(100 tool, 4.820 log, BPE-Approx)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Stateless+Cache, **19,1%** vs VMP, paritas **+0,5%** vs Code Mode) | 
-| **Head-to-Head Workload B** *(Full-Read 3.190 tok, BPE-Approx)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP, setara Tool-Search) | 
-| **Head-to-Head Workload C** *(250 tool, 4-hop nyata, BPE-Approx)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Stateless+Cache, paritas **+2,8%** vs Code Mode) | 
-| **Latensi & Spillover** | 500 rencana (200 baris): **p50 0,357 ms**; 20.000 baris `filter+join+sort+spillover` (RAM cap 256 KB): **51,75 ms** | 
-| **Discovery 500 Tool** | Lexical R@5 **100%**; Hard Semantic R@5 **25,0%** (BM25+Trigram) $\to$ **50,0%** (Hybrid SVD, 7,27 ms) | 
+## Empirical Benchmark Summary
 
-> **Batasan Jujur Saat Ini:** Evaluasi dengan LLM nyata (*first-try compilation rate*), Q-LLM nyata pada `q_extract`, *dense neural embedding* untuk *discovery* katalog besar, dan backend CAS terdistribusi (Redis/S3) belum diuji dan tercatat eksplisit di `docs/SECURITY_AND_BENCHMARK_AUDIT.md`.
+| Evaluation | Measured Result (`results/`) |
+|---|---|
+| **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) |
+| **Adversarial Security Audit** | **44/44 BLOCKED (100%)** including template traversal, polynomial ReDoS, variable-indirection schema bypass, `q_extract` entropy chaining, and a 20-thread TOCTOU race (`WINS=1`) |
+| **Head-to-Head Workload A** *(100 tools, 4,820 logs, BPE-Approx)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Stateless+Cache, **19.1%** vs VMP, **+0.5%** parity vs Code Mode) |
+| **Head-to-Head Workload B** *(Full-Read 3,190 tok, BPE-Approx)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP, matching Tool-Search) |
+| **Head-to-Head Workload C** *(250 tools, 4-hop real, BPE-Approx)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Stateless+Cache, **+2.8%** parity vs Code Mode) |
+| **Latency & Spillover** | 500 plans (200 rows): **p50 0.357 ms**; 20,000-row `filter+join+sort+spillover` (256 KB RAM cap): **51.75 ms** |
+| **500-Tool Discovery** | Lexical R@5 **100%**; Hard Semantic R@5 **25.0%** (BM25+Trigram) $	o$ **50.0%** (Hybrid SVD, 7.27 ms) |
 
-## Struktur Repositori
+> **Current Limitations:** Live LLM compilation rate, live Q-LLM evaluation on `q_extract`, dense neural embeddings for large-scale semantic retrieval, and distributed multi-node CAS storage (Redis/S3) are not yet benchmarked and are documented transparently in `docs/SECURITY_AND_BENCHMARK_AUDIT.md` and `docs/paper_actp_en.tex`.
 
-```
+---
+
+## Repository Structure
+
+```text
 ACTP/
 ├── assets/
-│   ├── actp_banner.png                  # Banner header repositori
-│   └── actp_architecture.png            # Skema arsitektur ACTP
+│   ├── actp_banner.jpg                  # Repository hero banner
+│   └── actp_architecture.png            # ACTP architecture schematic
 ├── docs/
-│   ├── SPEC_ACTP_v1_1.md                # Spesifikasi teknis berbasis implementasi
-│   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Laporan audit 44 vektor & benchmark lengkap
+│   ├── paper_actp_en.tex                # Publication-ready English LaTeX paper
+│   ├── SPEC_ACTP_v1_1.md                # Implementation-grounded technical spec
+│   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Full 44-vector security & benchmark audit
 ├── src/
-│   ├── actp_core.py                     # Engine inti ACTP (pure Python 3.11+ stdlib)
-│   └── baselines.py                     # Simulator baseline nyata (0 angka hardcoded)
+│   ├── actp_core.py                     # Core ACTP engine (pure Python 3.11+ stdlib)
+│   └── baselines.py                     # Executable baseline simulators (0 hardcoded costs)
 ├── benchmarks/
-│   ├── run_all.py                       # Master runner reproduksibel
+│   ├── run_all.py                       # Reproducible master benchmark runner
 │   ├── test_core_16.py
 │   ├── bench_security_redteam.py
 │   ├── bench_head_to_head.py
 │   └── bench_discovery_scale.py
-├── results/                             # Bukti mentah JSON & CSV
+├── results/                             # Raw JSON & CSV benchmark evidence
 ├── LICENSE
-└── README.md
-
+├── README.md                            # English README
+└── README.id.md                         # Indonesian README
 ```
 
-## Cara Menjalankan Ulang
+## Reproducing All Benchmarks
 
-Prasyarat: Python 3.11+ (`src/actp_core.py` murni *stdlib*; `bench_discovery_scale.py` memerlukan `numpy` untuk pembanding SVD).
+Requirements: Python 3.11+ (`src/actp_core.py` uses pure stdlib; `bench_discovery_scale.py` uses `numpy` for the SVD baseline).
 
-```
+```bash
 python3 benchmarks/run_all.py
-
 ```
 
-## Penulis & Kontributor
+## Author & Contributor
 
-* **Author:** M.ilham Mufid
-
-* **Contributor:** Gemini 4 Neon
+- **Author:** M.ilham Mufid
+- **Contributor:** Gemini 4 Neon
