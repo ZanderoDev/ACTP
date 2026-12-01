@@ -51,6 +51,7 @@ Core components in `src/actp_core.py`:
 | **Head-to-Head Workload B** *(Full-Read 3,190 tok, BPE-Approx)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP, matching Tool-Search) |
 | **Head-to-Head Workload C** *(250 tools, 4-hop real, BPE-Approx)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Stateless+Cache, **+2.8%** parity vs Code Mode) |
 | **Latency & Spillover** | 500 plans (200 rows): **p50 0.357 ms**; 20,000-row `filter+join+sort+spillover` (256 KB RAM cap): **51.75 ms** |
+| **Next-Gen Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, PC-Taint VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.63 ms, 0 MB neural); Tiered `q_extract` **-98.14%** tokens & **5/5** spoof conflicts caught; AutoGate **100% TPR / 0% FPR** (30 tools); Nested & Termination-Channel PC-taint **BLOCKED** |
 | **500-Tool Discovery** | Lexical R@5 **100%**; Hard Semantic R@5 **25.0%** (BM25+Trigram) $	o$ **50.0%** (Hybrid SVD, 7.27 ms) |
 
 > **Current Limitations:** Live LLM compilation rate, live Q-LLM evaluation on `q_extract`, dense neural embeddings for large-scale semantic retrieval, and distributed multi-node CAS storage (Redis/S3) are not yet benchmarked and are documented transparently in `docs/SECURITY_AND_BENCHMARK_AUDIT.md` and `docs/paper_actp_en.tex`.
@@ -69,7 +70,8 @@ ACTP/
 │   ├── SPEC_ACTP_v1_1.md                # Implementation-grounded technical spec
 │   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Full 44-vector security & benchmark audit
 ├── src/
-│   ├── actp_core.py                     # Core ACTP engine (pure Python 3.11+ stdlib)
+│   ├── actp_core.py
+│   ├── actp_extensions.py                 # PC-tainted VM, ACTP-SGIE, Tiered q_extract, AutoGate                     # Core ACTP engine (pure Python 3.11+ stdlib)
 │   └── baselines.py                     # Executable baseline simulators (0 hardcoded costs)
 ├── benchmarks/
 │   ├── run_all.py                       # Reproducible master benchmark runner
@@ -91,7 +93,6 @@ Requirements: Python 3.11+ (`src/actp_core.py` uses pure stdlib; `bench_discover
 python3 benchmarks/run_all.py
 ```
 
-## Author & Contributor
+## Author
 
-- **Author:** M.ilham Mufid
-- **Contributor:** Gemini 4 Neon
+- **M.ilham Mufid**

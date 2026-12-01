@@ -1,0 +1,32 @@
+{
+  "exp1_fuel_pc_vm": {
+    "pagination_converged": true,
+    "nested_branch_implicit_leak_blocked": true,
+    "converge_termination_channel_blocked": true,
+    "infinite_loop_halted_at_fuel": 64,
+    "elapsed_ms": 0.311
+  },
+  "exp2_sgie_1000_tools": {
+    "catalog_size": 1000,
+    "median_latency_ms": 5.63,
+    "lexical_r1_pct": 87.5,
+    "lexical_r5_pct": 100.0,
+    "semantic_hard_r1_pct": 75.0,
+    "semantic_hard_r5_pct": 87.5,
+    "overall_mrr5": 0.875,
+    "neural_weights_mb": 0.0
+  },
+  "exp3_tiered_q_extract": {
+    "docs_tested": 25,
+    "exact_accuracy_pct": 100.0,
+    "spoof_conflicts_caught_and_resolved": "5/5",
+    "naive_qllm_tokens": 118931,
+    "tiered_qllm_tokens": 2218,
+    "token_reduction_pct": 98.14
+  },
+  "exp4_autogate_30_tools": {
+    "total_tools": 30,
+    "dangerous_or_secret_tpr": "18/18 (100.0%)",
+    "benign_false_positive_rate": "0/12 (0.0%)"
+  }
+}

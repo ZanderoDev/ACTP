@@ -51,6 +51,7 @@ Komponen inti di `src/actp_core.py`:
 | **Head-to-Head Workload B** *(Full-Read 3.190 tok, BPE-Approx)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP, setara Tool-Search) |
 | **Head-to-Head Workload C** *(250 tool, 4-hop nyata, BPE-Approx)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Stateless+Cache, paritas **+2,8%** vs Code Mode) |
 | **Latensi & Spillover** | 500 rencana (200 baris): **p50 0,357 ms**; 20.000 baris `filter+join+sort+spillover` (RAM cap 256 KB): **51,75 ms** |
+| **Uji Lanjutan 4 Ekstensi** *(SGIE 1.000 tool, Tiered `q_extract`, AutoGate, PC-Taint VM)* | SGIE-1000 Hard Sem R@5 **87,5%** (5,63 ms, 0 MB neural); Tiered `q_extract` **-98,14%** token & **5/5** konflik *spoof* tertangkap; AutoGate **100% TPR / 0% FPR** (30 tool); PC-taint bersarang & *termination channel* **DIBLOKIR** |
 | **Discovery 500 Tool** | Lexical R@5 **100%**; Hard Semantic R@5 **25,0%** (BM25+Trigram) $	o$ **50,0%** (Hybrid SVD, 7,27 ms) |
 
 > **Batasan Jujur Saat Ini:** Evaluasi dengan LLM nyata (*first-try compilation rate*), Q-LLM nyata pada `q_extract`, *dense neural embedding* untuk *discovery* katalog besar, dan backend CAS terdistribusi (Redis/S3) belum diuji dan tercatat eksplisit di `docs/SECURITY_AND_BENCHMARK_AUDIT.md` dan `docs/paper_actp_en.tex`.
@@ -69,7 +70,8 @@ ACTP/
 │   ├── SPEC_ACTP_v1_1.md                # Spesifikasi teknis berbasis implementasi
 │   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Laporan audit 44 vektor & benchmark lengkap
 ├── src/
-│   ├── actp_core.py                     # Engine inti ACTP (pure Python 3.11+ stdlib)
+│   ├── actp_core.py
+│   ├── actp_extensions.py                 # PC-tainted VM, ACTP-SGIE, Tiered q_extract, AutoGate                     # Engine inti ACTP (pure Python 3.11+ stdlib)
 │   └── baselines.py                     # Simulator baseline nyata (0 angka hardcoded)
 ├── benchmarks/
 │   ├── run_all.py                       # Master runner reproduksibel
@@ -91,7 +93,6 @@ Prasyarat: Python 3.11+ (`src/actp_core.py` murni *stdlib*; `bench_discovery_sca
 python3 benchmarks/run_all.py
 ```
 
-## Penulis & Kontributor
+## Penulis
 
-- **Author:** M.ilham Mufid
-- **Contributor:** Gemini 4 Neon
+- **M.ilham Mufid**

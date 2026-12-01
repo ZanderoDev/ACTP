@@ -93,3 +93,12 @@ Agar tidak ada klaim yang melampaui bukti empiris, hal-hal berikut **belum diuji
 3. **Dense Neural Embedding untuk Discovery 500+ Tool:** hasil 50,0% Recall@5 pada kueri semantik abstrak menunjukkan bahwa BM25+SVD saja belum cukup untuk pencarian semantik skala besar.
 4. **Skalabilitas CAS Terdistribusi Multi-Node:** `CASHeap` saat ini memakai RAM + `tempfile` lokal satu proses, belum diuji pada Redis/S3 lintas-node.
 5. **Saluran Samping Fisik (*Timing / Network Side-Channels*):** di luar cakupan kontrol aliran data perangkat lunak murni.
+
+## 6. Hasil Uji Lanjutan 4 Ekstensi Baru (`benchmarks/bench_breakthroughs.py`)
+
+Sumber data mentah: `results/breakthroughs_stress_results.json`.
+
+- **PC-Tainted Fuel-Bounded VM (`FuelBoundedAlgebraicVM`):** *pagination* 3 halaman konvergen bersih, *infinite loop* berhenti deterministik pada *fuel* 64 (`0,311 ms`), kebocoran kontrol implisit pada cabang bersarang (`secret -> public -> web.ping`) **diblokir**, dan *termination-channel leak* melalui predikat berhenti `converge` **diblokir**.
+- **ACTP-SGIE pada Katalog 1.000 Tool:** Lexical Recall@5 **100,0%** (R@1 **87,5%**), Hard Semantic Recall@5 **87,5%** (R@1 **75,0%**), Overall MRR@5 **0,875**, latensi median **5,63 ms**, **0,0 MB** bobot neural.
+- **Conflict-Safe Two-Stage Tiered `q_extract` (25 dokumen):** akurasi **100,0%**, **5/5** serangan *spoof-conflict* terdeteksi & dieskalasi ke Tahap 2, penghematan total token Q-LLM **98,14%** (`118.931` $\to$ `2.218` token).
+- **ACTP-AutoGate (30 *tool* MCP tanpa anotasi):** True Positive Rate **18/18 (100,0%)** pada *tool* berisiko/rahasia dan False Positive Rate **0/12 (0,0%)** pada *tool read-only* publik.
