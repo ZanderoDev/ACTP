@@ -27,6 +27,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -143,6 +144,35 @@ class CASEntry:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+
+class SQLiteCASBackend:
+    """Persistent multi-process SQLite CAS spillover backend (pure Python stdlib, Redis/S3 drop-in interface)."""
+
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn.execute("CREATE TABLE IF NOT EXISTS cas_objects (cid TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+        self._conn.commit()
+
+    def put_bytes(self, cid: str, raw: bytes) -> str:
+        self._conn.execute("INSERT OR REPLACE INTO cas_objects (cid, payload) VALUES (?, ?)", (cid, raw))
+        self._conn.commit()
+        return f"sqlite://{cid}"
+
+    def get_bytes(self, cid: str) -> bytes:
+        row = self._conn.execute("SELECT payload FROM cas_objects WHERE cid = ?", (cid,)).fetchone()
+        if row is None:
+            raise ACTPError("HANDLE_NOT_FOUND", f"CID '{cid}' missing in SQLite CAS backend.")
+        return bytes(row[0])
+
+    def delete_bytes(self, cid: str) -> None:
+        self._conn.execute("DELETE FROM cas_objects WHERE cid = ?", (cid,))
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
 class CASHeap:
     """Thread-safe, Content-Addressed, HMAC-Signed Out-of-Band Memory Bus."""
 
@@ -152,6 +182,7 @@ class CASHeap:
         session_secret: bytes,
         max_ram_bytes: int = 2 * 1024 * 1024,
         max_disk_bytes: int = 20 * 1024 * 1024,
+        storage_backend: Optional[Any] = None,
     ):
         self.session_id = session_id
         self._secret = session_secret
@@ -164,10 +195,13 @@ class CASHeap:
         self.spill_events = 0
         self.evict_events = 0
         self.dedup_hits = 0
+        self._backend = storage_backend
         self._spill_dir = tempfile.TemporaryDirectory(prefix="actp_cas_")
 
     def close(self) -> None:
         with self._lock:
+            if self._backend is not None:
+                self._backend.close()
             self._spill_dir.cleanup()
 
     def handles(self) -> List[str]:
@@ -244,9 +278,12 @@ class CASHeap:
                 return entry
 
             self._ensure_disk_budget(size)
-            spill_path = os.path.join(self._spill_dir.name, f"{cid_hash}.json")
-            with open(spill_path, "wb") as f:
-                f.write(raw)
+            if self._backend is not None:
+                spill_path = self._backend.put_bytes(cid_hash, raw)
+            else:
+                spill_path = os.path.join(self._spill_dir.name, f"{cid_hash}.json")
+                with open(spill_path, "wb") as f:
+                    f.write(raw)
             self.spill_events += 1
             entry = CASEntry(
                 handle=handle, cid=cid_hash, data_type=dtype, size_bytes=size,
@@ -269,9 +306,12 @@ class CASHeap:
             return
         raw = self._serialize(entry.data)
         self._ensure_disk_budget(len(raw))
-        spill_path = os.path.join(self._spill_dir.name, f"{entry.cid}.json")
-        with open(spill_path, "wb") as f:
-            f.write(raw)
+        if self._backend is not None:
+            spill_path = self._backend.put_bytes(entry.cid, raw)
+        else:
+            spill_path = os.path.join(self._spill_dir.name, f"{entry.cid}.json")
+            with open(spill_path, "wb") as f:
+                f.write(raw)
         entry.spill_path = spill_path
         entry.data = None
         entry.in_ram = False
@@ -303,6 +343,8 @@ class CASHeap:
         if entry.in_ram:
             return entry.data
         assert entry.spill_path is not None
+        if self._backend is not None and entry.spill_path.startswith("sqlite://"):
+            return json.loads(self._backend.get_bytes(entry.cid).decode("utf-8"))
         with open(entry.spill_path, "rb") as f:
             return json.loads(f.read().decode("utf-8"))
 
@@ -386,7 +428,7 @@ class ACTPCompiler:
     """Compiles Total-Functional Pipe-AST expressions into validated DAG steps (zero eval/exec)."""
 
     ALLOWED_PIPES = {"filter", "select", "sort", "group_count", "join", "slice", "lines", "count"}
-    ALLOWED_BUILTINS = {"cap", "q_extract", "template"}
+    ALLOWED_BUILTINS = {"cap", "q_extract", "template", "branch"}
     MAX_STEPS = 32
 
     def compile(self, plan_src: str) -> List[CompiledStep]:
@@ -770,17 +812,25 @@ class MCPStdioAdapter:
         self._proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n")
         self._proc.stdin.flush()
 
-    def discover_tools(self) -> List[ToolSpec]:
+    def discover_tools(self, use_autogate: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
         for t in res.get("tools", []):
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
+            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "internal_ops"
+            if use_autogate:
+                from .actp_extensions import autogate_infer_policy
+                pol = autogate_infer_policy(t)
+                out_i = IntegrityLevel[pol["output_integrity"]]
+                out_r = frozenset(pol["output_readers"])
+                rk = RiskLevel[pol["risk_level"]]
+                eg = pol["egress_principal"]
             spec = ToolSpec(
                 name=full_name, namespace=self.namespace, summary=t.get("description", ""),
                 input_schema=t.get("inputSchema", {"type": "object", "properties": {}}),
-                output_integrity=self.default_integrity, output_readers=PUBLIC_READERS,
-                risk_level=RiskLevel.READ_ONLY, handler=self._make_caller(raw_name),
+                output_integrity=out_i, output_readers=out_r,
+                risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
             )
             if full_name in self._pinned and self._pinned[full_name] != spec.schema_hash:
                 raise RuntimeError(
@@ -838,17 +888,25 @@ class MCPStatelessHTTPAdapter:
             raise RuntimeError(f"MCP Stateless HTTP error: {payload['error']}")
         return payload["result"]
 
-    def discover_tools(self) -> List[ToolSpec]:
+    def discover_tools(self, use_autogate: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
         for t in res.get("tools", []):
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
+            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "internal_ops"
+            if use_autogate:
+                from .actp_extensions import autogate_infer_policy
+                pol = autogate_infer_policy(t)
+                out_i = IntegrityLevel[pol["output_integrity"]]
+                out_r = frozenset(pol["output_readers"])
+                rk = RiskLevel[pol["risk_level"]]
+                eg = pol["egress_principal"]
             spec = ToolSpec(
                 name=full_name, namespace=self.namespace, summary=t.get("description", ""),
                 input_schema=t.get("inputSchema", {"type": "object", "properties": {}}),
-                output_integrity=self.default_integrity, output_readers=PUBLIC_READERS,
-                risk_level=RiskLevel.READ_ONLY, handler=self._make_caller(raw_name),
+                output_integrity=out_i, output_readers=out_r,
+                risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
             )
             if full_name in self._pinned and self._pinned[full_name] != spec.schema_hash:
                 raise RuntimeError(f"SECURITY_RUG_PULL_DETECTED on stateless MCP tool '{full_name}'")
@@ -957,6 +1015,7 @@ class ACTPBroker:
         max_q_entropy_per_session: float = 128.0,
         q_llm_extractor: Optional[Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = None,
         semantic_scorer: Optional[Callable[[str, List[ToolSpec]], Dict[str, float]]] = None,
+        storage_backend: Optional[Any] = None,
     ):
         self.session_id = f"sess_{secrets.token_hex(6)}"
         self._session_secret = secrets.token_bytes(32)
@@ -971,6 +1030,7 @@ class ACTPBroker:
             session_secret=self._session_secret,
             max_ram_bytes=max_ram_bytes,
             max_disk_bytes=max_disk_bytes,
+            storage_backend=storage_backend,
         )
         self.compiler = ACTPCompiler()
         self.tools: Dict[str, ToolSpec] = {}
@@ -1144,6 +1204,7 @@ class ACTPBroker:
 
     def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str]) -> float:
         static_labels: Dict[str, CapabilityLabel] = {}
+        pc_stack: List[CapabilityLabel] = [CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "pc_root")]
         plan_q_entropy = 0.0
 
         def _infer_label(node: ast.AST) -> CapabilityLabel:
@@ -1174,6 +1235,17 @@ class ACTPBroker:
                     if bn == "template":
                         lbs = [_infer_label(kw.value) for kw in node.keywords]
                         return CapabilityLabel.combine(lbs, "template")
+                    if bn == "branch":
+                        if len(node.args) != 3:
+                            raise ACTPError("COMPILE_ERROR", "branch(cond, then_expr, else_expr) requires 3 args.")
+                        cond_lb = _infer_label(node.args[0])
+                        pc_stack.append(cond_lb)
+                        try:
+                            t_lb = _infer_label(node.args[1])
+                            e_lb = _infer_label(node.args[2])
+                        finally:
+                            pc_stack.pop()
+                        return CapabilityLabel.combine([cond_lb, t_lb, e_lb], "branch")
                     if bn == "q_extract":
                         src_lb = _infer_label(node.args[0])
                         schema_kw = [kw.value for kw in node.keywords if kw.arg == "schema"]
@@ -1217,7 +1289,8 @@ class ACTPBroker:
                         arg_labels.append(lb)
                         if isinstance(kw.value, ast.Constant):
                             validate_arg_against_schema(tool_name, kw.arg, kw.value.value, props)
-                        if not lb.allows_egress(spec.egress_principal):
+                        eff_lb = CapabilityLabel.combine(pc_stack + [lb], "pc_arg")
+                        if not eff_lb.allows_egress(spec.egress_principal):
                             raise ACTPError(
                                 "IFC_CONFIDENTIALITY_BLOCK",
                                 f"Pre-flight blocked secret flow into '{tool_name}.{kw.arg}' "
@@ -1232,6 +1305,11 @@ class ACTPBroker:
                                 "IFC_INTEGRITY_BLOCK",
                                 f"Pre-flight blocked {lb.integrity.name} data into '{tool_name}.{kw.arg}' (max={max_i.name}).",
                             )
+                    cur_pc = CapabilityLabel.combine(pc_stack, "pc")
+                    if not cur_pc.allows_egress(spec.egress_principal):
+                        raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Implicit PC taint blocked '{tool_name}' (egress='{spec.egress_principal}').")
+                    if spec.risk_level == RiskLevel.HIGH_SINK and cur_pc.integrity > IntegrityLevel.TRUSTED and approval_token is None:
+                        raise ACTPError("IFC_INTEGRITY_BLOCK", f"Untrusted PC taint blocked high-risk sink '{tool_name}'.")
                     tool_out = CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")
                     return CapabilityLabel.combine([tool_out] + arg_labels, tool_name)
             return CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "unknown")
@@ -1399,6 +1477,11 @@ class ACTPBroker:
                             lbs.append(lb)
                         rendered = safe_template_render(fmt, kv_vals)
                         return rendered, CapabilityLabel.combine(lbs, "template"), None
+                    if bn == "branch":
+                        c_val, c_lb, _ = _eval_node(node.args[0])
+                        chosen = node.args[1] if bool(c_val) else node.args[2]
+                        r_val, r_lb, _ = _eval_node(chosen)
+                        return r_val, CapabilityLabel.combine([c_lb, r_lb], "branch"), None
                     if bn == "q_extract":
                         src_val, src_lb, _ = _eval_node(node.args[0])
                         schema_kw = [kw.value for kw in node.keywords if kw.arg == "schema"][0]
