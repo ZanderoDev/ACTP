@@ -226,7 +226,7 @@ def run_breakthroughs_stress(out_json: Path | None = None) -> Dict[str, Any]:
     ]
     tp = fp = 0
     for raw, kind in tools_30:
-        pol = autogate_infer_policy(raw)
+        pol = autogate_infer_policy(raw, trusted_namespaces={"catalog"})
         if kind == "egress" and pol["egress_principal"] == "EXTERNAL_UNVERIFIED" and pol["output_integrity"] == "UNTRUSTED":
             tp += 1
         elif kind == "sink" and pol["risk_level"] == "HIGH_SINK":

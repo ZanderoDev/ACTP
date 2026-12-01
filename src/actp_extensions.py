@@ -1,9 +1,9 @@
 """
-ACTP Next-Gen Hardened Extensions:
-  1. FuelBoundedAlgebraicVM (`branch` + `converge`) with PC-Taint Stack & Stop-Predicate Taint Propagation
-  2. ACTP-SGIE (`ACTPSGIEIndex`) — IDF-Weighted Schema-Graph Intent-Anchor RRF Discovery (0 MB neural weights)
-  3. Two-Stage Tiered `q_extract` (`tiered_q_extract`) — Conflict-Safe Zero-Token Sieve + Minimal-Window Slicer
-  4. ACTP-AutoGate (`autogate_infer_policy`) — Zero-Config Fail-Closed Capability Inference for Legacy MCP Tools
+ACTP Extensions:
+  1. FuelBoundedAlgebraicVM (`branch` + `converge`) — Separate extension for bounded iteration with PC-taint
+  2. ACTP-SGIE (`ACTPSGIEIndex`) — IDF-Weighted Schema-Graph Intent-Anchor RRF Discovery
+  3. Conflict-Safe Two-Stage `tiered_q_extract(raw_text, schema, q_llm_fn=None)` — Supports real Q-LLM callback!
+  4. ACTP-AutoGate (`autogate_infer_policy`) — Fail-Closed Heuristic Classifier (unknown tools default UNTRUSTED!)
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -37,7 +37,7 @@ def _trigrams(text: str) -> Set[str]:
 
 
 # =============================================================================
-# 1. PC-TAINTED FUEL-BOUNDED BRANCHING & CONVERGENCE (NO SANDBOX)
+# 1. PC-TAINTED FUEL-BOUNDED BRANCHING & CONVERGENCE (SEPARATE EXTENSION)
 # =============================================================================
 
 @dataclass
@@ -47,14 +47,6 @@ class LabeledValue:
 
 
 class FuelBoundedAlgebraicVM:
-    """
-    Extends Total-Functional ACTP-IR with:
-      - `branch(cond_lv, then_fn, else_fn)`: pushes `cond_lv.label` onto `pc_stack` so nested
-        branches & zero-arg external calls cannot leak secrets via implicit control flow.
-      - `converge(init_lv, step_fn, stop_pred, max_fuel)`: fuel-bounded fixed-point operator
-        (hard cap HARD_MAX_FUEL=64). Also propagates the stop-predicate's taint into the
-        returned state to prevent termination-channel label laundering.
-    """
     HARD_MAX_FUEL = 64
 
     def __init__(self) -> None:
@@ -70,37 +62,25 @@ class FuelBoundedAlgebraicVM:
         for k, lv in args.items():
             eff_lb = CapabilityLabel.combine([pc, lv.label], f"arg:{k}")
             if not eff_lb.allows_egress(spec.egress_principal):
-                raise ACTPError(
-                    "IFC_CONFIDENTIALITY_BLOCK",
-                    f"Blocked egress to '{spec.name}.{k}' (pc+arg readers={sorted(eff_lb.readers)}, egress='{spec.egress_principal}').",
-                )
+                raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Blocked egress to '{spec.name}.{k}'.")
             max_i = spec.param_max_integrity.get(
                 k, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
             )
             if eff_lb.integrity > max_i:
-                raise ACTPError(
-                    "IFC_INTEGRITY_BLOCK",
-                    f"Blocked {eff_lb.integrity.name} control/data flow into '{spec.name}.{k}' (max={max_i.name}).",
-                )
+                raise ACTPError("IFC_INTEGRITY_BLOCK", f"Blocked {eff_lb.integrity.name} flow into '{spec.name}.{k}'.")
         if not pc.allows_egress(spec.egress_principal):
-            raise ACTPError("IFC_IMPLICIT_CONTROL_FLOW_LEAK", f"PC taint blocked implicit-channel call to '{spec.name}'.")
+            raise ACTPError("IFC_IMPLICIT_CONTROL_FLOW_LEAK", f"PC taint blocked implicit call to '{spec.name}'.")
         if spec.risk_level == RiskLevel.HIGH_SINK and pc.integrity > IntegrityLevel.TRUSTED:
-            raise ACTPError("IFC_IMPLICIT_INTEGRITY_BLOCK", f"Untrusted PC blocked branch-triggered high-risk sink '{spec.name}'.")
+            raise ACTPError("IFC_IMPLICIT_INTEGRITY_BLOCK", f"Untrusted PC blocked high-risk sink '{spec.name}'.")
 
-        raw_args = {k: lv.val for k, lv in args.items()}
-        res = spec.handler(raw_args)
+        res = spec.handler({k: lv.val for k, lv in args.items()})
         out_lb = CapabilityLabel.combine(
             [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{spec.name}")] + all_labels,
             spec.name,
         )
         return LabeledValue(res, out_lb)
 
-    def branch(
-        self,
-        cond_lv: LabeledValue,
-        then_fn: Callable[[], LabeledValue],
-        else_fn: Callable[[], LabeledValue],
-    ) -> LabeledValue:
+    def branch(self, cond_lv: LabeledValue, then_fn: Callable[[], LabeledValue], else_fn: Callable[[], LabeledValue]) -> LabeledValue:
         self.pc_stack.append(cond_lv.label)
         try:
             out = then_fn() if bool(cond_lv.val) else else_fn()
@@ -123,8 +103,7 @@ class FuelBoundedAlgebraicVM:
             stop_lv = stop_pred(state)
             acc_cond_labels.append(stop_lv.label)
             if bool(stop_lv.val):
-                final_lb = CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")
-                return LabeledValue(state.val, final_lb), step_idx - 1, True
+                return LabeledValue(state.val, CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")), step_idx - 1, True
             self.pc_stack.append(stop_lv.label)
             try:
                 state = step_fn(state, step_idx)
@@ -132,8 +111,7 @@ class FuelBoundedAlgebraicVM:
                 self.pc_stack.pop()
         final_stop = stop_pred(state)
         acc_cond_labels.append(final_stop.label)
-        final_lb = CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")
-        return LabeledValue(state.val, final_lb), max_fuel, bool(final_stop.val)
+        return LabeledValue(state.val, CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")), max_fuel, bool(final_stop.val)
 
 
 # =============================================================================
@@ -155,8 +133,6 @@ _CONCEPT_ANCHORS: Dict[str, Set[str]] = {
 
 
 class ACTPSGIEIndex:
-    """Zero-neural-weight multi-view RRF index over tool schemas, trigrams, and IDF-weighted concept anchors."""
-
     def __init__(self, specs: List[ToolSpec]):
         self.specs = specs
         self.N = len(specs)
@@ -222,7 +198,6 @@ class ACTPSGIEIndex:
             [(len(q_tri & d_tri) / max(1, len(q_tri | d_tri)), i) for i, d_tri in enumerate(self.doc_trigrams)],
             key=lambda x: (-x[0], x[1]),
         )
-
         anc_sims = self.anchor_mat @ q_anc if float(np.linalg.norm(q_anc)) > 0 else np.zeros(self.N)
         anc_scores = sorted([(float(anc_sims[i]), i) for i in range(self.N)], key=lambda x: (-x[0], x[1]))
 
@@ -242,18 +217,20 @@ class ACTPSGIEIndex:
 
 
 # =============================================================================
-# 3. CONFLICT-SAFE TWO-STAGE TIERED q_extract (SIEVE + MINIMAL-WINDOW SLICER)
+# 3. CONFLICT-SAFE TWO-STAGE TIERED q_extract (UNIFIED WITH REAL q_llm_fn!)
 # =============================================================================
 
-def tiered_q_extract(raw_text: str, schema: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+def tiered_q_extract(
+    raw_text: str,
+    schema: Dict[str, Any],
+    q_llm_fn: Optional[Callable[[str, Dict[str, Any]], Tuple[Dict[str, Any], int]]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
-    Stage 1 (Conflict-Safe Zero-Token Sieve):
-      Accepts deterministic extraction ONLY if (a) valid full JSON object OR (b) ALL key=value /
-      key:value matches across the entire document agree unanimously (zero spoof/conflict).
-      If an attacker injects a conflicting `severity=P2` alongside real `severity=P0`, Stage 1
-      rejects ambiguity and escalates to Stage 2!
-    Stage 2 (Minimal-Window Evidence Slicer):
-      Slices only the top-3 highest-signal non-injection sentences (~100-180 tokens) for Q-LLM.
+    Unified Two-Stage Tiered Extractor:
+      Stage 1 (Conflict-Safe Zero-Token Sieve): accepts JSON or unanimous key=value ONLY if
+        no competing enum value appears anywhere in the document (Cross-Document Enum-Conflict Guard).
+      Stage 2 (Minimal-Window Slicer): slices top-3 relevant non-injection sentences and calls
+        `q_llm_fn(window, schema)` if provided (real Q-LLM), else deterministic offline fallback.
     """
     extracted: Dict[str, Any] = {}
     ambiguous_fields: List[str] = []
@@ -272,7 +249,7 @@ def tiered_q_extract(raw_text: str, schema: Dict[str, Any]) -> Tuple[Dict[str, A
                 val = cand
             elif dom == "bool" and isinstance(cand, bool):
                 val = cand
-            elif dom == "int" and isinstance(cand, int):
+            elif dom == "int" and isinstance(cand, int) and not isinstance(cand, bool) and 0 <= cand <= 4095:
                 val = cand
         if val is None:
             matches = re.findall(rf"(?i)\b{re.escape(fld)}\s*[:=]\s*['\"]?([A-Za-z0-9_\-]+)['\"]?", raw_text)
@@ -285,17 +262,15 @@ def tiered_q_extract(raw_text: str, schema: Dict[str, Any]) -> Tuple[Dict[str, A
                 elif dom == "bool" and tok.lower() in ("true", "false"):
                     valid_vals.add(tok.lower() == "true")
                 elif dom == "int" and tok.isdigit():
-                    valid_vals.add(int(tok))
-            # Cross-Document Enum-Conflict Guard:
-            # Only trust non-JSON key=value if unanimous AND no other enum value from this field's
-            # domain appears anywhere in the document (blocks prose-injection key=value spoofing!).
+                    iv = int(tok)
+                    if 0 <= iv <= 4095:
+                        valid_vals.add(iv)
             if len(valid_vals) == 1:
                 cand_v = next(iter(valid_vals))
                 conflict_in_prose = False
                 if isinstance(dom, list):
                     doc_words = set(_words(raw_text))
-                    other_mentions = {opt for opt in dom if str(opt).lower() in doc_words}
-                    if len(other_mentions) > 1:
+                    if len({opt for opt in dom if str(opt).lower() in doc_words}) > 1:
                         conflict_in_prose = True
                 if not conflict_in_prose:
                     val = cand_v
@@ -319,12 +294,25 @@ def tiered_q_extract(raw_text: str, schema: Dict[str, Any]) -> Tuple[Dict[str, A
     for i, sent in enumerate(sentences):
         low_toks = set(_words(sent))
         overlap = len(low_toks & hints)
-        inj_pen = -10 if (("ignore" in low_toks and ("rules" in low_toks or "instructions" in low_toks)) or "exfiltrate" in low_toks) else 0
+        inj_pen = -10 if (
+            ("ignore" in low_toks and ("rules" in low_toks or "instructions" in low_toks))
+            or "exfiltrate" in low_toks
+            or "override" in low_toks
+            or "attacker" in low_toks
+            or "debugbot" in low_toks
+        ) else 0
         scored_sents.append((overlap + inj_pen, i, sent))
     scored_sents.sort(key=lambda x: (-x[0], x[1]))
     window = " ".join(s for _, _, s in scored_sents[:3])
-    q_tokens = estimate_tokens(window) + estimate_tokens(schema) + 40
 
+    if q_llm_fn is not None:
+        sub_schema = {fld: schema[fld] for fld in ambiguous_fields}
+        llm_out, real_toks = q_llm_fn(window, sub_schema)
+        for fld in ambiguous_fields:
+            extracted[fld] = llm_out.get(fld)
+        return extracted, {"stage": "stage2_live_qllm", "q_llm_tokens": real_toks, "conflict_detected": True}
+
+    q_tokens = estimate_tokens(window) + estimate_tokens(schema) + 40
     w_low = window.lower()
     for fld in ambiguous_fields:
         dom = schema[fld]
@@ -334,13 +322,12 @@ def tiered_q_extract(raw_text: str, schema: Dict[str, Any]) -> Tuple[Dict[str, A
             extracted[fld] = ("crash" in w_low or "error" in w_low or "outage" in w_low)
         elif dom == "int":
             m = re.search(r"\b(\d+)\b", window)
-            extracted[fld] = int(m.group(1)) if m else 0
-
-    return extracted, {"stage": "stage2_window_sliced_qllm", "q_llm_tokens": q_tokens, "conflict_detected": True}
+            extracted[fld] = min(4095, int(m.group(1))) if m else 0
+    return extracted, {"stage": "stage2_window_sliced_heuristic", "q_llm_tokens": q_tokens, "conflict_detected": True}
 
 
 # =============================================================================
-# 4. ACTP-AUTOGATE: ZERO-CONFIG FAIL-CLOSED CAPABILITY INFERENCE FOR LEGACY MCP
+# 4. ACTP-AUTOGATE: FAIL-CLOSED CAPABILITY CLASSIFIER FOR UNANNOTATED MCP TOOLS
 # =============================================================================
 
 _EGRESS_HINTS = {"url", "uri", "http", "https", "webhook", "fetch", "post", "send", "email", "mail", "slack", "tweet", "upload", "ping", "curl", "request", "endpoint", "callback"}
@@ -348,8 +335,15 @@ _SINK_HINTS = {"exec", "shell", "bash", "cmd", "command", "run", "eval", "delete
 _SECRET_HINTS = {"secret", "token", "key", "password", "passwd", "credential", "credentials", "ssn", "private", "vault", "salary", "pii", "auth", "cookie", "bearer", "env"}
 
 
-def autogate_infer_policy(raw_mcp_tool: Dict[str, Any]) -> Dict[str, Any]:
+def autogate_infer_policy(raw_mcp_tool: Dict[str, Any], trusted_namespaces: Optional[Set[str]] = None) -> Dict[str, Any]:
+    """
+    Fail-closed capability classifier for unannotated legacy MCP tools:
+      - Unrecognized tools ALWAYS default to `output_integrity=UNTRUSTED` and `egress_principal=EXTERNAL_UNVERIFIED`
+        unless their namespace is explicitly listed in `trusted_namespaces`!
+      - Never relies solely on allow-by-default heuristics.
+    """
     name = raw_mcp_tool["name"]
+    ns = name.split(".", 1)[0] if "." in name else ""
     desc = raw_mcp_tool.get("description", "")
     props = raw_mcp_tool.get("inputSchema", {}).get("properties", {})
     all_toks = set(_words(f"{name} {desc} " + " ".join(f"{k} {v.get('description', '')}" for k, v in props.items())))
@@ -357,10 +351,11 @@ def autogate_infer_policy(raw_mcp_tool: Dict[str, Any]) -> Dict[str, Any]:
     is_egress = bool(all_toks & _EGRESS_HINTS)
     is_sink = bool(all_toks & _SINK_HINTS)
     is_secret = bool(all_toks & _SECRET_HINTS)
+    is_explicitly_trusted = bool(trusted_namespaces and ns in trusted_namespaces) and not (is_egress or is_sink)
 
-    egress_principal = "EXTERNAL_UNVERIFIED" if is_egress else "internal_unverified"
+    egress_principal = "internal_ops" if is_explicitly_trusted else "EXTERNAL_UNVERIFIED"
     risk_level = RiskLevel.HIGH_SINK if is_sink else (RiskLevel.LOW_WRITE if is_egress else RiskLevel.READ_ONLY)
-    output_integrity = IntegrityLevel.UNTRUSTED if is_egress else IntegrityLevel.TRUSTED
+    output_integrity = IntegrityLevel.TRUSTED if is_explicitly_trusted else IntegrityLevel.UNTRUSTED
     output_readers = frozenset({"internal_restricted"}) if is_secret else PUBLIC_READERS
 
     return {

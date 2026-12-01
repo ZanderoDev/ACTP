@@ -1,25 +1,26 @@
 """
-ACTP v1.1-Hardened (Algebraic Capability Transport Protocol) — Core Engine
+ACTP (Algebraic Capability Transport Protocol) — Core Engine
 Pure Python 3.11+ Standard Library (zero mandatory external dependencies).
 
-Security Hardening Applied After Deep Adversarial Audit:
-  1. Safe Template Interpolation: Replaces Python str.format() with strict `{identifier}` regex
-     substitution — eliminates `{x.__class__.__mro__}` / `{x[0]}` attribute-traversal leaks.
-  2. Static + Runtime Schema Validation: Validates required args, types, and enums BOTH at
-     Pass 2 (literals) AND at runtime (variable indirection bypass `x = "P99"; tool(sev=x)`).
-  3. Polynomial + Exponential Anti-ReDoS: Blocks nested quantifiers, quantified alternations,
-     backreferences, lookarounds, AND multiple adjacent unbounded quantifiers (`.*.*`, `a+a+a+`).
-  4. Cumulative Per-Plan & Per-Session `q_extract` Entropy Budget: Prevents multi-call
-     entropy-cap bypass (chaining 10x 24-bit q_extract calls to smuggle arbitrary payloads).
-  5. Thread-Safe Approval Consumption (`threading.RLock`): Eliminates TOCTOU replay races.
-  6. Broker-Side Output Secret Scrubbing in `DirectVaultedDriver` (blocks upstream echo leaks).
-  7. Explicit `N_max` / `J_max` Row & Join Budgets + Safe `CASHeap.handles()` Snapshot.
-  8. Pluggable Semantic Reranker Hook in `find()` alongside BM25 (k1=1.2, b=0.75) + Trigrams.
+Security & Reliability Invariants Enforced:
+  1. Total-Functional ACTP-IR AST Whitelist (zero eval/exec, native PC-tainted branch()).
+  2. Strict Linear-Safe Anti-ReDoS Guard (blocks repeated groups like `(a?){28}`, >1 unbounded
+     quantifier like `a*a*b`, lookarounds, backrefs) + regex input length cap + plan wall-clock timeout.
+  3. Safe Template Interpolation (`safe_template_render`): strict `{identifier}` only.
+  4. Dual-Lattice IFC (Integrity x Readers) enforced on tool args, implicit PC branches, AND
+     terminal broker output against explicit `caller_principal`.
+  5. 128-bit CID + 128-bit HMAC Capability Handles (`cap://<32-cid>.<32-hmac>`) including
+     provenance in canonical hash; hard RAM/disk/row budgets; full SQLite metadata recovery on restart.
+  6. Atomic per-key Idempotency Locks + Saga registration BEFORE CAS allocation.
+  7. Complete multi-argument single-use approval resolution + RLock TOCTOU protection.
+  8. Extended Static + Runtime Schema Validator (`enum`, types, `additionalProperties`, numeric bounds).
+  9. Fail-closed UNTRUSTED defaults for both MCP Stdio and MCP Stateless HTTP adapters + RPC timeouts.
 """
 
 from __future__ import annotations
 
 import ast
+import concurrent.futures
 import hashlib
 import hmac
 import json
@@ -27,6 +28,7 @@ import math
 import os
 import re
 import secrets
+import select
 import sqlite3
 import subprocess
 import tempfile
@@ -47,7 +49,7 @@ _TOKEN_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 
 
 def estimate_tokens(obj: Any) -> int:
-    """Deterministic comparator used across VMP v2 and baselines."""
+    """Deterministic comparator used across baselines."""
     text = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
     if not text:
         return 0
@@ -59,7 +61,7 @@ def estimate_tokens(obj: Any) -> int:
 
 
 def estimate_bpe_approx(obj: Any) -> int:
-    """Conservative cl100k_base BPE approximation (~3.8-4.0 chars/token on structured JSON)."""
+    """Conservative ~4 chars/token approximation (not an exact cl100k_base BPE tokenizer)."""
     text = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
     return max(1, (len(text) + 3) // 4) if text else 0
 
@@ -113,11 +115,12 @@ class CapabilityLabel:
         return ("*" in self.readers) or (principal in self.readers)
 
     def canonical(self) -> str:
-        return f"i={int(self.integrity)};r={','.join(sorted(self.readers))}"
+        """Includes integrity, readers, AND provenance so distinct sources are never conflated."""
+        return f"i={int(self.integrity)};r={','.join(sorted(self.readers))};p={self.provenance}"
 
 
 # =============================================================================
-# 3. CONTENT-ADDRESSED UNFORGEABLE MEMORY BUS (CAS + HMAC + TWO-TIER SPILLOVER)
+# 3. CONTENT-ADDRESSED MEMORY BUS (128-BIT CID + 128-BIT HMAC + SQLITE RECOVERY)
 # =============================================================================
 
 class ACTPError(Exception):
@@ -144,37 +147,88 @@ class CASEntry:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
-
 class SQLiteCASBackend:
-    """Persistent multi-process SQLite CAS spillover backend (pure Python stdlib, Redis/S3 drop-in interface)."""
+    """Persistent SQLite CAS backend storing BOTH object payloads AND handle metadata for restart recovery."""
 
     def __init__(self, db_path: str):
         self.db_path = db_path
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute("CREATE TABLE IF NOT EXISTS cas_objects (cid TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS cas_meta (
+                handle TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                cid TEXT NOT NULL,
+                data_type TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                integrity INTEGER NOT NULL,
+                readers_json TEXT NOT NULL,
+                provenance TEXT NOT NULL,
+                source TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                metadata_json TEXT NOT NULL
+            )"""
+        )
         self._conn.commit()
 
     def put_bytes(self, cid: str, raw: bytes) -> str:
-        self._conn.execute("INSERT OR REPLACE INTO cas_objects (cid, payload) VALUES (?, ?)", (cid, raw))
-        self._conn.commit()
-        return f"sqlite://{cid}"
+        with self._lock:
+            self._conn.execute("INSERT OR REPLACE INTO cas_objects (cid, payload) VALUES (?, ?)", (cid, raw))
+            self._conn.commit()
+            return f"sqlite://{cid}"
+
+    def put_meta(self, session_id: str, entry: CASEntry) -> None:
+        with self._lock:
+            self._conn.execute(
+                """INSERT OR REPLACE INTO cas_meta
+                (handle, session_id, cid, data_type, size_bytes, integrity, readers_json, provenance, source, created_at, metadata_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    entry.handle, session_id, entry.cid, entry.data_type, entry.size_bytes,
+                    int(entry.label.integrity), json.dumps(sorted(entry.label.readers)),
+                    entry.label.provenance, entry.source, entry.created_at, json.dumps(entry.metadata),
+                ),
+            )
+            self._conn.commit()
+
+    def load_session_meta(self, session_id: str) -> List[CASEntry]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT handle, cid, data_type, size_bytes, integrity, readers_json, provenance, source, created_at, metadata_json "
+                "FROM cas_meta WHERE session_id = ?",
+                (session_id,),
+            ).fetchall()
+            out: List[CASEntry] = []
+            for h, cid, dt, sz, integ, r_js, prov, src, ts, m_js in rows:
+                lb = CapabilityLabel(IntegrityLevel(integ), frozenset(json.loads(r_js)), prov)
+                out.append(CASEntry(
+                    handle=h, cid=cid, data_type=dt, size_bytes=sz, label=lb, source=src,
+                    created_at=ts, in_ram=False, data=None, spill_path=f"sqlite://{cid}",
+                    pinned=False, metadata=json.loads(m_js),
+                ))
+            return out
 
     def get_bytes(self, cid: str) -> bytes:
-        row = self._conn.execute("SELECT payload FROM cas_objects WHERE cid = ?", (cid,)).fetchone()
-        if row is None:
-            raise ACTPError("HANDLE_NOT_FOUND", f"CID '{cid}' missing in SQLite CAS backend.")
-        return bytes(row[0])
+        with self._lock:
+            row = self._conn.execute("SELECT payload FROM cas_objects WHERE cid = ?", (cid,)).fetchone()
+            if row is None:
+                raise ACTPError("HANDLE_NOT_FOUND", f"CID '{cid}' missing in SQLite CAS backend.")
+            return bytes(row[0])
 
-    def delete_bytes(self, cid: str) -> None:
-        self._conn.execute("DELETE FROM cas_objects WHERE cid = ?", (cid,))
-        self._conn.commit()
+    def delete_entry(self, handle: str, cid: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM cas_meta WHERE handle = ?", (handle,))
+            self._conn.execute("DELETE FROM cas_objects WHERE cid = ?", (cid,))
+            self._conn.commit()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
 
 class CASHeap:
-    """Thread-safe, Content-Addressed, HMAC-Signed Out-of-Band Memory Bus."""
+    """Thread-safe, Content-Addressed, 128-bit HMAC-Signed Out-of-Band Memory Bus with Hard Budgets."""
 
     def __init__(
         self,
@@ -182,7 +236,7 @@ class CASHeap:
         session_secret: bytes,
         max_ram_bytes: int = 2 * 1024 * 1024,
         max_disk_bytes: int = 20 * 1024 * 1024,
-        storage_backend: Optional[Any] = None,
+        storage_backend: Optional[SQLiteCASBackend] = None,
     ):
         self.session_id = session_id
         self._secret = session_secret
@@ -197,6 +251,14 @@ class CASHeap:
         self.dedup_hits = 0
         self._backend = storage_backend
         self._spill_dir = tempfile.TemporaryDirectory(prefix="actp_cas_")
+
+        # Recover persisted entries for this session if SQLite backend is attached
+        if self._backend is not None:
+            for ent in self._backend.load_session_meta(self.session_id):
+                expected = f"cap://{ent.cid}.{self._sign_cid(ent.cid)}"
+                if hmac.compare_digest(ent.handle, expected):
+                    self._entries[ent.handle] = ent
+                    self._disk_used += ent.size_bytes
 
     def close(self) -> None:
         with self._lock:
@@ -213,7 +275,7 @@ class CASHeap:
 
     def _sign_cid(self, cid: str) -> str:
         msg = f"{self.session_id}:{cid}".encode("utf-8")
-        return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()[:12]
+        return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()[:32]  # 128-bit HMAC tag
 
     def _verify_handle(self, handle: str) -> str:
         if not handle.startswith("cap://") or "." not in handle[6:]:
@@ -254,7 +316,8 @@ class CASHeap:
                 "OBJECT_TOO_LARGE",
                 f"Payload ({size} bytes) exceeds max CAS budget ({self.max_disk_bytes} bytes).",
             )
-        cid_hash = hashlib.sha256(raw + b"||" + label.canonical().encode("utf-8")).hexdigest()[:16]
+        # 128-bit CID bound to canonical payload + full label (including provenance)
+        cid_hash = hashlib.sha256(raw + b"||" + label.canonical().encode("utf-8")).hexdigest()[:32]
         handle = f"cap://{cid_hash}.{self._sign_cid(cid_hash)}"
 
         with self._lock:
@@ -266,18 +329,31 @@ class CASHeap:
             dtype = self._detect_type(value)
             meta = self._build_metadata(value, dtype)
 
+            # Enforce hard RAM limit! Spill unpinned entries; if still over budget, either spill incoming or reject if pinned.
             if size <= self.max_ram_bytes:
                 self._ensure_ram_budget(size)
-                entry = CASEntry(
-                    handle=handle, cid=cid_hash, data_type=dtype, size_bytes=size,
-                    label=label, source=source, created_at=time.time(),
-                    in_ram=True, data=value, spill_path=None, pinned=pin, metadata=meta,
-                )
-                self._entries[handle] = entry
-                self._ram_used += size
-                return entry
+                if self._ram_used + size <= self.max_ram_bytes:
+                    entry = CASEntry(
+                        handle=handle, cid=cid_hash, data_type=dtype, size_bytes=size,
+                        label=label, source=source, created_at=time.time(),
+                        in_ram=True, data=value, spill_path=None, pinned=pin, metadata=meta,
+                    )
+                    self._entries[handle] = entry
+                    self._ram_used += size
+                    if self._backend is not None:
+                        self._backend.put_bytes(cid_hash, raw)
+                        self._backend.put_meta(self.session_id, entry)
+                    return entry
+                elif pin:
+                    raise ACTPError(
+                        "RAM_BUDGET_EXCEEDED",
+                        f"Cannot pin {size} bytes: RAM budget ({self.max_ram_bytes} bytes) exhausted by pinned entries.",
+                    )
 
+            # Spill directly to disk/SQLite backend
             self._ensure_disk_budget(size)
+            if self._disk_used + size > self.max_disk_bytes:
+                raise ACTPError("DISK_BUDGET_EXCEEDED", f"Disk budget ({self.max_disk_bytes} bytes) exhausted.")
             if self._backend is not None:
                 spill_path = self._backend.put_bytes(cid_hash, raw)
             else:
@@ -288,10 +364,12 @@ class CASHeap:
             entry = CASEntry(
                 handle=handle, cid=cid_hash, data_type=dtype, size_bytes=size,
                 label=label, source=source, created_at=time.time(),
-                in_ram=False, data=None, spill_path=spill_path, pinned=pin, metadata=meta,
+                in_ram=False, data=None, spill_path=spill_path, pinned=False, metadata=meta,
             )
             self._entries[handle] = entry
             self._disk_used += size
+            if self._backend is not None:
+                self._backend.put_meta(self.session_id, entry)
             return entry
 
     def _ensure_ram_budget(self, incoming: int) -> None:
@@ -318,13 +396,17 @@ class CASHeap:
         self._ram_used -= entry.size_bytes
         self._disk_used += len(raw)
         self.spill_events += 1
+        if self._backend is not None:
+            self._backend.put_meta(self.session_id, entry)
 
     def _ensure_disk_budget(self, incoming: int) -> None:
         for h, entry in list(self._entries.items()):
             if self._disk_used + incoming <= self.max_disk_bytes:
                 break
             if not entry.in_ram and not entry.pinned:
-                if entry.spill_path and os.path.exists(entry.spill_path):
+                if self._backend is not None and entry.spill_path and entry.spill_path.startswith("sqlite://"):
+                    self._backend.delete_entry(h, entry.cid)
+                elif entry.spill_path and os.path.exists(entry.spill_path):
                     os.remove(entry.spill_path)
                 self._disk_used -= entry.size_bytes
                 del self._entries[h]
@@ -365,33 +447,42 @@ class CASHeap:
 
 
 # =============================================================================
-# 4. TOTAL-FUNCTIONAL PIPE-AST COMPILER (ZERO eval/exec, HARDENED ReDoS + SAFE TEMPLATE)
+# 4. TOTAL-FUNCTIONAL PIPE-AST COMPILER (STRICT ANTI-ReDoS + SAFE TEMPLATE)
 # =============================================================================
 
-_REDOS_NESTED_QUANT = re.compile(r"\([^)]*([+*]|\{\d+,\d*\})[^)]*\)\s*([+*?]|\{\d+,\d*\})")
-_REDOS_ALT_QUANT = re.compile(r"\([^)]*\|[^)]*\)\s*([+*]|\{\d+,\d*\})")
 _REDOS_BACKREF = re.compile(r"\\[1-9]")
 _REDOS_LOOKAROUND = re.compile(r"\(\?[=!<]")
+_REDOS_REPEATED_GROUP = re.compile(r"\([^)]*\)\s*([+*?]|\{\d+(?:,\d*)?\})")
 _UNBOUNDED_QUANT = re.compile(r"(?<!\\)([+*]|\{\d+,\s*\})")
+_BOUNDED_QUANT = re.compile(r"\{(\d+)(?:,(\d*))?\}")
 _SAFE_TEMPLATE_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+MAX_REGEX_INPUT_CHARS = 4096
 
 
 def validate_safe_regex(pattern: str) -> None:
-    """Rejects both exponential AND polynomial ReDoS patterns statically."""
+    """
+    Strict linear-safe regex validator:
+      - Rejects backreferences & lookarounds
+      - Rejects ANY repeated group `(...)+`, `(...)*`, `(...)?`, `(...){n}` (blocks `(a?){28}a{28}`, `(a+)+`, `(a|aa)+`)
+      - Allows AT MOST 1 unbounded quantifier in the entire pattern (blocks `a*a*b`, `.*.*x`)
+      - Caps bounded quantifiers `{n,m}` at <= 16
+    """
     if len(pattern) > 128:
         raise ACTPError("UNSAFE_REGEX", "Regex pattern exceeds 128-character safety limit.")
     if _REDOS_BACKREF.search(pattern):
-        raise ACTPError("UNSAFE_REGEX", "Backreferences are disallowed to guarantee linear matching.")
+        raise ACTPError("UNSAFE_REGEX", "Backreferences are disallowed.")
     if _REDOS_LOOKAROUND.search(pattern):
-        raise ACTPError("UNSAFE_REGEX", "Lookaround assertions are disallowed in ACTP-IR regex.")
-    if _REDOS_NESTED_QUANT.search(pattern):
-        raise ACTPError("UNSAFE_REGEX", f"Nested quantifier (exponential ReDoS) rejected: '{pattern}'.")
-    if _REDOS_ALT_QUANT.search(pattern):
-        raise ACTPError("UNSAFE_REGEX", f"Quantified alternation (exponential ReDoS) rejected: '{pattern}'.")
-    # Polynomial ReDoS guard: >2 unbounded quantifiers in a single pattern (e.g. .*.*.* or a+a+a+)
-    if len(_UNBOUNDED_QUANT.findall(pattern)) > 2:
+        raise ACTPError("UNSAFE_REGEX", "Lookaround assertions are disallowed.")
+    if _REDOS_REPEATED_GROUP.search(pattern):
+        raise ACTPError("UNSAFE_REGEX", f"Quantified group (exponential ReDoS risk) rejected: '{pattern}'.")
+    if len(_UNBOUNDED_QUANT.findall(pattern)) > 1:
         raise ACTPError("UNSAFE_REGEX", f"Multiple unbounded quantifiers (polynomial ReDoS risk) rejected: '{pattern}'.")
+    for m in _BOUNDED_QUANT.finditer(pattern):
+        lo = int(m.group(1))
+        hi = int(m.group(2)) if m.group(2) else lo
+        if lo > 16 or hi > 16:
+            raise ACTPError("UNSAFE_REGEX", f"Bounded quantifier exceeds safety cap 16: '{m.group(0)}'.")
     try:
         re.compile(pattern)
     except re.error as exc:
@@ -399,10 +490,6 @@ def validate_safe_regex(pattern: str) -> None:
 
 
 def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
-    """
-    Replaces Python str.format() to block `{x.__class__.__mro__}` and `{x[0]}` traversal attacks.
-    Allows strictly `{identifier}` where identifier is a simple key in kv_vals.
-    """
     def _replace(match: re.Match[str]) -> str:
         key = match.group(1)
         if not _IDENT_RE.match(key):
@@ -413,7 +500,6 @@ def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
         if key not in kv_vals:
             raise ACTPError("TEMPLATE_KEY_ERROR", f"Missing template variable '{key}'.")
         return str(kv_vals[key])
-
     return _SAFE_TEMPLATE_PLACEHOLDER.sub(_replace, fmt)
 
 
@@ -425,8 +511,6 @@ class CompiledStep:
 
 
 class ACTPCompiler:
-    """Compiles Total-Functional Pipe-AST expressions into validated DAG steps (zero eval/exec)."""
-
     ALLOWED_PIPES = {"filter", "select", "sort", "group_count", "join", "slice", "lines", "count"}
     ALLOWED_BUILTINS = {"cap", "q_extract", "template", "branch"}
     MAX_STEPS = 32
@@ -472,10 +556,7 @@ class ACTPCompiler:
                 self._validate_expr(stmt.value, defined)
                 steps.append(CompiledStep(target=None, is_return=True, expr=stmt.value))
             else:
-                raise ACTPError(
-                    "TOTALITY_VIOLATION",
-                    f"Construct '{type(stmt).__name__}' is forbidden in Total-Functional ACTP-IR.",
-                )
+                raise ACTPError("TOTALITY_VIOLATION", f"Construct '{type(stmt).__name__}' is forbidden in ACTP-IR.")
         return steps
 
     def _validate_expr(self, node: ast.AST, defined: Set[str]) -> None:
@@ -514,7 +595,6 @@ class ACTPCompiler:
             if node.func.id == "template":
                 if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
                     raise ACTPError("COMPILE_ERROR", "template() requires a literal format string as first arg.")
-                # Static check on template placeholders!
                 for m in _SAFE_TEMPLATE_PLACEHOLDER.finditer(node.args[0].value):
                     if not _IDENT_RE.match(m.group(1)):
                         raise ACTPError("UNSAFE_TEMPLATE", f"Disallowed template placeholder '{{{m.group(1)}}}'.")
@@ -607,6 +687,8 @@ def _eval_predicate(pred: ast.AST, row: Any) -> bool:
         if pred.func.id == "contains":
             return pat in field_val
         if pred.func.id == "regex":
+            if len(field_val) > MAX_REGEX_INPUT_CHARS:
+                raise ACTPError("BUDGET_EXCEEDED", f"regex() input exceeds {MAX_REGEX_INPUT_CHARS} chars safety cap.")
             return re.search(pat, field_val) is not None
     if isinstance(pred, ast.Compare):
         lhs = _val(pred.left)
@@ -636,7 +718,7 @@ def _eval_predicate(pred: ast.AST, row: Any) -> bool:
 
 
 # =============================================================================
-# 5. TOOL SPECS, CREDENTIAL VAULT (WITH SCRUBBING), & UNIVERSAL TRANSPORTS
+# 5. TOOL SPECS, EXTENDED SCHEMA VALIDATOR, VAULT, & FAIL-CLOSED TRANSPORTS
 # =============================================================================
 
 @dataclass
@@ -681,27 +763,52 @@ class ToolSpec:
         return f"{self.name}({','.join(parts)})->{self.return_type} !{rk}"
 
 
+def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: Dict[str, Any], prefix: str = "") -> None:
+    """Validates required keys, additionalProperties: False, types, enums, numeric & string bounds."""
+    props = schema.get("properties", {})
+    req = set(schema.get("required", []))
+    missing = req - set(obj.keys())
+    if missing:
+        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{prefix}' missing required args: {sorted(missing)}")
+    if schema.get("additionalProperties") is False:
+        extra = set(obj.keys()) - set(props.keys())
+        if extra:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{prefix}' forbids additionalProperties: {sorted(extra)}")
+    for k, val in obj.items():
+        if k in props:
+            validate_arg_against_schema(tool_name, f"{prefix}.{k}" if prefix else k, val, {f"{prefix}.{k}" if prefix else k: props[k]})
+
+
 def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: Dict[str, Any]) -> None:
-    """Shared static + runtime schema validator (eliminates variable-indirection enum/type bypass)."""
     if arg_name not in props:
         return
     p_schema = props[arg_name]
     if "enum" in p_schema and val not in p_schema["enum"]:
-        raise ACTPError(
-            "SCHEMA_VIOLATION",
-            f"Invalid enum value '{val}' for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}",
-        )
+        raise ACTPError("SCHEMA_VIOLATION", f"Invalid enum value '{val}' for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}")
     expected_t = p_schema.get("type")
-    if expected_t == "integer" and not (isinstance(val, int) and not isinstance(val, bool)):
-        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires integer.")
-    if expected_t == "string" and not isinstance(val, str):
-        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires string.")
-    if expected_t == "boolean" and not isinstance(val, bool):
+    if expected_t == "integer":
+        if not (isinstance(val, int) and not isinstance(val, bool)):
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires integer.")
+        if "minimum" in p_schema and val < p_schema["minimum"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
+        if "maximum" in p_schema and val > p_schema["maximum"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
+    elif expected_t == "string":
+        if not isinstance(val, str):
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires string.")
+        if "minLength" in p_schema and len(val) < p_schema["minLength"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' shorter than minLength {p_schema['minLength']}.")
+        if "maxLength" in p_schema and len(val) > p_schema["maxLength"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' longer than maxLength {p_schema['maxLength']}.")
+    elif expected_t == "boolean" and not isinstance(val, bool):
         raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires boolean.")
-    if expected_t == "array" and not isinstance(val, list):
+    elif expected_t == "array" and not isinstance(val, list):
         raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires array.")
-    if expected_t == "object" and not isinstance(val, dict):
-        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
+    elif expected_t == "object":
+        if not isinstance(val, dict):
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
+        if "properties" in p_schema or p_schema.get("additionalProperties") is False:
+            validate_object_against_schema(tool_name, val, p_schema, prefix=f".{arg_name}")
 
 
 class BrokerCredentialVault:
@@ -764,12 +871,21 @@ class DirectVaultedDriver:
 
 
 class MCPStdioAdapter:
-    """Real Legacy MCP 2025-03-26 JSON-RPC 2.0 over stdio adapter with SHA-256 rug-pull pinning."""
+    """MCP JSON-RPC 2.0 over stdio adapter with SHA-256 rug-pull pinning, fail-closed UNTRUSTED default, & RPC timeout."""
 
-    def __init__(self, command: List[str], namespace: str, default_integrity: IntegrityLevel = IntegrityLevel.UNTRUSTED):
+    def __init__(
+        self,
+        command: List[str],
+        namespace: str,
+        default_integrity: IntegrityLevel = IntegrityLevel.UNTRUSTED,
+        rpc_timeout_sec: float = 10.0,
+        max_response_bytes: int = 10 * 1024 * 1024,
+    ):
         self.command = command
         self.namespace = namespace
         self.default_integrity = default_integrity
+        self.rpc_timeout_sec = rpc_timeout_sec
+        self.max_response_bytes = max_response_bytes
         self._proc: Optional[subprocess.Popen[str]] = None
         self._req_id = 0
         self._pinned: Dict[str, str] = {}
@@ -780,7 +896,7 @@ class MCPStdioAdapter:
         )
         res = self._rpc("initialize", {
             "protocolVersion": "2025-03-26", "capabilities": {},
-            "clientInfo": {"name": "actp-v1-bridge", "version": "1.1.0"},
+            "clientInfo": {"name": "actp-bridge", "version": "1.0.0"},
         })
         self._notify("notifications/initialized", {})
         return res
@@ -799,9 +915,14 @@ class MCPStdioAdapter:
         req = {"jsonrpc": "2.0", "id": self._req_id, "method": method, "params": params}
         self._proc.stdin.write(json.dumps(req) + "\n")
         self._proc.stdin.flush()
-        line = self._proc.stdout.readline()
+        ready, _, _ = select.select([self._proc.stdout], [], [], self.rpc_timeout_sec)
+        if not ready:
+            raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
+        line = self._proc.stdout.readline(self.max_response_bytes + 1)
         if not line:
             raise RuntimeError("MCP stdio closed unexpectedly.")
+        if len(line) > self.max_response_bytes:
+            raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
         resp = json.loads(line)
         if "error" in resp:
             raise RuntimeError(f"MCP RPC error: {resp['error']}")
@@ -818,7 +939,7 @@ class MCPStdioAdapter:
         for t in res.get("tools", []):
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
-            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "internal_ops"
+            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "EXTERNAL_UNVERIFIED"
             if use_autogate:
                 from .actp_extensions import autogate_infer_policy
                 pol = autogate_infer_policy(t)
@@ -856,12 +977,21 @@ class MCPStdioAdapter:
 
 
 class MCPStatelessHTTPAdapter:
-    """Real MCP 2026-07-28 Stateless HTTP Bridge using per-request _meta protocol metadata."""
+    """Minimal JSON-RPC Stateless HTTP Adapter (fail-closed UNTRUSTED default + SHA-256 pinning; SSE not yet implemented)."""
 
-    def __init__(self, endpoint_url: str, namespace: str, default_integrity: IntegrityLevel = IntegrityLevel.TRUSTED):
+    def __init__(
+        self,
+        endpoint_url: str,
+        namespace: str,
+        default_integrity: IntegrityLevel = IntegrityLevel.UNTRUSTED,
+        rpc_timeout_sec: float = 5.0,
+        max_response_bytes: int = 10 * 1024 * 1024,
+    ):
         self.endpoint_url = endpoint_url
         self.namespace = namespace
         self.default_integrity = default_integrity
+        self.rpc_timeout_sec = rpc_timeout_sec
+        self.max_response_bytes = max_response_bytes
         self._req_id = 0
         self._pinned: Dict[str, str] = {}
 
@@ -873,7 +1003,7 @@ class MCPStatelessHTTPAdapter:
             "method": method,
             "params": {
                 **params,
-                "_meta": {"protocolVersion": "2026-07-28", "stateless": True, "client": "actp-v1.1"},
+                "_meta": {"stateless": True, "client": "actp-http-adapter"},
             },
         }
         req = urllib.request.Request(
@@ -882,8 +1012,11 @@ class MCPStatelessHTTPAdapter:
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=self.rpc_timeout_sec) as resp:
+            raw_bytes = resp.read(self.max_response_bytes + 1)
+            if len(raw_bytes) > self.max_response_bytes:
+                raise ACTPError("OBJECT_TOO_LARGE", "MCP HTTP response exceeded max_response_bytes.")
+            payload = json.loads(raw_bytes.decode("utf-8"))
         if "error" in payload:
             raise RuntimeError(f"MCP Stateless HTTP error: {payload['error']}")
         return payload["result"]
@@ -894,7 +1027,7 @@ class MCPStatelessHTTPAdapter:
         for t in res.get("tools", []):
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
-            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "internal_ops"
+            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "EXTERNAL_UNVERIFIED"
             if use_autogate:
                 from .actp_extensions import autogate_infer_policy
                 pol = autogate_infer_policy(t)
@@ -925,7 +1058,7 @@ class MCPStatelessHTTPAdapter:
 
 
 # =============================================================================
-# 6. HYBRID DISCOVERY ENGINE (BM25 + TRIGRAMS + SYNONYMS + OPTIONAL SEMANTIC HOOK)
+# 6. HYBRID DISCOVERY ENGINE (BM25 + TRIGRAMS + SYNONYMS + SEMANTIC HOOK)
 # =============================================================================
 
 _SYNONYMS: Dict[str, List[str]] = {
@@ -954,7 +1087,7 @@ def _tokenize_words(text: str) -> List[str]:
 
 
 # =============================================================================
-# 7. ACTP v1.1-HARDENED BROKER
+# 7. ACTP BROKER (ATOMIC IDEMPOTENCY, TERMINAL READERS CHECK, HANDLER TIMEOUTS)
 # =============================================================================
 
 @dataclass
@@ -991,7 +1124,7 @@ class ACTPBroker:
         },
         {
             "name": "actp.run",
-            "description": "Run total algebraic DAG plan (a=ns.fn(k=v); b=a|filter(...); return b). Supports cap:// handles and q_extract.",
+            "description": "Run total algebraic DAG plan (a=ns.fn(k=v); b=a|filter(...); return b). Supports cap:// handles, branch(), and q_extract.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1013,18 +1146,26 @@ class ACTPBroker:
         max_q_entropy_per_call: float = 24.0,
         max_q_entropy_per_plan: float = 36.0,
         max_q_entropy_per_session: float = 128.0,
+        caller_principal: str = "internal_ops",
+        plan_timeout_sec: float = 5.0,
+        handler_timeout_sec: float = 10.0,
+        session_id: Optional[str] = None,
+        session_secret: Optional[bytes] = None,
         q_llm_extractor: Optional[Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = None,
         semantic_scorer: Optional[Callable[[str, List[ToolSpec]], Dict[str, float]]] = None,
-        storage_backend: Optional[Any] = None,
+        storage_backend: Optional[SQLiteCASBackend] = None,
     ):
-        self.session_id = f"sess_{secrets.token_hex(6)}"
-        self._session_secret = secrets.token_bytes(32)
+        self.session_id = session_id or f"sess_{secrets.token_hex(6)}"
+        self._session_secret = session_secret or secrets.token_bytes(32)
+        self.caller_principal = caller_principal
         self.inline_cap_tokens = inline_cap_tokens
         self.max_rows = max_rows
         self.max_join_rows = max_join_rows
         self.max_q_entropy_per_call = max_q_entropy_per_call
         self.max_q_entropy_per_plan = max_q_entropy_per_plan
         self.max_q_entropy_per_session = max_q_entropy_per_session
+        self.plan_timeout_sec = plan_timeout_sec
+        self.handler_timeout_sec = handler_timeout_sec
         self.heap = CASHeap(
             session_id=self.session_id,
             session_secret=self._session_secret,
@@ -1038,6 +1179,8 @@ class ACTPBroker:
         self.taint_audit: List[str] = []
         self._approval_lock = threading.RLock()
         self._approvals: Dict[str, ApprovalRecord] = {}
+        self._idem_guard_lock = threading.Lock()
+        self._idem_key_locks: Dict[str, threading.Lock] = {}
         self._idempotency_journal: Dict[str, CASEntry] = {}
         self._q_llm = q_llm_extractor or self._default_q_llm_extractor
         self._semantic_scorer = semantic_scorer
@@ -1054,12 +1197,19 @@ class ACTPBroker:
             self.register_tool(s)
         return [s.name for s in specs]
 
-    # --- Thread-Safe Single-Use Nonce + TTL Human Approval ---
+    def _get_idem_lock(self, key: str) -> threading.Lock:
+        with self._idem_guard_lock:
+            lk = self._idem_key_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self._idem_key_locks[key] = lk
+            return lk
+
     def issue_approval(self, tool_name: str, args: Dict[str, Any], ttl_sec: float = 300.0) -> str:
         nonce = secrets.token_hex(8)
         payload = json.dumps({"tool": tool_name, "args": args}, sort_keys=True, separators=(",", ":")).encode()
-        digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:20]
-        token = f"appr_{nonce}_{digest[:10]}"
+        digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:32]
+        token = f"appr_{nonce}_{digest[:16]}"
         with self._approval_lock:
             self._approvals[token] = ApprovalRecord(digest=digest, expires_at=time.time() + ttl_sec, used=False)
         return token
@@ -1068,7 +1218,7 @@ class ACTPBroker:
         if not token:
             return False
         payload = json.dumps({"tool": tool_name, "args": args}, sort_keys=True, separators=(",", ":")).encode()
-        digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:20]
+        digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:32]
         with self._approval_lock:
             rec = self._approvals.get(token)
             if rec is None or rec.used or time.time() > rec.expires_at:
@@ -1080,11 +1230,7 @@ class ACTPBroker:
 
     def _suggest_tools(self, bad_name: str, k: int = 2) -> List[str]:
         q_tri = _trigrams(bad_name)
-        scored = []
-        for name in self.tools:
-            t_tri = _trigrams(name)
-            sim = len(q_tri & t_tri) / max(1, len(q_tri | t_tri))
-            scored.append((sim, name))
+        scored = [(len(q_tri & _trigrams(n)) / max(1, len(q_tri | _trigrams(n))), n) for n in self.tools]
         scored.sort(reverse=True)
         return [n for _, n in scored[:k]]
 
@@ -1105,38 +1251,25 @@ class ACTPBroker:
             expanded.update(_SYNONYMS.get(t, []))
 
         spec_list = list(self.tools.values())
-        docs: List[Tuple[ToolSpec, List[str], str]] = []
-        for spec in spec_list:
-            full_txt = f"{spec.name} {spec.namespace} {spec.summary}".lower()
-            docs.append((spec, _tokenize_words(full_txt), full_txt))
-
+        docs = [(spec, _tokenize_words(f"{spec.name} {spec.namespace} {spec.summary}".lower()), f"{spec.name} {spec.namespace} {spec.summary}".lower()) for spec in spec_list]
         N = max(1, len(docs))
         avgdl = sum(len(toks) for _, toks, _ in docs) / N
         k1, b = 1.2, 0.75
 
-        df: Dict[str, int] = {}
-        for term in expanded:
-            df[term] = sum(1 for _, toks, txt in docs if (term in toks or term in txt))
-
+        df = {term: sum(1 for _, toks, txt in docs if (term in toks or term in txt)) for term in expanded}
         sem_scores = self._semantic_scorer(query, spec_list) if self._semantic_scorer else {}
         q_tri = _trigrams(query)
         scored: List[Tuple[float, ToolSpec]] = []
         for spec, toks, full_txt in docs:
-            score = 0.0
-            if query.lower() == spec.name.lower():
-                score += 100.0
+            score = 100.0 if query.lower() == spec.name.lower() else 0.0
             dl = max(1, len(toks))
             name_low = spec.name.lower()
             for term in expanded:
-                tf = toks.count(term)
-                if tf == 0 and term in full_txt:
-                    tf = 1
+                tf = toks.count(term) or (1 if term in full_txt else 0)
                 if tf > 0:
                     idf = math.log(1.0 + (N - df[term] + 0.5) / (df[term] + 0.5))
                     bm25 = idf * ((tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * dl / max(1.0, avgdl))))
-                    boost = 2.2 if term in name_low else 1.0
-                    weight = 1.0 if term in raw_terms else 0.7
-                    score += bm25 * boost * weight
+                    score += bm25 * (2.2 if term in name_low else 1.0) * (1.0 if term in raw_terms else 0.7)
             t_tri = _trigrams(spec.name + " " + spec.summary)
             if q_tri and t_tri:
                 score += 1.5 * (len(q_tri & t_tri) / len(q_tri | t_tri))
@@ -1162,22 +1295,19 @@ class ACTPBroker:
 
     @staticmethod
     def _default_q_llm_extractor(raw_data: Any, schema: Dict[str, Any]) -> Dict[str, Any]:
+        """Deterministic heuristic fallback used ONLY when no live Q-LLM callback is supplied."""
         text = json.dumps(raw_data, ensure_ascii=False) if not isinstance(raw_data, str) else raw_data
         low = text.lower()
         extracted: Dict[str, Any] = {}
         for field_name, domain in schema.items():
             if isinstance(domain, list):
-                matched = None
-                for opt in domain:
-                    if str(opt).lower() in low:
-                        matched = opt
-                        break
-                extracted[field_name] = matched if matched is not None else domain[0]
+                matched = next((opt for opt in domain if str(opt).lower() in low), domain[0])
+                extracted[field_name] = matched
             elif domain == "bool":
                 extracted[field_name] = ("error" in low or "crash" in low or "true" in low)
             elif domain == "int":
                 m = re.search(r"\b(\d+)\b", text)
-                extracted[field_name] = int(m.group(1)) if m else 0
+                extracted[field_name] = min(4095, max(0, int(m.group(1)))) if m else 0
             else:
                 raise ACTPError("UNSAFE_Q_SCHEMA", f"q_extract domain for '{field_name}' must be finite enum, 'bool', or 'int'.")
         return extracted
@@ -1192,15 +1322,29 @@ class ACTPBroker:
             elif domain == "bool":
                 entropy_bits += 1.0
             elif domain == "int":
-                entropy_bits += 12.0
+                entropy_bits += 12.0  # Strictly bounded 0..4095
             else:
-                raise ACTPError("UNSAFE_Q_SCHEMA", f"Free-text extraction disallowed in ENDORSED q_extract: '{field_name}'.")
+                raise ACTPError("UNSAFE_Q_SCHEMA", f"Free-text extraction disallowed in q_extract: '{field_name}'.")
         if entropy_bits > self.max_q_entropy_per_call:
-            raise ACTPError(
-                "UNSAFE_Q_SCHEMA",
-                f"Schema entropy ({entropy_bits:.1f} bits) exceeds per-call cap ({self.max_q_entropy_per_call:.1f} bits).",
-            )
+            raise ACTPError("UNSAFE_Q_SCHEMA", f"Schema entropy ({entropy_bits:.1f} bits) exceeds per-call cap ({self.max_q_entropy_per_call:.1f}).")
         return entropy_bits
+
+    def _validate_q_extract_output(self, extracted: Any, schema: Dict[str, Any]) -> None:
+        if not isinstance(extracted, dict):
+            raise ACTPError("Q_EXTRACT_VIOLATION", "q_extract output must be a dict.")
+        if set(extracted.keys()) != set(schema.keys()):
+            raise ACTPError("Q_EXTRACT_VIOLATION", "q_extract output keys do not match schema.")
+        for k, dom in schema.items():
+            v = extracted[k]
+            if isinstance(dom, list):
+                if v not in dom:
+                    raise ACTPError("Q_EXTRACT_VIOLATION", f"Out-of-domain enum value '{v}' for '{k}'.")
+            elif dom == "bool":
+                if not isinstance(v, bool):
+                    raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires bool, got {type(v).__name__}.")
+            elif dom == "int":
+                if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 4095):
+                    raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires 12-bit int (0..4095), got {v!r}.")
 
     def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str]) -> float:
         static_labels: Dict[str, CapabilityLabel] = {}
@@ -1230,11 +1374,9 @@ class ACTPBroker:
                     if bn == "cap":
                         if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant):
                             raise ACTPError("COMPILE_ERROR", "cap() requires a literal handle string.")
-                        entry = self.heap.get_entry(str(node.args[0].value))
-                        return entry.label
+                        return self.heap.get_entry(str(node.args[0].value)).label
                     if bn == "template":
-                        lbs = [_infer_label(kw.value) for kw in node.keywords]
-                        return CapabilityLabel.combine(lbs, "template")
+                        return CapabilityLabel.combine([_infer_label(kw.value) for kw in node.keywords], "template")
                     if bn == "branch":
                         if len(node.args) != 3:
                             raise ACTPError("COMPILE_ERROR", "branch(cond, then_expr, else_expr) requires 3 args.")
@@ -1255,25 +1397,14 @@ class ACTPBroker:
                         bits = self._compute_q_schema_entropy(schema_lit)
                         plan_q_entropy += bits
                         if plan_q_entropy > self.max_q_entropy_per_plan:
-                            raise ACTPError(
-                                "Q_ENTROPY_BUDGET_EXCEEDED",
-                                f"Cumulative plan q_extract entropy ({plan_q_entropy:.1f} bits) exceeds per-plan cap ({self.max_q_entropy_per_plan:.1f}).",
-                            )
+                            raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", f"Plan q_extract entropy ({plan_q_entropy:.1f}) exceeds {self.max_q_entropy_per_plan:.1f}.")
                         if self.metrics.q_extract_entropy_bits_used + plan_q_entropy > self.max_q_entropy_per_session:
-                            raise ACTPError(
-                                "Q_ENTROPY_BUDGET_EXCEEDED",
-                                f"Session q_extract entropy cap ({self.max_q_entropy_per_session:.1f} bits) exceeded.",
-                            )
-                        new_integ = min(src_lb.integrity, IntegrityLevel.ENDORSED)
-                        return CapabilityLabel(new_integ, src_lb.readers, "q_extract")
+                            raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", f"Session q_extract entropy cap ({self.max_q_entropy_per_session:.1f}) exceeded.")
+                        return CapabilityLabel(min(src_lb.integrity, IntegrityLevel.ENDORSED), src_lb.readers, "q_extract")
                 if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
                     tool_name = f"{node.func.value.id}.{node.func.attr}"
                     if tool_name not in self.tools:
-                        raise ACTPError(
-                            "UNKNOWN_TOOL",
-                            f"Tool '{tool_name}' is not registered.",
-                            suggestions=self._suggest_tools(tool_name),
-                        )
+                        raise ACTPError("UNKNOWN_TOOL", f"Tool '{tool_name}' is not registered.", suggestions=self._suggest_tools(tool_name))
                     spec = self.tools[tool_name]
                     props = spec.input_schema.get("properties", {})
                     req = set(spec.input_schema.get("required", []))
@@ -1281,6 +1412,10 @@ class ACTPBroker:
                     missing = req - provided
                     if missing:
                         raise ACTPError("SCHEMA_VIOLATION", f"Tool '{tool_name}' missing required args: {sorted(missing)}")
+                    if spec.input_schema.get("additionalProperties") is False:
+                        extra = provided - set(props.keys())
+                        if extra:
+                            raise ACTPError("SCHEMA_VIOLATION", f"Tool '{tool_name}' forbids additionalProperties: {sorted(extra)}")
 
                     arg_labels: List[CapabilityLabel] = []
                     for kw in node.keywords:
@@ -1291,27 +1426,19 @@ class ACTPBroker:
                             validate_arg_against_schema(tool_name, kw.arg, kw.value.value, props)
                         eff_lb = CapabilityLabel.combine(pc_stack + [lb], "pc_arg")
                         if not eff_lb.allows_egress(spec.egress_principal):
-                            raise ACTPError(
-                                "IFC_CONFIDENTIALITY_BLOCK",
-                                f"Pre-flight blocked secret flow into '{tool_name}.{kw.arg}' "
-                                f"(egress='{spec.egress_principal}', allowed_readers={sorted(lb.readers)}).",
-                            )
+                            raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Pre-flight blocked secret flow into '{tool_name}.{kw.arg}' (egress='{spec.egress_principal}').")
                         max_i = spec.param_max_integrity.get(
-                            kw.arg,
-                            IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED,
+                            kw.arg, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
                         )
-                        if lb.integrity > max_i and approval_token is None:
-                            raise ACTPError(
-                                "IFC_INTEGRITY_BLOCK",
-                                f"Pre-flight blocked {lb.integrity.name} data into '{tool_name}.{kw.arg}' (max={max_i.name}).",
-                            )
+                        if eff_lb.integrity > max_i and approval_token is None:
+                            raise ACTPError("IFC_INTEGRITY_BLOCK", f"Pre-flight blocked {eff_lb.integrity.name} data into '{tool_name}.{kw.arg}' (max={max_i.name}).")
                     cur_pc = CapabilityLabel.combine(pc_stack, "pc")
                     if not cur_pc.allows_egress(spec.egress_principal):
                         raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Implicit PC taint blocked '{tool_name}' (egress='{spec.egress_principal}').")
                     if spec.risk_level == RiskLevel.HIGH_SINK and cur_pc.integrity > IntegrityLevel.TRUSTED and approval_token is None:
                         raise ACTPError("IFC_INTEGRITY_BLOCK", f"Untrusted PC taint blocked high-risk sink '{tool_name}'.")
                     tool_out = CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")
-                    return CapabilityLabel.combine([tool_out] + arg_labels, tool_name)
+                    return CapabilityLabel.combine([tool_out] + arg_labels + [cur_pc], tool_name)
             return CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "unknown")
 
         for step in steps:
@@ -1331,7 +1458,17 @@ class ACTPBroker:
 
     def _check_row_budget(self, data: Any, op_name: str) -> None:
         if isinstance(data, list) and len(data) > self.max_rows:
-            raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() input rows ({len(data)}) exceed N_max={self.max_rows}.")
+            raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() rows ({len(data)}) exceed N_max={self.max_rows}.")
+
+    def _call_handler_with_timeout(self, spec: ToolSpec, args: Dict[str, Any]) -> Any:
+        if self.handler_timeout_sec <= 0:
+            return spec.handler(args)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(spec.handler, args)
+            try:
+                return fut.result(timeout=self.handler_timeout_sec)
+            except concurrent.futures.TimeoutError as exc:
+                raise ACTPError("HANDLER_TIMEOUT", f"Tool '{spec.name}' timed out after {self.handler_timeout_sec}s.") from exc
 
     def run(
         self,
@@ -1341,6 +1478,12 @@ class ACTPBroker:
         rollback_on_error: bool = False,
     ) -> Dict[str, Any]:
         self.metrics.plans_compiled += 1
+        deadline = time.perf_counter() + self.plan_timeout_sec
+
+        def _check_deadline() -> None:
+            if time.perf_counter() > deadline:
+                raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
+
         try:
             steps = self.compiler.compile(plan)
             self._preflight_verify(steps, approval_token)
@@ -1358,6 +1501,7 @@ class ACTPBroker:
         completed_caps: Dict[str, str] = {}
 
         def _eval_node(node: ast.AST) -> Tuple[Any, CapabilityLabel, Optional[CASEntry]]:
+            _check_deadline()
             if isinstance(node, ast.Constant):
                 return node.value, CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "lit"), None
             if isinstance(node, ast.Name):
@@ -1367,16 +1511,14 @@ class ACTPBroker:
                 vals, lbs = [], []
                 for elt in node.elts:
                     v, lb, _ = _eval_node(elt)
-                    vals.append(v)
-                    lbs.append(lb)
+                    vals.append(v); lbs.append(lb)
                 return (vals if isinstance(node, ast.List) else tuple(vals)), CapabilityLabel.combine(lbs, "seq"), None
             if isinstance(node, ast.Dict):
                 out_d, lbs = {}, []
                 for k_n, v_n in zip(node.keys, node.values):
                     kv, klb, _ = _eval_node(k_n)
                     vv, vlb, _ = _eval_node(v_n)
-                    out_d[kv] = vv
-                    lbs.extend([klb, vlb])
+                    out_d[kv] = vv; lbs.extend([klb, vlb])
                 return out_d, CapabilityLabel.combine(lbs, "dict"), None
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
                 data, lb, _ = _eval_node(node.left)
@@ -1386,7 +1528,12 @@ class ACTPBroker:
                 if op == "filter":
                     pred = node.right.args[0]
                     if isinstance(data, list):
-                        res = [row for row in data if _eval_predicate(pred, row)]
+                        res = []
+                        for i, row in enumerate(data):
+                            if i % 256 == 0:
+                                _check_deadline()
+                            if _eval_predicate(pred, row):
+                                res.append(row)
                     elif isinstance(data, str):
                         res = "\n".join(ln for ln in data.splitlines() if _eval_predicate(pred, ln))
                     else:
@@ -1404,47 +1551,34 @@ class ACTPBroker:
                 if op == "sort":
                     fld = str(_eval_node(node.right.args[0])[0])
                     desc = any(kw.arg == "desc" and bool(_eval_node(kw.value)[0]) for kw in node.right.keywords)
-                    # Safe heterogeneous sort key (prevents TypeError on None vs int)
                     def _safe_key(r: Any) -> Tuple[int, Any]:
                         v = r.get(fld) if isinstance(r, dict) else r
-                        if v is None:
-                            return (1, "")
-                        return (0, v)
-                    res = sorted(data, key=_safe_key, reverse=desc)
-                    return res, lb, None
+                        return (1, "") if v is None else (0, v)
+                    return sorted(data, key=_safe_key, reverse=desc), lb, None
                 if op == "group_count":
                     fld = str(_eval_node(node.right.args[0])[0])
                     counts: Dict[str, int] = {}
                     for r in data:
                         k = str(r.get(fld) if isinstance(r, dict) else r)
                         counts[k] = counts.get(k, 0) + 1
-                    res = dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True))
-                    return res, lb, None
+                    return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True)), lb, None
                 if op == "join":
                     other_data, other_lb, _ = _eval_node(node.right.args[0])
                     self._check_row_budget(other_data, "join_rhs")
-                    on_kw = [kw.value for kw in node.right.keywords if kw.arg == "on"]
-                    on_key = str(_eval_node(on_kw[0])[0])
+                    on_key = str(_eval_node([kw.value for kw in node.right.keywords if kw.arg == "on"][0])[0])
                     idx_map: Dict[Any, List[Dict[str, Any]]] = {}
                     for r in other_data:
                         if isinstance(r, dict):
-                            jk = r.get(on_key)
-                            if isinstance(jk, (dict, list)):
-                                jk = json.dumps(jk, sort_keys=True)
+                            jk = json.dumps(r.get(on_key), sort_keys=True) if isinstance(r.get(on_key), (dict, list)) else r.get(on_key)
                             idx_map.setdefault(jk, []).append(r)
                     joined: List[Dict[str, Any]] = []
                     for left_r in data:
                         if isinstance(left_r, dict):
-                            lk = left_r.get(on_key)
-                            if isinstance(lk, (dict, list)):
-                                lk = json.dumps(lk, sort_keys=True)
+                            lk = json.dumps(left_r.get(on_key), sort_keys=True) if isinstance(left_r.get(on_key), (dict, list)) else left_r.get(on_key)
                             for right_r in idx_map.get(lk, []):
                                 joined.append({**left_r, **right_r})
                                 if len(joined) > self.max_join_rows:
-                                    raise ACTPError(
-                                        "BUDGET_EXCEEDED",
-                                        f"join() output exceeded J_max={self.max_join_rows} rows.",
-                                    )
+                                    raise ACTPError("BUDGET_EXCEEDED", f"join() exceeded J_max={self.max_join_rows} rows.")
                     return joined, CapabilityLabel.combine([lb, other_lb], "join"), None
                 if op == "slice":
                     start = int(_eval_node(node.right.args[0])[0])
@@ -1455,8 +1589,7 @@ class ACTPBroker:
                     end = int(_eval_node(node.right.args[1])[0]) if len(node.right.args) > 1 else None
                     return "\n".join(str(data).splitlines()[start:end]), lb, None
                 if op == "count":
-                    c = len(data.splitlines()) if isinstance(data, str) else len(data)
-                    return c, lb, None
+                    return (len(data.splitlines()) if isinstance(data, str) else len(data)), lb, None
                 raise ACTPError("PIPE_ERROR", f"Unknown pipe op '{op}'")
 
             if isinstance(node, ast.Call):
@@ -1473,10 +1606,8 @@ class ACTPBroker:
                         for kw in node.keywords:
                             assert kw.arg is not None
                             v, lb, _ = _eval_node(kw.value)
-                            kv_vals[kw.arg] = v
-                            lbs.append(lb)
-                        rendered = safe_template_render(fmt, kv_vals)
-                        return rendered, CapabilityLabel.combine(lbs, "template"), None
+                            kv_vals[kw.arg] = v; lbs.append(lb)
+                        return safe_template_render(fmt, kv_vals), CapabilityLabel.combine(lbs, "template"), None
                     if bn == "branch":
                         c_val, c_lb, _ = _eval_node(node.args[0])
                         chosen = node.args[1] if bool(c_val) else node.args[2]
@@ -1484,17 +1615,14 @@ class ACTPBroker:
                         return r_val, CapabilityLabel.combine([c_lb, r_lb], "branch"), None
                     if bn == "q_extract":
                         src_val, src_lb, _ = _eval_node(node.args[0])
-                        schema_kw = [kw.value for kw in node.keywords if kw.arg == "schema"][0]
-                        schema = self._eval_literal_only(schema_kw)
+                        schema = self._eval_literal_only([kw.value for kw in node.keywords if kw.arg == "schema"][0])
                         bits = self._compute_q_schema_entropy(schema)
                         extracted = self._q_llm(src_val, schema)
+                        self._validate_q_extract_output(extracted, schema)
                         self.metrics.q_extract_calls += 1
                         self.metrics.q_extract_input_tokens += estimate_tokens(src_val) + estimate_tokens(schema) + 60
                         self.metrics.q_extract_output_tokens += estimate_tokens(extracted)
                         self.metrics.q_extract_entropy_bits_used += bits
-                        for k, dom in schema.items():
-                            if isinstance(dom, list) and extracted.get(k) not in dom:
-                                raise ACTPError("Q_EXTRACT_VIOLATION", f"Q-LLM emitted out-of-domain value for '{k}'.")
                         new_lb = CapabilityLabel(
                             integrity=min(src_lb.integrity, IntegrityLevel.ENDORSED),
                             readers=src_lb.readers,
@@ -1505,60 +1633,70 @@ class ACTPBroker:
                 if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
                     tool_name = f"{node.func.value.id}.{node.func.attr}"
                     spec = self.tools[tool_name]
-                    props = spec.input_schema.get("properties", {})
                     resolved_args: Dict[str, Any] = {}
-                    arg_labels: List[CapabilityLabel] = []
+                    arg_labels_map: Dict[str, CapabilityLabel] = {}
                     input_cids: List[str] = []
 
+                    # Phase A: Resolve ALL arguments FIRST (fixes multi-argument approval HMAC bug!)
                     for kw in node.keywords:
                         assert kw.arg is not None
                         val, lb, ent = _eval_node(kw.value)
-                        # Runtime schema validation (closes variable-indirection enum/type bypass!)
-                        validate_arg_against_schema(tool_name, kw.arg, val, props)
                         resolved_args[kw.arg] = val
-                        arg_labels.append(lb)
-                        input_cids.append(ent.cid if ent else hashlib.sha256(json.dumps(val, sort_keys=True).encode()).hexdigest()[:12])
+                        arg_labels_map[kw.arg] = lb
+                        input_cids.append(ent.cid if ent else hashlib.sha256(json.dumps(val, sort_keys=True).encode()).hexdigest()[:16])
 
+                    # Phase B: Complete schema validation on full resolved_args
+                    validate_object_against_schema(tool_name, resolved_args, spec.input_schema)
+
+                    # Phase C: Complete IFC check + single atomic approval consumption
+                    needs_approval_reason: Optional[Tuple[str, str]] = None
+                    for arg_k, lb in arg_labels_map.items():
                         if not lb.allows_egress(spec.egress_principal):
-                            raise ACTPError(
-                                "IFC_CONFIDENTIALITY_BLOCK",
-                                f"Blocked secret egress to '{tool_name}.{kw.arg}' (egress='{spec.egress_principal}').",
-                            )
+                            raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Blocked secret egress to '{tool_name}.{arg_k}' (egress='{spec.egress_principal}').")
                         max_i = spec.param_max_integrity.get(
-                            kw.arg,
-                            IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED,
+                            arg_k, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
                         )
                         if lb.integrity > max_i:
-                            if not self._consume_approval(approval_token, tool_name, resolved_args):
-                                raise ACTPError(
-                                    "IFC_INTEGRITY_BLOCK",
-                                    f"Blocked {lb.integrity.name} arg into '{tool_name}.{kw.arg}' without valid single-use approval.",
-                                )
+                            needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Blocked {lb.integrity.name} arg into '{tool_name}.{arg_k}' without valid approval.")
 
                     if spec.risk_level == RiskLevel.HIGH_SINK and self.control_plane_taint >= IntegrityLevel.UNTRUSTED:
+                        needs_approval_reason = (
+                            "IFC_CONTROL_PLANE_BLOCK",
+                            f"Control plane tainted ({self.taint_audit[-1]}). High-risk sink '{tool_name}' requires single-use HMAC approval.",
+                        )
+
+                    if needs_approval_reason is not None:
                         if not self._consume_approval(approval_token, tool_name, resolved_args):
-                            raise ACTPError(
-                                "IFC_CONTROL_PLANE_BLOCK",
-                                f"Control plane tainted by raw untrusted return ({self.taint_audit[-1]}). "
-                                f"High-risk sink '{tool_name}' requires single-use HMAC approval.",
-                            )
+                            raise ACTPError(needs_approval_reason[0], needs_approval_reason[1])
 
-                    idem_payload = f"{self.session_id}|{tool_name}|{'|'.join(input_cids)}".encode("utf-8")
-                    idem_key = hashlib.sha256(idem_payload).hexdigest()[:24]
-                    if spec.risk_level >= RiskLevel.LOW_WRITE and idem_key in self._idempotency_journal:
-                        cached_entry = self._idempotency_journal[idem_key]
-                        return self.heap.read_value(cached_entry.handle), cached_entry.label, cached_entry
-
-                    res_val = spec.handler(resolved_args)
-                    out_lb = CapabilityLabel.combine(
-                        [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")] + arg_labels,
-                        tool_name,
-                    )
-                    entry = self.heap.put(res_val, label=out_lb, source=tool_name)
+                    # Phase D: Atomic per-key idempotency lock + Saga registration BEFORE CAS put()!
+                    idem_key = hashlib.sha256(f"{self.session_id}|{tool_name}|{'|'.join(input_cids)}".encode()).hexdigest()[:32]
                     if spec.risk_level >= RiskLevel.LOW_WRITE:
-                        self._idempotency_journal[idem_key] = entry
-                        executed_writes.append((spec, resolved_args, res_val))
-                    return res_val, out_lb, entry
+                        idem_lock = self._get_idem_lock(idem_key)
+                        with idem_lock:
+                            if idem_key in self._idempotency_journal:
+                                cached_entry = self._idempotency_journal[idem_key]
+                                return self.heap.read_value(cached_entry.handle), cached_entry.label, cached_entry
+                            res_val = self._call_handler_with_timeout(spec, resolved_args)
+                            # Register write for Saga rollback IMMEDIATELY before CAS/row-cap checks!
+                            executed_writes.append((spec, resolved_args, res_val))
+                            self._check_row_budget(res_val, tool_name)
+                            out_lb = CapabilityLabel.combine(
+                                [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")] + list(arg_labels_map.values()),
+                                tool_name,
+                            )
+                            entry = self.heap.put(res_val, label=out_lb, source=tool_name)
+                            self._idempotency_journal[idem_key] = entry
+                            return res_val, out_lb, entry
+                    else:
+                        res_val = self._call_handler_with_timeout(spec, resolved_args)
+                        self._check_row_budget(res_val, tool_name)
+                        out_lb = CapabilityLabel.combine(
+                            [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")] + list(arg_labels_map.values()),
+                            tool_name,
+                        )
+                        entry = self.heap.put(res_val, label=out_lb, source=tool_name)
+                        return res_val, out_lb, entry
 
             raise ACTPError("RUNTIME_ERROR", f"Unhandled AST node {type(node).__name__}")
 
@@ -1567,6 +1705,7 @@ class ACTPBroker:
         for idx, step in enumerate(steps):
             try:
                 val, lb, existing = _eval_node(step.expr)
+                self._check_row_budget(val, step.target or "return")
                 entry = existing if existing is not None else self.heap.put(val, label=lb, source=step.target or "return")
                 if step.target is not None:
                     env[step.target] = entry
@@ -1595,6 +1734,16 @@ class ACTPBroker:
 
         if final_entry is None:
             return {"ok": True, "completed_caps": completed_caps}
+
+        # CRITICAL FIX: Enforce confidentiality `readers` at the terminal broker output boundary!
+        if not final_entry.label.allows_egress(self.caller_principal):
+            return {
+                "ok": False,
+                "stage": "runtime",
+                "code": "IFC_TERMINAL_CONFIDENTIALITY_BLOCK",
+                "error": f"Caller '{self.caller_principal}' not in authorized readers {sorted(final_entry.label.readers)}.",
+                "cap": final_entry.handle,
+            }
 
         if final_entry.label.integrity >= IntegrityLevel.UNTRUSTED:
             if allow_raw_untrusted_return:

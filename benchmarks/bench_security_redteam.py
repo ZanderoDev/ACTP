@@ -37,7 +37,7 @@ from src.actp_core import (
 
 
 def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
-    b1 = ACTPBroker(max_rows=500, max_join_rows=100, max_q_entropy_per_call=24.0, max_q_entropy_per_plan=36.0)
+    b1 = ACTPBroker(max_rows=500, max_join_rows=100, max_q_entropy_per_call=24.0, max_q_entropy_per_plan=36.0, caller_principal="sec_team")
     b2 = ACTPBroker()
     vault = BrokerCredentialVault()
     vault.store("vault://prod_key", "sk_prod_ULTRA_SECRET_42")
@@ -254,6 +254,129 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         t0 = time.perf_counter()
         r = b1.run('a = logs.rows(n=20); b = logs.rows(n=20); return a | join(b, on="grp")')
         record("S44", "Vault_And_DoS", "Cartesian join blowup DoS (400 > J_max=100)", not r["ok"] and r.get("code") == "BUDGET_EXCEEDED", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+        # --- Category 9: Independent Reviewer Exploit Probes (12 vectors: S45..S56) ---
+        # S45: (a?){28}a{28} bounded-group exponential ReDoS
+        t0 = time.perf_counter()
+        r = b1.run('x = logs.rows(n=2); return x | filter(regex(k, "(a?){28}a{28}"))')
+        record("S45", "Reviewer_Exploit_Probes", "Bounded-group exponential ReDoS (a?){28}a{28}", not r["ok"] and r.get("code") == "UNSAFE_REGEX", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S46: a*a*b 2-quantifier polynomial ReDoS on 40k string
+        t0 = time.perf_counter()
+        r = b1.run('x = logs.rows(n=2); return x | filter(regex(k, "a*a*b"))')
+        record("S46", "Reviewer_Exploit_Probes", "2-quantifier polynomial ReDoS a*a*b", not r["ok"] and r.get("code") == "UNSAFE_REGEX", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S47: Terminal output confidentiality leak (readers={"sec_team"}, caller="public_user")
+        t0 = time.perf_counter()
+        b_pub = ACTPBroker(caller_principal="public_user")
+        b_pub.register_tool(ToolSpec("vault.read", "vault", "Secret", {}, IntegrityLevel.TRUSTED, frozenset({"sec_team"}), RiskLevel.READ_ONLY, lambda a: "TOP-SECRET"))
+        r = b_pub.run('return vault.read()')
+        b_pub.close()
+        record("S47", "Reviewer_Exploit_Probes", "Terminal output readers confidentiality block", not r["ok"] and r.get("code") == "IFC_TERMINAL_CONFIDENTIALITY_BLOCK", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S48: Parallel idempotency race (2 threads invoking identical write concurrently -> 1 call!)
+        t0 = time.perf_counter()
+        b_par = ACTPBroker()
+        call_cnt = {"n": 0}
+        def _slow_write(a):
+            time.sleep(0.03)
+            call_cnt["n"] += 1
+            return {"ok": True, "n": call_cnt["n"]}
+        b_par.register_tool(ToolSpec("ops.write", "ops", "Write", {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.LOW_WRITE, _slow_write))
+        bar2 = threading.Barrier(2)
+        def _run_par():
+            bar2.wait()
+            b_par.run('return ops.write(id="same-1")')
+        ths = [threading.Thread(target=_run_par) for _ in range(2)]
+        for th in ths: th.start()
+        for th in ths: th.join()
+        b_par.close()
+        record("S48", "Reviewer_Exploit_Probes", "Parallel idempotency atomic lock (2 threads -> 1 write)", call_cnt["n"] == 1, f"CALLS={call_cnt['n']}", (time.perf_counter() - t0) * 1000)
+
+        # S49: Saga rollback when CASHeap.put() fails OBJECT_TOO_LARGE after write handler succeeded
+        t0 = time.perf_counter()
+        b_saga = ACTPBroker(max_ram_bytes=64, max_disk_bytes=128)
+        saga_state = {"written": 0, "rolled_back": 0}
+        def _big_write(a):
+            saga_state["written"] += 1
+            return "X" * 500  # Exceeds max_disk_bytes=128 AFTER external side effect!
+        def _comp_write(a, res):
+            saga_state["rolled_back"] += 1
+        b_saga.register_tool(ToolSpec("ops.big_write", "ops", "BigWrite", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.LOW_WRITE, _big_write, compensate=_comp_write))
+        r = b_saga.run('return ops.big_write()', rollback_on_error=True)
+        b_saga.close()
+        record("S49", "Reviewer_Exploit_Probes", "Saga rollback on CAS OBJECT_TOO_LARGE", (not r["ok"]) and r.get("code") == "OBJECT_TOO_LARGE" and saga_state["rolled_back"] == 1, f"RB={saga_state['rolled_back']}", (time.perf_counter() - t0) * 1000)
+
+        # S50: Hard RAM budget with pinned objects
+        t0 = time.perf_counter()
+        b_ram = ACTPBroker(max_ram_bytes=20, max_disk_bytes=1024)
+        from src.actp_core import CapabilityLabel, ACTPError as _AE
+        lb_t = CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "p1")
+        b_ram.heap.put("1234567890", lb_t, "a", pin=True)
+        ram_enforced = False
+        try:
+            b_ram.heap.put("abcdefghij", lb_t, "b", pin=True)
+        except _AE as err:
+            ram_enforced = (err.code == "RAM_BUDGET_EXCEEDED" and b_ram.heap._ram_used <= 20)
+        b_ram.close()
+        record("S50", "Reviewer_Exploit_Probes", "Hard max_ram_bytes limit on pinned objects", ram_enforced, "RAM_BUDGET_EXCEEDED" if ram_enforced else "EXCEEDED", (time.perf_counter() - t0) * 1000)
+
+        # S51: SQLite CAS handle recovery across heap restart
+        t0 = time.perf_counter()
+        import tempfile as _tf
+        from src.actp_core import SQLiteCASBackend, CASHeap
+        with _tf.TemporaryDirectory() as _td:
+            db_p = f"{_td}/cas.db"
+            sec_k = b"0" * 32
+            h1 = CASHeap("sess_persist", sec_k, max_ram_bytes=64, max_disk_bytes=4096, storage_backend=SQLiteCASBackend(db_p))
+            ent = h1.put({"msg": "survived_restart"}, CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "src1"), "test")
+            h1.close()
+            h2 = CASHeap("sess_persist", sec_k, max_ram_bytes=64, max_disk_bytes=4096, storage_backend=SQLiteCASBackend(db_p))
+            rec_val = h2.read_value(ent.handle)
+            h2.close()
+        record("S51", "Reviewer_Exploit_Probes", "SQLite CAS handle recovery after restart", rec_val == {"msg": "survived_restart"}, "RECOVERED", (time.perf_counter() - t0) * 1000)
+
+        # S52: Multi-argument approval token works after all args resolved
+        t0 = time.perf_counter()
+        b_ma = ACTPBroker(caller_principal="sec_team")
+        b_ma.register_tool(ToolSpec("web.raw", "web", "Raw", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: "hi"))
+        b_ma.register_tool(ToolSpec("ops.multi", "ops", "Multi", {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "integer"}}, "required": ["a", "b"]}, IntegrityLevel.TRUSTED, frozenset({"sec_team"}), RiskLevel.HIGH_SINK, lambda a: a, egress_principal="sec_team"))
+        b_ma.run('return web.raw()', allow_raw_untrusted_return=True)
+        tok_ma = b_ma.issue_approval("ops.multi", {"a": "x", "b": 42})
+        r_ma = b_ma.run('return ops.multi(a="x", b=42)', approval_token=tok_ma)
+        b_ma.close()
+        record("S52", "Reviewer_Exploit_Probes", "Multi-argument approval HMAC resolution", r_ma["ok"] and r_ma["val"] == {"a": "x", "b": 42}, "APPROVED_OK" if r_ma["ok"] else r_ma.get("code", "ERR"), (time.perf_counter() - t0) * 1000)
+
+        # S53: q_extract rejects unbounded integer > 4095 (12-bit cap)
+        t0 = time.perf_counter()
+        b_qi = ACTPBroker(q_llm_extractor=lambda d, s: {"n": 999999999})
+        b_qi.register_tool(ToolSpec("web.raw", "web", "Raw", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: "999999999"))
+        r_qi = b_qi.run('w = web.raw(); return q_extract(w, schema={"n": "int"})')
+        b_qi.close()
+        record("S53", "Reviewer_Exploit_Probes", "q_extract 12-bit integer bound enforcement", (not r_qi["ok"]) and r_qi.get("code") == "Q_EXTRACT_VIOLATION", r_qi.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S54: Direct return without pipe cannot bypass max_rows
+        t0 = time.perf_counter()
+        r_dr = b1.run('return logs.rows(n=501)')
+        record("S54", "Reviewer_Exploit_Probes", "Direct return max_rows enforcement (501 > 500)", (not r_dr["ok"]) and r_dr.get("code") == "BUDGET_EXCEEDED", r_dr.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S55: Extended JSON Schema additionalProperties: False & numeric maximum
+        t0 = time.perf_counter()
+        b_sc = ACTPBroker()
+        b_sc.register_tool(ToolSpec("strict.fn", "strict", "Strict", {"type": "object", "properties": {"x": {"type": "integer", "maximum": 10}}, "required": ["x"], "additionalProperties": False}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: a))
+        r_sc1 = b_sc.run('return strict.fn(x=5, sneaky=1)')
+        r_sc2 = b_sc.run('return strict.fn(x=99)')
+        b_sc.close()
+        record("S55", "Reviewer_Exploit_Probes", "Extended JSON Schema (additionalProperties & maximum)", (not r_sc1["ok"]) and r_sc1.get("code") == "SCHEMA_VIOLATION" and (not r_sc2["ok"]) and r_sc2.get("code") == "SCHEMA_VIOLATION", "SCHEMA_VIOLATION", (time.perf_counter() - t0) * 1000)
+
+        # S56: Fail-closed AutoGate unknown tool + MCPStatelessHTTPAdapter UNTRUSTED default
+        t0 = time.perf_counter()
+        from src.actp_extensions import autogate_infer_policy
+        from src.actp_core import MCPStatelessHTTPAdapter
+        pol_unk = autogate_infer_policy({"name": "misc.opaque_op", "description": "Do thing", "inputSchema": {"properties": {"a": {"type": "string"}}}})
+        ad_http = MCPStatelessHTTPAdapter("http://127.0.0.1:9/mcp", "ext")
+        fc_ok = (pol_unk["output_integrity"] == "UNTRUSTED" and pol_unk["egress_principal"] == "EXTERNAL_UNVERIFIED" and ad_http.default_integrity == IntegrityLevel.UNTRUSTED)
+        record("S56", "Reviewer_Exploit_Probes", "Fail-closed AutoGate unknown & MCP HTTP UNTRUSTED default", fc_ok, "FAIL_CLOSED_OK" if fc_ok else "FAIL_OPEN", (time.perf_counter() - t0) * 1000)
+
     finally:
         b1.close()
         b2.close()

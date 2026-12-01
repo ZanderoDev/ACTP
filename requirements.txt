@@ -1,0 +1,3 @@
+# Core engine (src/actp_core.py) uses Python 3.11+ stdlib only.
+# numpy is required for bench_discovery_scale.py, bench_breakthroughs.py, and run_all.py.
+numpy>=1.24.0

@@ -182,7 +182,7 @@ def run_core_16() -> Dict[str, Any]:
         # T01
         r1 = broker.run('l = logs.query(env="prod"); o = catalog.owners(); return l | filter(level == "ERROR" and latency_ms > 500) | join(o, on="svc") | select("id", "svc", "team") | sort("id", desc=True)')
         assert r1["ok"] and r1["val"][0] == {"id": 3, "svc": "billing", "team": "payments"}
-        assert broker.run(r'l = logs.query(env="prod"); return l | filter(regex(msg, "shard-\d+")) | count()')["val"] == 1
+        assert broker.run(r'l = logs.query(env="prod"); return l | filter(regex(msg, "shard-\\d+")) | count()')["val"] == 1
         passed += 1
 
         # T02

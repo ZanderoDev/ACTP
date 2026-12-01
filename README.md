@@ -5,7 +5,7 @@
 <h1 align="center">ACTP — Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Content-Addressed Memory Bus</strong>
+  <strong>Research Prototype: Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 <p align="center">
@@ -13,16 +13,16 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.11%2B%20stdlib-3776AB?logo=python&logoColor=white" alt="Python 3.11+ stdlib" />
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Adversarial%20Security-44%2F44%20BLOCKED-2EA043" alt="Security 44/44" />
-  <img src="https://img.shields.io/badge/Broker%20Latency-0.357ms%20p50-1F6FEB" alt="Latency 0.357ms" />
+  <img src="https://img.shields.io/badge/Security%20Probes-56%2F56%20BLOCKED-2EA043" alt="Security 56/56" />
+  <img src="https://img.shields.io/badge/Broker%20Latency-0.706ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
-**ACTP** (*Algebraic Capability Transport Protocol*) is a brokered transport layer between LLM agents and external tools that combines sandbox-free total-functional pipe execution (`ACTP-IR`), an HMAC-authenticated content-addressed memory bus (`cap://`), Dual-Lattice Information Flow Control ($	ext{Biba Integrity} 	imes 	ext{Decentralized Readers}$), and vaulted, MCP-compatible transport adapters.
+**ACTP** (*Algebraic Capability Transport Protocol*) is a research prototype for a brokered transport layer between LLM agents and external tools. It combines a total-functional pipe IR (`ACTP-IR`) with PC-tainted `branch()`, a 128-bit HMAC-authenticated content-addressed memory bus (`cap://`) with `SQLite` restart recovery, Dual-Lattice Information Flow Control (Biba Integrity × Decentralized Readers) enforced through terminal output, and fail-closed MCP/vaulted transport adapters.
 
-All metrics in this repository are **100% locally reproducible** (`python3 benchmarks/run_all.py`) with zero hardcoded baseline costs.
+All offline suites are locally reproducible via `python3 benchmarks/run_all.py` (core engine uses Python 3.11+ stdlib; `run_all.py` requires `numpy` for discovery/extensions benchmarks — see `requirements.txt`).
 
 ---
 
@@ -32,30 +32,29 @@ All metrics in this repository are **100% locally reproducible** (`python3 bench
   <img src="assets/actp_architecture.png" alt="ACTP Architecture Diagram" width="100%" />
 </p>
 
-Core components in `src/actp_core.py`:
-- **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`):** fixed append-only prefix measuring 284 tokens (`_TOKEN_RE`) / 137 tokens (`BPE-Approx`).
-- **Total-Functional `ACTP-IR`:** parsed via `ast.parse` with zero `eval()`/`exec()`, forbidding `for`/`while`/`import`, enforced with exponential & polynomial anti-ReDoS checks and `safe_template_render()` against attribute traversal.
-- **Content-Addressed Memory Bus (`CASHeap`):** unforgeable `cap://<16-cid>.<12-hmac>` handles with automatic deduplication, RAM LRU $	o$ disk spillover, and `threading.RLock()` safety.
-- **Dual-Lattice IFC & `q_extract`:** per-parameter integrity and egress confidentiality enforcement, hard cumulative `q_extract` entropy budgets (24 bits/call, 36 bits/plan, 128 bits/session), and thread-safe single-use approval tokens.
-- **Universal Transport Plane:** `DirectVaultedDriver` with `vault://` injection + upstream secret-echo scrubbing, plus `MCPStdioAdapter` and `MCPStatelessHTTPAdapter` with SHA-256 rug-pull schema pinning.
+Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
+- **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`):** fixed append-only prefix (284 `_TOKEN_RE` / 137 `~4 chars/tok` approx).
+- **Total-Functional `ACTP-IR`:** AST whitelist via `ast.parse` (zero `eval()`/`exec()`), native PC-tainted `branch()`, strict anti-ReDoS validator (blocks repeated groups like `(a?){28}a{28}` and >1 unbounded quantifier like `a*a*b`), `safe_template_render()`, and per-plan/handler execution timeouts.
+- **Content-Addressed Bus (`CASHeap` + `SQLiteCASBackend`):** 128-bit CID + 128-bit HMAC handles (`cap://<32-cid>.<32-hmac>`) binding payload, integrity, readers, and provenance; hard RAM/disk/row budgets; full handle recovery across SQLite restarts.
+- **Dual-Lattice IFC, Atomic Idempotency, & Saga:** enforces `readers` on tool arguments, implicit PC branches, AND terminal output (`caller_principal`); atomic per-key idempotency locks; Saga write registration before CAS allocation; full multi-argument single-use approval tokens.
+- **Fail-Closed Transport Adapters:** `DirectVaultedDriver` (`vault://` + upstream echo scrubbing), `MCPStdioAdapter` (with `select` timeout), minimal `MCPStatelessHTTPAdapter` (JSON-RPC, default `UNTRUSTED`, SHA-256 rug-pull pinning; SSE not yet implemented), and fail-closed `ACTP-AutoGate`.
 
 ---
 
-## Empirical Benchmark Summary
+## Empirical Benchmark Summary (Synced with `results/`)
 
-| Evaluation | Measured Result (`results/`) |
-|---|---|
-| **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) |
-| **Adversarial Security Audit** | **44/44 BLOCKED (100%)** including template traversal, polynomial ReDoS, variable-indirection schema bypass, `q_extract` entropy chaining, and a 20-thread TOCTOU race (`WINS=1`) |
-| **Head-to-Head Workload A** *(100 tools, 4,820 logs, BPE-Approx)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Stateless+Cache, **19.1%** vs VMP, **+0.5%** parity vs Code Mode) |
-| **Head-to-Head Workload B** *(Full-Read 3,190 tok, BPE-Approx)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP, matching Tool-Search) |
-| **Head-to-Head Workload C** *(250 tools, 4-hop real, BPE-Approx)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Stateless+Cache, **+2.8%** parity vs Code Mode) |
-| **Latency & Spillover** | 500 plans (200 rows): **p50 0.357 ms**; 20,000-row `filter+join+sort+spillover` (256 KB RAM cap): **51.75 ms** |
-| **Live LLM & Q-LLM Benchmark** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8 (100.0%)**; Live Q-LLM `tiered_q_extract` **6/6 (100.0%)** accuracy, **0.0% ASR**, **-97.4%** Q-LLM tokens (`23,538 -> 611`) |
-| **Next-Gen Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, PC-Taint VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.63 ms, 0 MB neural); Tiered `q_extract` **-98.14%** tokens & **5/5** spoof conflicts caught; AutoGate **100% TPR / 0% FPR** (30 tools); Nested & Termination-Channel PC-taint **BLOCKED** |
-| **500-Tool Discovery** | Lexical R@5 **100%**; Hard Semantic R@5 **25.0%** (BM25+Trigram) $	o$ **50.0%** (Hybrid SVD, 7.27 ms) |
+| Evaluation | Measured Result (`results/`) | Scope / Caveat |
+|---|---|---|
+| **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Local deterministic suite |
+| **Adversarial Security Probes** | **56/56 BLOCKED** (`results/security_audit_results.json`) | Covers 56 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
+| **Simulated Baselines — Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($lpha=0.1, eta=5.0$) |
+| **Simulated Baselines — Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
+| **Simulated Baselines — Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
+| **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.706 ms**; 20k-row join+spillover: **59.04 ms** | Single-machine local run (`results/latency_stress_results.json`) |
+| **Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.69 ms, 0 MB neural); Tiered `q_extract` **-98.14%** tokens & **5/5** spoof conflicts caught; AutoGate **18/18 TPR / 0/12 FPR** | Evaluated on 16 discovery queries, 25 synthetic docs, and 30 synthetic tools |
+| **Live LLM & Q-LLM Pilot** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** accuracy, **0/6** hijacked, **-97.4%** Q-LLM tokens (`23,538 -> 611`) | Small pilot ($n=8, n=6$, single model); requires external API key via env vars (`bench_live_llm.py`) |
 
-> **Current Limitations:** Live LLM compilation rate, live Q-LLM evaluation on `q_extract`, dense neural embeddings for large-scale semantic retrieval, and distributed multi-node CAS storage (Redis/S3) are not yet benchmarked and are documented transparently in `docs/SECURITY_AND_BENCHMARK_AUDIT.md` and `docs/paper_actp_en.tex`.
+> **Scope & Limitations:** ACTP is a research prototype, not a production-certified security boundary. Multi-model LLM benchmarks (e.g., AgentDojo/BFCL), exact `tiktoken` BPE billing, full MCP HTTP SSE support, distributed Redis/S3 CAS clustering, and OS-level egress isolation for obfuscated malicious MCP tools remain future work.
 
 ---
 
@@ -69,28 +68,31 @@ ACTP/
 ├── docs/
 │   ├── paper_actp_en.tex                # Publication-ready English LaTeX paper
 │   ├── SPEC_ACTP_v1_1.md                # Implementation-grounded technical spec
-│   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Full 44-vector security & benchmark audit
+│   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Security & benchmark audit report
 ├── src/
-│   ├── actp_core.py
-│   ├── actp_extensions.py                 # PC-tainted VM, ACTP-SGIE, Tiered q_extract, AutoGate                     # Core ACTP engine (pure Python 3.11+ stdlib)
-│   └── baselines.py                     # Executable baseline simulators (0 hardcoded costs)
+│   ├── __init__.py
+│   ├── actp_core.py                     # Core ACTP engine (pure Python 3.11+ stdlib)
+│   ├── actp_extensions.py               # FuelBoundedAlgebraicVM, ACTP-SGIE, tiered_q_extract, AutoGate
+│   └── baselines.py                     # Simulated baseline runners
 ├── benchmarks/
-│   ├── run_all.py                       # Reproducible master benchmark runner
+│   ├── run_all.py                       # Runs all 5 offline suites (requires numpy)
 │   ├── test_core_16.py
-│   ├── bench_security_redteam.py
-│   ├── bench_head_to_head.py
-│   └── bench_discovery_scale.py
+│   ├── bench_security_redteam.py        # 56 adversarial security probes
+│   ├── bench_head_to_head.py            # Simulated baseline + latency benchmarks
+│   ├── bench_discovery_scale.py         # 500-tool BM25 vs SVD discovery
+│   ├── bench_breakthroughs.py           # 1,000-tool SGIE, Tiered q_extract, AutoGate, PC-Taint VM
+│   └── bench_live_llm.py                # Optional live LLM/Q-LLM pilot (env-var configured)
 ├── results/                             # Raw JSON & CSV benchmark evidence
+├── requirements.txt
 ├── LICENSE
 ├── README.md                            # English README
 └── README.id.md                         # Indonesian README
 ```
 
-## Reproducing All Benchmarks
-
-Requirements: Python 3.11+ (`src/actp_core.py` uses pure stdlib; `bench_discovery_scale.py` uses `numpy` for the SVD baseline).
+## Reproducing Offline Benchmarks
 
 ```bash
+pip install -r requirements.txt
 python3 benchmarks/run_all.py
 ```
 
