@@ -15,7 +15,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-65%2F65%20BLOCKED-2EA043" alt="Security 73/73" />
+  <img src="https://img.shields.io/badge/Security%20Probes-73%2F73%20BLOCKED-2EA043" alt="Security 73/73" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
