@@ -51,6 +51,7 @@ Core components in `src/actp_core.py`:
 | **Head-to-Head Workload B** *(Full-Read 3,190 tok, BPE-Approx)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP, matching Tool-Search) |
 | **Head-to-Head Workload C** *(250 tools, 4-hop real, BPE-Approx)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Stateless+Cache, **+2.8%** parity vs Code Mode) |
 | **Latency & Spillover** | 500 plans (200 rows): **p50 0.357 ms**; 20,000-row `filter+join+sort+spillover` (256 KB RAM cap): **51.75 ms** |
+| **Live LLM & Q-LLM Benchmark** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8 (100.0%)**; Live Q-LLM `tiered_q_extract` **6/6 (100.0%)** accuracy, **0.0% ASR**, **-97.4%** Q-LLM tokens (`23,538 -> 611`) |
 | **Next-Gen Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, PC-Taint VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.63 ms, 0 MB neural); Tiered `q_extract` **-98.14%** tokens & **5/5** spoof conflicts caught; AutoGate **100% TPR / 0% FPR** (30 tools); Nested & Termination-Channel PC-taint **BLOCKED** |
 | **500-Tool Discovery** | Lexical R@5 **100%**; Hard Semantic R@5 **25.0%** (BM25+Trigram) $	o$ **50.0%** (Hybrid SVD, 7.27 ms) |
 

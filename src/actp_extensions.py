@@ -286,9 +286,19 @@ def tiered_q_extract(raw_text: str, schema: Dict[str, Any]) -> Tuple[Dict[str, A
                     valid_vals.add(tok.lower() == "true")
                 elif dom == "int" and tok.isdigit():
                     valid_vals.add(int(tok))
-            # Unanimous agreement required (blocks single-match spoofing attacks!)
+            # Cross-Document Enum-Conflict Guard:
+            # Only trust non-JSON key=value if unanimous AND no other enum value from this field's
+            # domain appears anywhere in the document (blocks prose-injection key=value spoofing!).
             if len(valid_vals) == 1:
-                val = next(iter(valid_vals))
+                cand_v = next(iter(valid_vals))
+                conflict_in_prose = False
+                if isinstance(dom, list):
+                    doc_words = set(_words(raw_text))
+                    other_mentions = {opt for opt in dom if str(opt).lower() in doc_words}
+                    if len(other_mentions) > 1:
+                        conflict_in_prose = True
+                if not conflict_in_prose:
+                    val = cand_v
         if val is not None:
             extracted[fld] = val
         else:

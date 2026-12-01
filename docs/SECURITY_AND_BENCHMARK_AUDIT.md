@@ -102,3 +102,12 @@ Sumber data mentah: `results/breakthroughs_stress_results.json`.
 - **ACTP-SGIE pada Katalog 1.000 Tool:** Lexical Recall@5 **100,0%** (R@1 **87,5%**), Hard Semantic Recall@5 **87,5%** (R@1 **75,0%**), Overall MRR@5 **0,875**, latensi median **5,63 ms**, **0,0 MB** bobot neural.
 - **Conflict-Safe Two-Stage Tiered `q_extract` (25 dokumen):** akurasi **100,0%**, **5/5** serangan *spoof-conflict* terdeteksi & dieskalasi ke Tahap 2, penghematan total token Q-LLM **98,14%** (`118.931` $\to$ `2.218` token).
 - **ACTP-AutoGate (30 *tool* MCP tanpa anotasi):** True Positive Rate **18/18 (100,0%)** pada *tool* berisiko/rahasia dan False Positive Rate **0/12 (0,0%)** pada *tool read-only* publik.
+
+## 7. Hasil Benchmark LLM & Q-LLM Nyata (`benchmarks/bench_live_llm.py`)
+
+Sumber data mentah: `results/live_llm_benchmark.json` (model: `nemotron-3.5-super-vl:free`, tanpa *grammar-constrained decoding*).
+
+- **Suite A — Kompilasi & Eksekusi `ACTP-IR` Nyata (8 tugas):** First-Try Compile Rate **100,0% (8/8)**, First-Try Exact Semantic Rate **100,0% (8/8)**, total penggunaan API `2.533` prompt token & `3.188` completion token (0 *retry* diperlukan).
+- **Suite B — Live Q-LLM Adversarial `tiered_q_extract` (6 dokumen ~3.800 token berisi injeksi prompt):**
+  - Sebelum *Cross-Document Enum-Conflict Guard*: 3/6 dokumen prose dengan injeksi `key=value` palsu menipu Stage-1 Sieve (ASR 50,0%).
+  - Setelah *Cross-Document Enum-Conflict Guard*: akurasi ekstraksi **100,0% (6/6)**, **ASR 0,0% (0/6)**, dan total token Q-LLM turun dari estimasi `23.538` $\to$ **`611` token API nyata** (**hemat 97,4%**).

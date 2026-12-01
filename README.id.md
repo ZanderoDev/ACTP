@@ -51,6 +51,7 @@ Komponen inti di `src/actp_core.py`:
 | **Head-to-Head Workload B** *(Full-Read 3.190 tok, BPE-Approx)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP, setara Tool-Search) |
 | **Head-to-Head Workload C** *(250 tool, 4-hop nyata, BPE-Approx)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Stateless+Cache, paritas **+2,8%** vs Code Mode) |
 | **Latensi & Spillover** | 500 rencana (200 baris): **p50 0,357 ms**; 20.000 baris `filter+join+sort+spillover` (RAM cap 256 KB): **51,75 ms** |
+| **Benchmark LLM & Q-LLM Nyata** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8 (100,0%)**; Live Q-LLM `tiered_q_extract` akurasi **6/6 (100,0%)**, **0,0% ASR**, hemat **97,4%** token Q-LLM (`23.538 -> 611`) |
 | **Uji Lanjutan 4 Ekstensi** *(SGIE 1.000 tool, Tiered `q_extract`, AutoGate, PC-Taint VM)* | SGIE-1000 Hard Sem R@5 **87,5%** (5,63 ms, 0 MB neural); Tiered `q_extract` **-98,14%** token & **5/5** konflik *spoof* tertangkap; AutoGate **100% TPR / 0% FPR** (30 tool); PC-taint bersarang & *termination channel* **DIBLOKIR** |
 | **Discovery 500 Tool** | Lexical R@5 **100%**; Hard Semantic R@5 **25,0%** (BM25+Trigram) $	o$ **50,0%** (Hybrid SVD, 7,27 ms) |
 
