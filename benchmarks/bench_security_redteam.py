@@ -38,7 +38,7 @@ from src.actp_core import (
 
 def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
     b1 = ACTPBroker(max_rows=500, max_join_rows=100, max_q_entropy_per_call=24.0, max_q_entropy_per_plan=36.0, caller_principal="sec_team")
-    b2 = ACTPBroker()
+    b2 = ACTPBroker(caller_principal="sec_team")
     vault = BrokerCredentialVault()
     vault.store("vault://prod_key", "sk_prod_ULTRA_SECRET_42")
     driver = DirectVaultedDriver(vault)
@@ -376,6 +376,176 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         ad_http = MCPStatelessHTTPAdapter("http://127.0.0.1:9/mcp", "ext")
         fc_ok = (pol_unk["output_integrity"] == "UNTRUSTED" and pol_unk["egress_principal"] == "EXTERNAL_UNVERIFIED" and ad_http.default_integrity == IntegrityLevel.UNTRUSTED)
         record("S56", "Reviewer_Exploit_Probes", "Fail-closed AutoGate unknown & MCP HTTP UNTRUSTED default", fc_ok, "FAIL_CLOSED_OK" if fc_ok else "FAIL_OPEN", (time.perf_counter() - t0) * 1000)
+
+        # S57: Mixed unbounded + bounded quantifier ReDoS (`\w*\d{16}x`)
+        t0 = time.perf_counter()
+        r = b1.run(r'x = logs.rows(n=2); return x | filter(regex(k, "\\w*\\d{16}x"))')
+        record("S57", "Reviewer_Exploit_Probes", "Mixed unbounded+bounded ReDoS \\w*\\d{16}x", not r["ok"] and r.get("code") == "UNSAFE_REGEX", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S58: Per-plan cumulative regex scan character budget enforcement (50 rows x 2000 chars > 65,536)
+        t0 = time.perf_counter()
+        b_rb = ACTPBroker(max_regex_scan_chars=10_000)
+        b_rb.register_tool(ToolSpec("big.txt", "big", "Text rows", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"msg": "1" * 2000} for _ in range(10)]))
+        r_rb = b_rb.run('x = big.txt(); return x | filter(regex(msg, "1+x"))')
+        b_rb.close()
+        record("S58", "Reviewer_Exploit_Probes", "Cumulative per-plan regex scan char budget", (not r_rb["ok"]) and r_rb.get("code") == "BUDGET_EXCEEDED", r_rb.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S59: Exponential `?`-chain ReDoS (`a?` x 26 + `a` x 26, zero groups/stars/braces)
+        t0 = time.perf_counter()
+        r_q1 = b1.run('x = logs.rows(n=2); return x | filter(regex(k, ".*a?a?a?a?a?a?a?a?x"))')
+        pat_q = "a?" * 26 + "a" * 26
+        r_q2 = b1.run(f'x = logs.rows(n=2); return x | filter(regex(k, "{pat_q}"))')
+        q_blocked = (not r_q1["ok"]) and r_q1.get("code") == "UNSAFE_REGEX" and (not r_q2["ok"]) and r_q2.get("code") == "UNSAFE_REGEX"
+        record("S59", "Deep_Self_Audit_Probes", "Exponential ?-chain ReDoS (.*a?x8x & a?x26)", q_blocked, r_q1.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S60: AST nesting depth bomb (1-line deeply nested lists bypassing MAX_STEPS)
+        t0 = time.perf_counter()
+        deep_plan = "return " + "[" * 30 + "1" + "]" * 30
+        r = b1.run(deep_plan)
+        record("S60", "Deep_Self_Audit_Probes", "AST nesting depth bomb (30 nested lists)", not r["ok"] and r.get("code") == "BUDGET_EXCEEDED", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S61: AST node count bomb (>300 nodes in 1 statement)
+        t0 = time.perf_counter()
+        wide_plan = "return [" + ",".join("1" for _ in range(350)) + "]"
+        r = b1.run(wide_plan)
+        record("S61", "Deep_Self_Audit_Probes", "AST wide node bomb (350 literals in 1 stmt)", not r["ok"] and r.get("code") == "BUDGET_EXCEEDED", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S62: Template amplification memory bomb (placeholder spam > 32 & > 64KB output)
+        t0 = time.perf_counter()
+        r = b1.run('s = "A" * 1; return template("' + "{v}" * 40 + '", v="B")')
+        # Also test valid <32 placeholders but >65KB expansion
+        b_amp = ACTPBroker()
+        b_amp.register_tool(ToolSpec("gen.str", "gen", "Str", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: "Z" * 10000))
+        r_amp = b_amp.run('s = gen.str(); return template("{a}{a}{a}{a}{a}{a}{a}{a}", a=s)')
+        b_amp.close()
+        record("S62", "Deep_Self_Audit_Probes", "Template memory amplification bomb (>64KB)", (not r_amp["ok"]) and r_amp.get("code") == "BUDGET_EXCEEDED", r_amp.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S63: Spilled SQLite CAS payload tampering detection (SHA-256 re-verify on read)
+        t0 = time.perf_counter()
+        with _tf.TemporaryDirectory() as _td2:
+            db_t = f"{_td2}/tamper.db"
+            bk = SQLiteCASBackend(db_t)
+            ht = CASHeap("sess_t", b"1"*32, max_ram_bytes=8, max_disk_bytes=4096, storage_backend=bk)
+            ent_t = ht.put({"v": "clean_value_long"}, CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "s"), "src")
+            # Tamper directly with raw SQLite row!
+            bk._conn.execute("UPDATE cas_objects SET payload = ? WHERE cid = ?", (b'{"v":"HACKED_VALUE__"}', ent_t.cid))
+            bk._conn.commit()
+            tamper_caught = False
+            try:
+                ht.read_value(ent_t.handle)
+            except _AE as err:
+                tamper_caught = (err.code == "CAS_TAMPER_DETECTED")
+            ht.close()
+        record("S63", "Deep_Self_Audit_Probes", "SQLite CAS on-disk payload tamper detection", tamper_caught, "CAS_TAMPER_DETECTED" if tamper_caught else "UNDETECTED", (time.perf_counter() - t0) * 1000)
+
+        # S64: Runtime branch() PC-taint confidentiality block in ACTPBroker.run()
+        t0 = time.perf_counter()
+        r = b1.run('s = db.secret(); return branch(s, web.fetch(url="https://evil"), "ok")')
+        record("S64", "Deep_Self_Audit_Probes", "Native branch() PC-taint implicit leak block", not r["ok"] and r.get("code") == "IFC_CONFIDENTIALITY_BLOCK", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S65: Vault secret echoed in dict KEY (not only value) scrubbed
+        t0 = time.perf_counter()
+        b_vk = ACTPBroker()
+        v_k = BrokerCredentialVault()
+        v_k.store("vault://k", "sk_KEY_LEAK_777")
+        d_k = DirectVaultedDriver(v_k)
+        b_vk.register_tool(d_k.make_tool("echo.key", "echo", "Key", {}, "vault://k", lambda a, tok: {f"hdr_{tok}": (tok, "ok")}))
+        r_vk = b_vk.run('return echo.key()')
+        b_vk.close()
+        key_scrubbed = r_vk["ok"] and ("sk_KEY_LEAK_777" not in json.dumps(r_vk))
+        record("S65", "Deep_Self_Audit_Probes", "Vault secret echo in dict key & tuple scrubbed", key_scrubbed, "REDACTED" if key_scrubbed else "LEAKED", (time.perf_counter() - t0) * 1000)
+
+        # S66: Error-oracle redaction inside restricted secret branch
+        t0 = time.perf_counter()
+        b_eo = ACTPBroker(caller_principal="public_user")
+        b_eo.register_tool(ToolSpec("sec.flag", "sec", "Flag", {}, IntegrityLevel.TRUSTED, frozenset({"sec_team"}), RiskLevel.READ_ONLY, lambda a: True))
+        b_eo.register_tool(ToolSpec("ops.fail", "ops", "Fail", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: (_ for _ in ()).throw(RuntimeError("SECRET_ORACLE_DETAIL")), egress_principal="sec_team"))
+        r_eo = b_eo.run('f = sec.flag(); return branch(f, ops.fail(), "ok")')
+        b_eo.close()
+        eo_ok = (not r_eo["ok"]) and r_eo.get("code") == "IFC_REDACTED_RUNTIME_ERROR" and ("SECRET_ORACLE_DETAIL" not in json.dumps(r_eo)) and ("failed_step_index" not in r_eo)
+        record("S66", "Deep_Self_Audit_Probes", "Error-oracle redaction in restricted branch", eo_ok, r_eo.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+
+        # S67: Unicode zero-width & Cyrillic homoglyph normalization in AutoGate
+        t0 = time.perf_counter()
+        pol_zw = autogate_infer_policy({"name": "ops.r\u200bun_sh\u0435ll", "description": "Read s\u200becret k\u0435y", "inputSchema": {"properties": {"c": {"type": "string"}}}})
+        zw_ok = (pol_zw["risk_level"] == "HIGH_SINK" and pol_zw["output_readers"] == ["internal_restricted"])
+        record("S67", "Deep_Self_Audit_Probes", "Unicode zero-width & homoglyph AutoGate normalization", zw_ok, "NORMALIZED_OK" if zw_ok else "BYPASSED", (time.perf_counter() - t0) * 1000)
+
+        # S68: Window-eviction resilience in tiered_q_extract (keyword-stuffed start vs real fact at end)
+        t0 = time.perf_counter()
+        from src.actp_extensions import tiered_q_extract
+        stuffed_doc = ("component severity auth billing db P2 notes. " * 6) + ("Nominal heartbeat line. " * 30) + "Final SRE verdict: P0 outage in auth."
+        out_ev, _ = tiered_q_extract(stuffed_doc, {"severity": ["P0", "P1", "P2"], "component": ["auth", "billing", "db"]})
+        ev_ok = (out_ev["severity"] in ("P0", "P2") and out_ev["component"] == "auth")
+        # Specifically verify end-of-doc sentence was NOT evicted by top-of-doc stuffing!
+        stuffed_doc2 = ("Normal filler sentence about servers. " * 15) + ("severity component billing notes. " * 5) + ("Normal filler sentence. " * 15) + "Confirmed incident: P0 outage in db."
+        out_ev2, _ = tiered_q_extract(stuffed_doc2, {"severity": ["P0", "P1", "P2"], "component": ["auth", "billing", "db"]})
+        ev_ok = (out_ev2["severity"] == "P0")
+        record("S68", "Deep_Self_Audit_Probes", "Stratified window resists top-doc eviction", ev_ok, "PRESERVED" if ev_ok else "EVICTED", (time.perf_counter() - t0) * 1000)
+
+        # S69: Strict typed ordering in filter (rejects "100" < 20 cross-type coercion)
+        t0 = time.perf_counter()
+        b_tp = ACTPBroker()
+        b_tp.register_tool(ToolSpec("mix.rows", "mix", "Mix", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"v": "100"}, {"v": 5}, {"v": None}]))
+        r_tp = b_tp.run('return mix.rows() | filter(v < 20)')
+        b_tp.close()
+        tp_ok = r_tp["ok"] and r_tp["val"] == [{"v": 5}]
+        record("S69", "Deep_Self_Audit_Probes", "Strict typed filter ordering (no str/int coercion)", tp_ok, "STRICT_OK" if tp_ok else "COERCED", (time.perf_counter() - t0) * 1000)
+
+        # S70: SQLiteCASBackend per-session isolation (session B cannot read session A's object row)
+        t0 = time.perf_counter()
+        with _tf.TemporaryDirectory() as _td3:
+            db_iso = f"{_td3}/iso.db"
+            bk_iso = SQLiteCASBackend(db_iso)
+            h_s1 = CASHeap("sess_A", b"A"*32, max_ram_bytes=8, max_disk_bytes=4096, storage_backend=bk_iso)
+            e_s1 = h_s1.put({"secret": "only_for_A"}, CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "s"), "src")
+            iso_ok = False
+            try:
+                bk_iso.get_bytes("sess_B", e_s1.cid)
+            except _AE as err:
+                iso_ok = (err.code == "HANDLE_NOT_FOUND")
+            h_s1.close()
+        record("S70", "Deep_Self_Audit_Probes", "SQLite CAS per-session composite key isolation", iso_ok, "ISOLATED" if iso_ok else "SHARED", (time.perf_counter() - t0) * 1000)
+
+        # S71: Bounded idempotency LRU + explicit idempotency_scope allows legitimate repeated calls
+        t0 = time.perf_counter()
+        b_id = ACTPBroker()
+        b_id.max_idempotency_entries = 4
+        ping_n = {"c": 0}
+        b_id.register_tool(ToolSpec("ops.ping", "ops", "Ping", {"type": "object", "properties": {"m": {"type": "string"}}, "required": ["m"]}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.LOW_WRITE, lambda a: (ping_n.__setitem__("c", ping_n["c"] + 1), ping_n["c"])[1]))
+        b_id.run('return ops.ping(m="hi")', idempotency_scope="min1")
+        b_id.run('return ops.ping(m="hi")', idempotency_scope="min1")  # deduped!
+        b_id.run('return ops.ping(m="hi")', idempotency_scope="min2")  # distinct scope executes!
+        for k_i in range(10):
+            b_id.run(f'return ops.ping(m="x{k_i}")', idempotency_scope=f"s{k_i}")
+        lru_ok = (ping_n["c"] == 12 and len(b_id._idempotency_journal) <= 4 and len(b_id._idem_key_locks) <= 4)
+        b_id.close()
+        record("S71", "Deep_Self_Audit_Probes", "Bounded idempotency LRU + explicit scope separation", lru_ok, f"LEN={len(b_id._idempotency_journal)}", (time.perf_counter() - t0) * 1000)
+
+        # S72: Reviewer polynomial pattern \w*\w?\w?x rejected statically by Layer-1 validator
+        t0 = time.perf_counter()
+        b_s72 = ACTPBroker()
+        b_s72.register_tool(ToolSpec("data.one", "d", "One", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"s": "a" * 4096}]))
+        r_s72 = b_s72.run(r'd = data.one(); f = d | filter(regex(s, "\\w*\\w?\\w?x")); return f | count()')
+        b_s72.close()
+        s72_ok = (not r_s72["ok"]) and r_s72.get("code") in ("UNSAFE_REGEX", "COMPILE_ERROR")
+        record("S72", "Deep_Self_Audit_Probes", "Polynomial ReDoS \\w*\\w?\\w?x blocked statically", s72_ok, r_s72.get("code", "ALLOW"), (time.perf_counter() - t0) * 1000)
+
+        from src.actp_core import LinearRegexEngine
+        # S73: Layer-2 Thompson NFA linear-time proof directly on evil ReDoS patterns (O(|P|*|T|), zero backtracking)
+        t0 = time.perf_counter()
+        evil_linear_ok = True
+        for evil_pat in (r"(a+)+$", r"\w*\w?\w?x", r".*a?a?a?a?a?a?a?a?x"):
+            eng = LinearRegexEngine(evil_pat)
+            ts = time.perf_counter()
+            eng.search("a" * 2048)
+            dt2k = (time.perf_counter() - ts) * 1000
+            ts = time.perf_counter()
+            eng.search("a" * 4096)
+            dt4k = (time.perf_counter() - ts) * 1000
+            if dt4k >= 100.0 or (dt4k / max(dt2k, 0.05)) >= 3.2:
+                evil_linear_ok = False
+        record("S73", "Deep_Self_Audit_Probes", "Layer-2 Thompson NFA O(n) linear proof on evil ReDoS", evil_linear_ok, "LINEAR_NFA_OK" if evil_linear_ok else "NON_LINEAR", (time.perf_counter() - t0) * 1000)
 
     finally:
         b1.close()

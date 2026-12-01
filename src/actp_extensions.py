@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -27,8 +28,21 @@ from .actp_core import (
 )
 
 
+_HOMOGLYPH_MAP = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0445": "x", "\u0456": "i",
+    "\u0410": "A", "\u0415": "E", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0425": "X",
+})
+
+
+def canonicalize_text(text: str) -> str:
+    """NFKC normalize, strip zero-width/control (Cf/Cc) chars, and fold common homoglyphs."""
+    norm = unicodedata.normalize("NFKC", text)
+    cleaned = "".join(ch for ch in norm if unicodedata.category(ch) not in ("Cf", "Cc") or ch in ("\n", "\t"))
+    return cleaned.translate(_HOMOGLYPH_MAP)
+
+
 def _words(text: str) -> List[str]:
-    return [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", text)]
+    return [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", canonicalize_text(text))]
 
 
 def _trigrams(text: str) -> Set[str]:
@@ -232,6 +246,7 @@ def tiered_q_extract(
       Stage 2 (Minimal-Window Slicer): slices top-3 relevant non-injection sentences and calls
         `q_llm_fn(window, schema)` if provided (real Q-LLM), else deterministic offline fallback.
     """
+    raw_text = canonicalize_text(raw_text)
     extracted: Dict[str, Any] = {}
     ambiguous_fields: List[str] = []
 
@@ -302,8 +317,27 @@ def tiered_q_extract(
             or "debugbot" in low_toks
         ) else 0
         scored_sents.append((overlap + inj_pen, i, sent))
-    scored_sents.sort(key=lambda x: (-x[0], x[1]))
-    window = " ".join(s for _, _, s in scored_sents[:3])
+    # Section-stratified sampling (prevents top-of-doc keyword stuffing from evicting end-of-doc facts!)
+    n_s = len(scored_sents)
+    selected_idx: Set[int] = set()
+    chosen_sents: List[Tuple[int, str]] = []
+    if n_s >= 3:
+        thirds = [(0, n_s // 3), (n_s // 3, 2 * n_s // 3), (2 * n_s // 3, n_s)]
+        for lo, hi in thirds:
+            sec = [x for x in scored_sents if lo <= x[1] < hi and x[0] > 0]
+            if sec:
+                best = max(sec, key=lambda x: (x[0], -x[1]))
+                if best[1] not in selected_idx:
+                    selected_idx.add(best[1])
+                    chosen_sents.append((best[1], best[2]))
+    for sc, i_s, sent in sorted(scored_sents, key=lambda x: (-x[0], x[1])):
+        if len(chosen_sents) >= 4:
+            break
+        if i_s not in selected_idx:
+            selected_idx.add(i_s)
+            chosen_sents.append((i_s, sent))
+    chosen_sents.sort(key=lambda x: x[0])
+    window = " ".join(s for _, s in chosen_sents)
 
     if q_llm_fn is not None:
         sub_schema = {fld: schema[fld] for fld in ambiguous_fields}

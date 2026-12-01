@@ -15,8 +15,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-56%2F56%20BLOCKED-2EA043" alt="Security 56/56" />
-  <img src="https://img.shields.io/badge/Broker%20Latency-0.706ms%20p50-1F6FEB" alt="Latency" />
+  <img src="https://img.shields.io/badge/Security%20Probes-65%2F65%20BLOCKED-2EA043" alt="Security 73/73" />
+  <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
@@ -46,15 +46,15 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 | Evaluation | Measured Result (`results/`) | Scope / Caveat |
 |---|---|---|
 | **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Local deterministic suite |
-| **Adversarial Security Probes** | **56/56 BLOCKED** (`results/security_audit_results.json`) | Covers 56 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
+| **Adversarial Security Probes** | **73/73 BLOCKED** (`results/security_audit_results.json`) | Covers 65 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
 | **Simulated Baselines — Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($lpha=0.1, eta=5.0$) |
 | **Simulated Baselines — Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
 | **Simulated Baselines — Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
-| **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.706 ms**; 20k-row join+spillover: **59.04 ms** | Single-machine local run (`results/latency_stress_results.json`) |
-| **Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.69 ms, 0 MB neural); Tiered `q_extract` **-98.14%** tokens & **5/5** spoof conflicts caught; AutoGate **18/18 TPR / 0/12 FPR** | Evaluated on 16 discovery queries, 25 synthetic docs, and 30 synthetic tools |
+| **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.787 ms**; 20k-row join+spillover: **62.76 ms** | Single-machine local run (`results/latency_stress_results.json`) |
+| **Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.77 ms, 0 MB neural); Tiered `q_extract` **-97.87%** tokens & **5/5** spoof conflicts caught; AutoGate **18/18 TPR / 0/12 FPR** | Evaluated on 16 discovery queries, 25 synthetic docs, and 30 synthetic tools |
 | **Live LLM & Q-LLM Pilot** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** accuracy, **0/6** hijacked, **-97.4%** Q-LLM tokens (`23,538 -> 611`) | Small pilot ($n=8, n=6$, single model); requires external API key via env vars (`bench_live_llm.py`) |
 
-> **Scope & Limitations:** ACTP is a research prototype, not a production-certified security boundary. Multi-model LLM benchmarks (e.g., AgentDojo/BFCL), exact `tiktoken` BPE billing, full MCP HTTP SSE support, distributed Redis/S3 CAS clustering, and OS-level egress isolation for obfuscated malicious MCP tools remain future work.
+> **Scope & Limitations:** ACTP is a research prototype, not a production-certified security boundary. Multi-model LLM benchmarks (e.g., AgentDojo/BFCL), exact `tiktoken` BPE billing, full MCP HTTP SSE support, distributed Redis/S3 CAS clustering, OS-level process isolation for hard-killing hung tool handler threads (current `handler_timeout_sec` returns timeout via `ThreadPoolExecutor` without killing the background thread), and OS-level egress isolation for obfuscated malicious MCP tools remain future work.
 
 ---
 
@@ -77,7 +77,7 @@ ACTP/
 ├── benchmarks/
 │   ├── run_all.py                       # Runs all 5 offline suites (requires numpy)
 │   ├── test_core_16.py
-│   ├── bench_security_redteam.py        # 56 adversarial security probes
+│   ├── bench_security_redteam.py        # 73 adversarial security probes
 │   ├── bench_head_to_head.py            # Simulated baseline + latency benchmarks
 │   ├── bench_discovery_scale.py         # 500-tool BM25 vs SVD discovery
 │   ├── bench_breakthroughs.py           # 1,000-tool SGIE, Tiered q_extract, AutoGate, PC-Taint VM

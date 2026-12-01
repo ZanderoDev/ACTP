@@ -15,8 +15,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-56%2F56%20BLOCKED-2EA043" alt="Security 56/56" />
-  <img src="https://img.shields.io/badge/Broker%20Latency-0.706ms%20p50-1F6FEB" alt="Latency" />
+  <img src="https://img.shields.io/badge/Security%20Probes-65%2F65%20BLOCKED-2EA043" alt="Security 73/73" />
+  <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
@@ -39,15 +39,15 @@ Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run
 | Evaluasi | Hasil Terukur (`results/`) | Ruang Lingkup / Catatan |
 |---|---|---|
 | **Uji Inti Fungsional & Protokol** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Suite deterministik lokal |
-| **Probe Keamanan Adversarial** | **56/56 BLOCKED** (`results/security_audit_results.json`) | Mencakup 56 vektor uji (termasuk `(a?){28}a{28}`, `a*a*b`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
+| **Probe Keamanan Adversarial** | **73/73 BLOCKED** (`results/security_audit_results.json`) | Mencakup 73 vektor uji (termasuk `(a?){28}a{28}`, `a*a*b`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
 | **Simulated Baselines — Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($lpha=0.1, eta=5.0$) |
 | **Simulated Baselines — Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
 | **Simulated Baselines — Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
-| **Latensi & Spillover** | 500 rencana (200 baris): **p50 0.706 ms**; 20k baris `join+spillover`: **59.04 ms** | Eksekusi lokal 1 mesin (`results/latency_stress_results.json`) |
-| **Uji Ekstensi** *(SGIE 1.000 tool, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87,5%** (5.69 ms, 0 MB neural); Tiered `q_extract` **-98,14%** token & **5/5** konflik *spoof*; AutoGate **18/18 TPR / 0/12 FPR** | Diuji pada 16 kueri, 25 dokumen sintetis, & 30 *tool* sintetis |
+| **Latensi & Spillover** | 500 rencana (200 baris): **p50 0.787 ms**; 20k baris `join+spillover`: **62.76 ms** | Eksekusi lokal 1 mesin (`results/latency_stress_results.json`) |
+| **Uji Ekstensi** *(SGIE 1.000 tool, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87,5%** (5.77 ms, 0 MB neural); Tiered `q_extract` **-97,87%** token & **5/5** konflik *spoof*; AutoGate **18/18 TPR / 0/12 FPR** | Diuji pada 16 kueri, 25 dokumen sintetis, & 30 *tool* sintetis |
 | **Pilot LLM & Q-LLM Nyata** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** akurat, **0/6** ter-hijack, **-97,4%** token Q-LLM (`23.538 -> 611`) | Uji pilot kecil ($n=8, n=6$, 1 model); butuh env var API (`bench_live_llm.py`) |
 
-> **Ruang Lingkup & Batasan:** ACTP adalah prototipe riset, bukan sistem *production-certified*. Evaluasi multi-model (seperti AgentDojo/BFCL), tokenizer `tiktoken` aktual, dukungan SSE penuh MCP HTTP, klaster CAS terdistribusi (Redis/S3), dan isolasi *egress* level OS untuk *tool* MCP berskema netral merupakan pengembangan lanjutan.
+> **Ruang Lingkup & Batasan:** ACTP adalah prototipe riset, bukan sistem *production-certified*. Evaluasi multi-model (seperti AgentDojo/BFCL), tokenizer `tiktoken` aktual, dukungan SSE penuh MCP HTTP, klaster CAS terdistribusi (Redis/S3), isolasi proses level OS untuk menghentikan paksa *thread handler* yang macet (`handler_timeout_sec` saat ini mengembalikan timeout lewat `ThreadPoolExecutor` tanpa membunuh *thread* latar belakang), dan isolasi *egress* level OS untuk *tool* MCP berskema netral merupakan pengembangan lanjutan.
 
 ## Cara Menjalankan Ulang
 

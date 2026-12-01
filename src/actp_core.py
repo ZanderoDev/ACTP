@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import concurrent.futures
+import functools
 import hashlib
 import hmac
 import json
@@ -35,6 +36,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -154,7 +156,7 @@ class SQLiteCASBackend:
         self.db_path = db_path
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
-        self._conn.execute("CREATE TABLE IF NOT EXISTS cas_objects (cid TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+        self._conn.execute("CREATE TABLE IF NOT EXISTS cas_objects (session_id TEXT NOT NULL, cid TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY (session_id, cid))")
         self._conn.execute(
             """CREATE TABLE IF NOT EXISTS cas_meta (
                 handle TEXT PRIMARY KEY,
@@ -172,9 +174,9 @@ class SQLiteCASBackend:
         )
         self._conn.commit()
 
-    def put_bytes(self, cid: str, raw: bytes) -> str:
+    def put_bytes(self, session_id: str, cid: str, raw: bytes) -> str:
         with self._lock:
-            self._conn.execute("INSERT OR REPLACE INTO cas_objects (cid, payload) VALUES (?, ?)", (cid, raw))
+            self._conn.execute("INSERT OR REPLACE INTO cas_objects (session_id, cid, payload) VALUES (?, ?, ?)", (session_id, cid, raw))
             self._conn.commit()
             return f"sqlite://{cid}"
 
@@ -209,17 +211,17 @@ class SQLiteCASBackend:
                 ))
             return out
 
-    def get_bytes(self, cid: str) -> bytes:
+    def get_bytes(self, session_id: str, cid: str) -> bytes:
         with self._lock:
-            row = self._conn.execute("SELECT payload FROM cas_objects WHERE cid = ?", (cid,)).fetchone()
+            row = self._conn.execute("SELECT payload FROM cas_objects WHERE session_id = ? AND cid = ?", (session_id, cid)).fetchone()
             if row is None:
                 raise ACTPError("HANDLE_NOT_FOUND", f"CID '{cid}' missing in SQLite CAS backend.")
             return bytes(row[0])
 
-    def delete_entry(self, handle: str, cid: str) -> None:
+    def delete_entry(self, session_id: str, handle: str, cid: str) -> None:
         with self._lock:
-            self._conn.execute("DELETE FROM cas_meta WHERE handle = ?", (handle,))
-            self._conn.execute("DELETE FROM cas_objects WHERE cid = ?", (cid,))
+            self._conn.execute("DELETE FROM cas_meta WHERE session_id = ? AND handle = ?", (session_id, handle))
+            self._conn.execute("DELETE FROM cas_objects WHERE session_id = ? AND cid = ?", (session_id, cid))
             self._conn.commit()
 
     def close(self) -> None:
@@ -341,7 +343,7 @@ class CASHeap:
                     self._entries[handle] = entry
                     self._ram_used += size
                     if self._backend is not None:
-                        self._backend.put_bytes(cid_hash, raw)
+                        self._backend.put_bytes(self.session_id, cid_hash, raw)
                         self._backend.put_meta(self.session_id, entry)
                     return entry
                 elif pin:
@@ -355,7 +357,7 @@ class CASHeap:
             if self._disk_used + size > self.max_disk_bytes:
                 raise ACTPError("DISK_BUDGET_EXCEEDED", f"Disk budget ({self.max_disk_bytes} bytes) exhausted.")
             if self._backend is not None:
-                spill_path = self._backend.put_bytes(cid_hash, raw)
+                spill_path = self._backend.put_bytes(self.session_id, cid_hash, raw)
             else:
                 spill_path = os.path.join(self._spill_dir.name, f"{cid_hash}.json")
                 with open(spill_path, "wb") as f:
@@ -385,7 +387,7 @@ class CASHeap:
         raw = self._serialize(entry.data)
         self._ensure_disk_budget(len(raw))
         if self._backend is not None:
-            spill_path = self._backend.put_bytes(entry.cid, raw)
+            spill_path = self._backend.put_bytes(self.session_id, entry.cid, raw)
         else:
             spill_path = os.path.join(self._spill_dir.name, f"{entry.cid}.json")
             with open(spill_path, "wb") as f:
@@ -405,7 +407,7 @@ class CASHeap:
                 break
             if not entry.in_ram and not entry.pinned:
                 if self._backend is not None and entry.spill_path and entry.spill_path.startswith("sqlite://"):
-                    self._backend.delete_entry(h, entry.cid)
+                    self._backend.delete_entry(self.session_id, h, entry.cid)
                 elif entry.spill_path and os.path.exists(entry.spill_path):
                     os.remove(entry.spill_path)
                 self._disk_used -= entry.size_bytes
@@ -426,9 +428,14 @@ class CASHeap:
             return entry.data
         assert entry.spill_path is not None
         if self._backend is not None and entry.spill_path.startswith("sqlite://"):
-            return json.loads(self._backend.get_bytes(entry.cid).decode("utf-8"))
-        with open(entry.spill_path, "rb") as f:
-            return json.loads(f.read().decode("utf-8"))
+            raw = self._backend.get_bytes(self.session_id, entry.cid)
+        else:
+            with open(entry.spill_path, "rb") as f:
+                raw = f.read()
+        actual_cid = hashlib.sha256(raw + b"||" + entry.label.canonical().encode("utf-8")).hexdigest()[:32]
+        if not hmac.compare_digest(actual_cid, entry.cid):
+            raise ACTPError("CAS_TAMPER_DETECTED", f"Spilled payload hash mismatch for handle '{handle}'.")
+        return json.loads(raw.decode("utf-8"))
 
     def fingerprint(self, entry: CASEntry) -> Dict[str, Any]:
         fp: Dict[str, Any] = {
@@ -460,6 +467,395 @@ _IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 MAX_REGEX_INPUT_CHARS = 4096
 
 
+
+try:
+    import re2 as _OPTIONAL_RE2  # Optional C++ linear-time RE2 backend
+except ImportError:
+    _OPTIONAL_RE2 = None
+
+
+class _NFAState:
+    __slots__ = ("id", "eps", "pred", "out", "anchor")
+
+    def __init__(self, sid: int, pred=None, out=None, anchor=None):
+        self.id = sid
+        self.eps: List[int] = []
+        self.pred: Optional[Callable[[str], bool]] = pred
+        self.out: Optional[int] = out
+        self.anchor: Optional[str] = anchor  # '^', '$', 'b', 'B'
+
+
+def _is_regex_word_char(ch: str) -> bool:
+    return ch == "_" or ch.isalnum()
+
+
+class LinearRegexEngine:
+    """
+    Pure-Python non-backtracking Thompson NFA regex engine (O(|P| * |T|) worst-case).
+    Eliminates catastrophic exponential and polynomial ReDoS backtracking without external deps.
+    Supports: literals, escapes, '.', \d/\D/\w/\W/\s/\S, [...], [^...], (...), (?:...),
+    |, *, +, ?, {m}, {m,}, {m,n} (and lazy suffixes), ^, $, \b, \B.
+    Disallows backreferences, lookarounds, excessive nesting (>16), and >512 NFA states.
+    """
+    MAX_STATES = 512
+    MAX_GROUP_DEPTH = 16
+
+    def __init__(self, pattern: str):
+        self.pattern = pattern
+        self.states: List[_NFAState] = []
+        self._pos = 0
+        self._len = len(pattern)
+        self._depth = 0
+        start, end = self._parse_alt()
+        if self._pos != self._len:
+            raise ValueError(f"Unexpected token at position {self._pos}: {pattern[self._pos:]!r}")
+        self.start = start
+        self.accept = end
+
+    def _new_state(self, pred=None, out=None, anchor=None) -> int:
+        if len(self.states) >= self.MAX_STATES:
+            raise ValueError(f"Regex exceeds max NFA state limit ({self.MAX_STATES}).")
+        sid = len(self.states)
+        self.states.append(_NFAState(sid, pred=pred, out=out, anchor=anchor))
+        return sid
+
+    def _peek(self) -> Optional[str]:
+        return self.pattern[self._pos] if self._pos < self._len else None
+
+    def _next(self) -> str:
+        ch = self.pattern[self._pos]
+        self._pos += 1
+        return ch
+
+    def _parse_alt(self) -> Tuple[int, int]:
+        branches = [self._parse_concat()]
+        while self._peek() == "|":
+            self._next()
+            branches.append(self._parse_concat())
+        if len(branches) == 1:
+            return branches[0]
+        s = self._new_state()
+        e = self._new_state()
+        for bs, be in branches:
+            self.states[s].eps.append(bs)
+            self.states[be].eps.append(e)
+        return s, e
+
+    def _parse_concat(self) -> Tuple[int, int]:
+        parts: List[Tuple[int, int]] = []
+        while self._pos < self._len and self._peek() not in (")", "|"):
+            parts.append(self._parse_quant())
+        if not parts:
+            s = self._new_state()
+            return s, s
+        cur_s, cur_e = parts[0]
+        for ps, pe in parts[1:]:
+            self.states[cur_e].eps.append(ps)
+            cur_e = pe
+        return cur_s, cur_e
+
+    def _clone_fragment(self, start: int, end: int) -> Tuple[int, int]:
+        visited: List[int] = []
+        seen: Set[int] = {start}
+        stack = [start]
+        while stack:
+            u = stack.pop()
+            visited.append(u)
+            st = self.states[u]
+            if st.out is not None and st.out not in seen:
+                seen.add(st.out)
+                stack.append(st.out)
+            for v in st.eps:
+                if v not in seen:
+                    seen.add(v)
+                    stack.append(v)
+        if end not in seen:
+            visited.append(end)
+        mapping: Dict[int, int] = {}
+        for u in visited:
+            st = self.states[u]
+            mapping[u] = self._new_state(pred=st.pred, anchor=st.anchor)
+        for u in visited:
+            st = self.states[u]
+            nu = mapping[u]
+            if st.out is not None:
+                self.states[nu].out = mapping[st.out]
+            for v in st.eps:
+                self.states[nu].eps.append(mapping[v])
+        return mapping[start], mapping[end]
+
+    def _parse_quant(self) -> Tuple[int, int]:
+        frag_s, frag_e = self._parse_atom()
+        if self._pos < self._len and self._peek() in ("*", "+", "?", "{"):
+            ch = self._peek()
+            if ch == "*":
+                self._next()
+                if self._peek() == "?":
+                    self._next()
+                s = self._new_state()
+                e = self._new_state()
+                self.states[s].eps.extend([frag_s, e])
+                self.states[frag_e].eps.extend([frag_s, e])
+                frag_s, frag_e = s, e
+            elif ch == "+":
+                self._next()
+                if self._peek() == "?":
+                    self._next()
+                s = self._new_state()
+                e = self._new_state()
+                self.states[s].eps.append(frag_s)
+                self.states[frag_e].eps.extend([frag_s, e])
+                frag_s, frag_e = s, e
+            elif ch == "?":
+                self._next()
+                if self._peek() == "?":
+                    self._next()
+                s = self._new_state()
+                e = self._new_state()
+                self.states[s].eps.extend([frag_s, e])
+                self.states[frag_e].eps.append(e)
+                frag_s, frag_e = s, e
+            elif ch == "{":
+                m = re.match(r"\{(\d+)(?:,(\d*))?\}", self.pattern[self._pos:])
+                if m:
+                    self._pos += m.end()
+                    if self._peek() == "?":
+                        self._next()
+                    lo = int(m.group(1))
+                    hi_str = m.group(2)
+                    if hi_str is None:
+                        hi = lo
+                    elif hi_str == "":
+                        hi = None
+                    else:
+                        hi = int(hi_str)
+                        if hi < lo:
+                            raise ValueError("Invalid quantifier range {m,n} with n < m.")
+                    if lo > 32 or (hi is not None and hi > 32):
+                        raise ValueError("Bounded quantifier exceeds safe linear NFA expansion limit (32).")
+                    pieces: List[Tuple[int, int]] = []
+                    for idx in range(lo):
+                        pieces.append((frag_s, frag_e) if idx == 0 else self._clone_fragment(frag_s, frag_e))
+                    if hi is None:
+                        ts, te = self._clone_fragment(frag_s, frag_e) if lo > 0 else (frag_s, frag_e)
+                        s = self._new_state()
+                        e = self._new_state()
+                        self.states[s].eps.extend([ts, e])
+                        self.states[te].eps.extend([ts, e])
+                        pieces.append((s, e))
+                    else:
+                        for j in range(hi - lo):
+                            os_, oe_ = self._clone_fragment(frag_s, frag_e) if (lo > 0 or j > 0) else (frag_s, frag_e)
+                            s = self._new_state()
+                            e = self._new_state()
+                            self.states[s].eps.extend([os_, e])
+                            self.states[oe_].eps.append(e)
+                            pieces.append((s, e))
+                    if not pieces:
+                        s = self._new_state()
+                        frag_s, frag_e = s, s
+                    else:
+                        cur_s, cur_e = pieces[0]
+                        for ps, pe in pieces[1:]:
+                            self.states[cur_e].eps.append(ps)
+                            cur_e = pe
+                        frag_s, frag_e = cur_s, cur_e
+        if self._pos < self._len and self._peek() in ("*", "+", "?"):
+            raise ValueError(f"Multiple repeat quantifier '{self._peek()}' is disallowed.")
+        return frag_s, frag_e
+
+    def _shorthand_pred(self, code: str) -> Callable[[str], bool]:
+        if code == "d":
+            return lambda c: c.isdigit()
+        if code == "D":
+            return lambda c: not c.isdigit()
+        if code == "w":
+            return _is_regex_word_char
+        if code == "W":
+            return lambda c: not _is_regex_word_char(c)
+        if code == "s":
+            return lambda c: c.isspace()
+        if code == "S":
+            return lambda c: not c.isspace()
+        raise ValueError(f"Unsupported shorthand \\{code}")
+
+    def _parse_escape(self) -> Tuple[int, int]:
+        if self._pos >= self._len:
+            raise ValueError("Trailing backslash in regex.")
+        ch = self._next()
+        if ch in ("b", "B"):
+            e = self._new_state()
+            s = self._new_state(out=e, anchor=ch)
+            return s, e
+        if ch in ("d", "D", "w", "W", "s", "S"):
+            e = self._new_state()
+            s = self._new_state(pred=self._shorthand_pred(ch), out=e)
+            return s, e
+        if ch.isdigit():
+            raise ValueError("Backreferences are disallowed in linear regex engine.")
+        esc_map = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v"}
+        lit = esc_map.get(ch, ch)
+        e = self._new_state()
+        s = self._new_state(pred=lambda c, target=lit: c == target, out=e)
+        return s, e
+
+    def _parse_class(self) -> Tuple[int, int]:
+        neg = False
+        if self._peek() == "^":
+            neg = True
+            self._next()
+        preds: List[Callable[[str], bool]] = []
+        literals: Set[str] = set()
+        ranges: List[Tuple[str, str]] = []
+        first = True
+        while self._pos < self._len:
+            ch = self._peek()
+            if ch == "]" and not first:
+                self._next()
+                break
+            first = False
+            if ch == "\\":
+                self._next()
+                if self._pos >= self._len:
+                    raise ValueError("Unterminated escape in character class.")
+                ec = self._next()
+                if ec in ("d", "D", "w", "W", "s", "S"):
+                    preds.append(self._shorthand_pred(ec))
+                    continue
+                esc_map = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v"}
+                val = esc_map.get(ec, ec)
+            else:
+                val = self._next()
+            if self._pos + 1 < self._len and self.pattern[self._pos] == "-" and self.pattern[self._pos + 1] != "]":
+                self._next()
+                end_ch = self._next()
+                if end_ch == "\\":
+                    if self._pos >= self._len:
+                        raise ValueError("Unterminated escape in class range.")
+                    ec2 = self._next()
+                    end_ch = {"n": "\n", "t": "\t", "r": "\r"}.get(ec2, ec2)
+                if ord(end_ch) < ord(val):
+                    raise ValueError(f"Bad character range {val}-{end_ch}")
+                ranges.append((val, end_ch))
+            else:
+                literals.add(val)
+        else:
+            raise ValueError("Unterminated character class '['.")
+
+        def _match(c: str, lits=frozenset(literals), rngs=tuple(ranges), ps=tuple(preds), invert=neg) -> bool:
+            ok = (c in lits) or any(lo <= c <= hi for lo, hi in rngs) or any(p(c) for p in ps)
+            return (not ok) if invert else ok
+
+        e = self._new_state()
+        s = self._new_state(pred=_match, out=e)
+        return s, e
+
+    def _parse_atom(self) -> Tuple[int, int]:
+        ch = self._next()
+        if ch == "(":
+            self._depth += 1
+            if self._depth > self.MAX_GROUP_DEPTH:
+                raise ValueError("Regex group nesting exceeds safe limit (16).")
+            if self._peek() == "?":
+                self._next()
+                if self._peek() == ":":
+                    self._next()
+                else:
+                    raise ValueError("Unsupported group extension (lookarounds/flags disallowed).")
+            s, e = self._parse_alt()
+            if self._peek() != ")":
+                raise ValueError("Unmatched '(' in regex.")
+            self._next()
+            self._depth -= 1
+            return s, e
+        if ch == "[":
+            return self._parse_class()
+        if ch == "\\":
+            return self._parse_escape()
+        if ch == ".":
+            e = self._new_state()
+            s = self._new_state(pred=lambda c: c != "\n", out=e)
+            return s, e
+        if ch == "^":
+            e = self._new_state()
+            s = self._new_state(out=e, anchor="^")
+            return s, e
+        if ch == "$":
+            e = self._new_state()
+            s = self._new_state(out=e, anchor="$")
+            return s, e
+        if ch in ("*", "+", "?"):
+            raise ValueError(f"Nothing to repeat before '{ch}'.")
+        e = self._new_state()
+        s = self._new_state(pred=lambda c, target=ch: c == target, out=e)
+        return s, e
+
+    def _epsilon_closure(self, seed: Set[int], text: str, idx: int) -> Set[int]:
+        n = len(text)
+        res = set(seed)
+        stack = list(seed)
+        while stack:
+            u = stack.pop()
+            st = self.states[u]
+            for v in st.eps:
+                if v not in res:
+                    res.add(v)
+                    stack.append(v)
+            if st.anchor is not None and st.out is not None:
+                ok = False
+                if st.anchor == "^":
+                    ok = (idx == 0)
+                elif st.anchor == "$":
+                    ok = (idx == n)
+                elif st.anchor == "b":
+                    left_w = (idx > 0 and _is_regex_word_char(text[idx - 1]))
+                    right_w = (idx < n and _is_regex_word_char(text[idx]))
+                    ok = (left_w != right_w)
+                elif st.anchor == "B":
+                    left_w = (idx > 0 and _is_regex_word_char(text[idx - 1]))
+                    right_w = (idx < n and _is_regex_word_char(text[idx]))
+                    ok = (left_w == right_w)
+                if ok and st.out not in res:
+                    res.add(st.out)
+                    stack.append(st.out)
+        return res
+
+    def search(self, text: str) -> bool:
+        """Unanchored search in guaranteed O(|states| * |text|) time with zero backtracking."""
+        states = self.states
+        accept = self.accept
+        start = self.start
+        cur = self._epsilon_closure({start}, text, 0)
+        if accept in cur:
+            return True
+        for i, ch in enumerate(text):
+            nxt: Set[int] = set()
+            for u in cur:
+                st = states[u]
+                if st.pred is not None and st.pred(ch):
+                    nxt.add(st.out)
+            nxt.add(start)
+            cur = self._epsilon_closure(nxt, text, i + 1)
+            if accept in cur:
+                return True
+        return False
+
+
+@functools.lru_cache(maxsize=256)
+def compile_linear_regex(pattern: str) -> Any:
+    """Compile pattern using optional C++ RE2 or pure-stdlib linear-time Thompson NFA."""
+    if _OPTIONAL_RE2 is not None:
+        return _OPTIONAL_RE2.compile(pattern)
+    return LinearRegexEngine(pattern)
+
+
+def linear_regex_search(pattern: str, text: str) -> bool:
+    """Execute unanchored regex search on a guaranteed linear-time non-backtracking engine."""
+    compiled = compile_linear_regex(pattern)
+    res = compiled.search(text)
+    return bool(res)
+
+
 def validate_safe_regex(pattern: str) -> None:
     """
     Strict linear-safe regex validator:
@@ -478,20 +874,41 @@ def validate_safe_regex(pattern: str) -> None:
         raise ACTPError("UNSAFE_REGEX", f"Quantified group (exponential ReDoS risk) rejected: '{pattern}'.")
     if len(_UNBOUNDED_QUANT.findall(pattern)) > 1:
         raise ACTPError("UNSAFE_REGEX", f"Multiple unbounded quantifiers (polynomial ReDoS risk) rejected: '{pattern}'.")
+    has_unbounded = bool(_UNBOUNDED_QUANT.search(pattern))
     for m in _BOUNDED_QUANT.finditer(pattern):
         lo = int(m.group(1))
         hi = int(m.group(2)) if m.group(2) else lo
         if lo > 16 or hi > 16:
             raise ACTPError("UNSAFE_REGEX", f"Bounded quantifier exceeds safety cap 16: '{m.group(0)}'.")
+        if has_unbounded and (lo >= 4 or hi >= 4):
+            raise ACTPError("UNSAFE_REGEX", f"Mixing unbounded quantifier with bounded '{m.group(0)}' (backtracking DoS risk) rejected.")
+    opt_quants = len(re.findall(r"(?<!\\)\?", pattern))
+    if has_unbounded and opt_quants >= 2:
+        raise ACTPError("UNSAFE_REGEX", f"Mixing unbounded quantifier with multiple '?' quantifiers rejected: '{pattern}'.")
+    total_quants = len(re.findall(r"(?<!\\)(?:[+*?]|\{\d+(?:,\d*)?\})", pattern))
+    if total_quants > 3:
+        raise ACTPError("UNSAFE_REGEX", f"Excessive quantifiers ({total_quants} > 3, ReDoS risk) rejected.")
     try:
-        re.compile(pattern)
-    except re.error as exc:
-        raise ACTPError("INVALID_REGEX", f"Invalid regex: {exc}") from exc
+        compile_linear_regex(pattern)
+    except Exception as exc:
+        raise ACTPError("INVALID_REGEX", f"Invalid or unsupported linear regex: {exc}") from exc
+
+
+MAX_TEMPLATE_OUTPUT_CHARS = 65_536
 
 
 def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
-    def _replace(match: re.Match[str]) -> str:
-        key = match.group(1)
+    matches = list(_SAFE_TEMPLATE_PLACEHOLDER.finditer(fmt))
+    if len(matches) > 32:
+        raise ACTPError("BUDGET_EXCEEDED", f"template() has {len(matches)} placeholders (max 32).")
+    out_parts: List[str] = []
+    total_len = 0
+    last_end = 0
+    for m in matches:
+        lit = fmt[last_end:m.start()]
+        total_len += len(lit)
+        out_parts.append(lit)
+        key = m.group(1)
         if not _IDENT_RE.match(key):
             raise ACTPError(
                 "UNSAFE_TEMPLATE",
@@ -499,8 +916,17 @@ def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
             )
         if key not in kv_vals:
             raise ACTPError("TEMPLATE_KEY_ERROR", f"Missing template variable '{key}'.")
-        return str(kv_vals[key])
-    return _SAFE_TEMPLATE_PLACEHOLDER.sub(_replace, fmt)
+        rep = str(kv_vals[key])
+        total_len += len(rep)
+        if total_len > MAX_TEMPLATE_OUTPUT_CHARS:
+            raise ACTPError("BUDGET_EXCEEDED", f"template() output exceeded {MAX_TEMPLATE_OUTPUT_CHARS} chars.")
+        out_parts.append(rep)
+        last_end = m.end()
+    tail = fmt[last_end:]
+    if total_len + len(tail) > MAX_TEMPLATE_OUTPUT_CHARS:
+        raise ACTPError("BUDGET_EXCEEDED", f"template() output exceeded {MAX_TEMPLATE_OUTPUT_CHARS} chars.")
+    out_parts.append(tail)
+    return "".join(out_parts)
 
 
 @dataclass
@@ -523,9 +949,19 @@ class ACTPCompiler:
         indented = "\n".join("    " + ln for ln in plan_src.splitlines())
         wrapped = f"def __actp_plan__():\n{indented}\n"
         try:
-            tree = ast.parse(wrapped, mode="exec")
-        except SyntaxError as exc:
-            raise ACTPError("COMPILE_ERROR", f"Syntax error at line {exc.lineno}: {exc.msg}") from exc
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(wrapped, mode="exec")
+        except (SyntaxError, RecursionError) as exc:
+            raise ACTPError("COMPILE_ERROR", f"Syntax/depth error: {exc}") from exc
+        if sum(1 for _ in ast.walk(tree)) > 300:
+            raise ACTPError("BUDGET_EXCEEDED", "Plan AST exceeds 300-node safety limit.")
+        def _ast_depth(n: ast.AST, d: int = 0) -> int:
+            if d > 20:
+                raise ACTPError("BUDGET_EXCEEDED", "Plan AST nesting depth exceeds 20.")
+            kids = list(ast.iter_child_nodes(n))
+            return d if not kids else max(_ast_depth(c, d + 1) for c in kids)
+        _ast_depth(tree)
 
         func_def = tree.body[0]
         assert isinstance(func_def, ast.FunctionDef)
@@ -667,7 +1103,7 @@ class ACTPCompiler:
         raise ACTPError("COMPILE_ERROR", f"Invalid filter predicate node: '{type(node).__name__}'.")
 
 
-def _eval_predicate(pred: ast.AST, row: Any) -> bool:
+def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] = None) -> bool:
     def _val(n: ast.AST) -> Any:
         if isinstance(n, ast.Constant):
             return n.value
@@ -677,10 +1113,10 @@ def _eval_predicate(pred: ast.AST, row: Any) -> bool:
 
     if isinstance(pred, ast.BoolOp):
         if isinstance(pred.op, ast.And):
-            return all(_eval_predicate(v, row) for v in pred.values)
-        return any(_eval_predicate(v, row) for v in pred.values)
+            return all(_eval_predicate(v, row, regex_budget) for v in pred.values)
+        return any(_eval_predicate(v, row, regex_budget) for v in pred.values)
     if isinstance(pred, ast.UnaryOp) and isinstance(pred.op, ast.Not):
-        return not _eval_predicate(pred.operand, row)
+        return not _eval_predicate(pred.operand, row, regex_budget)
     if isinstance(pred, ast.Call) and isinstance(pred.func, ast.Name):
         field_val = str(_val(pred.args[0]))
         pat = str(pred.args[1].value)
@@ -689,7 +1125,11 @@ def _eval_predicate(pred: ast.AST, row: Any) -> bool:
         if pred.func.id == "regex":
             if len(field_val) > MAX_REGEX_INPUT_CHARS:
                 raise ACTPError("BUDGET_EXCEEDED", f"regex() input exceeds {MAX_REGEX_INPUT_CHARS} chars safety cap.")
-            return re.search(pat, field_val) is not None
+            if regex_budget is not None:
+                regex_budget[0] -= len(field_val)
+                if regex_budget[0] < 0:
+                    raise ACTPError("BUDGET_EXCEEDED", "Per-plan cumulative regex scan character budget exceeded.")
+            return linear_regex_search(pat, field_val)
     if isinstance(pred, ast.Compare):
         lhs = _val(pred.left)
         rhs = _val(pred.comparators[0])
@@ -702,10 +1142,14 @@ def _eval_predicate(pred: ast.AST, row: Any) -> bool:
             return str(lhs) in str(rhs)
         if isinstance(op, ast.NotIn):
             return str(lhs) not in str(rhs)
-        try:
+        if isinstance(lhs, bool) or isinstance(rhs, bool) or lhs is None or rhs is None:
+            return False
+        if isinstance(lhs, (int, float)) and isinstance(rhs, (int, float)):
             a, b = float(lhs), float(rhs)
-        except (TypeError, ValueError):
-            a, b = str(lhs), str(rhs)
+        elif isinstance(lhs, str) and isinstance(rhs, str):
+            a, b = lhs, rhs
+        else:
+            return False  # Strict typed ordering: disallow cross-type string/number coercion
         if isinstance(op, ast.Lt):
             return a < b
         if isinstance(op, ast.LtE):
@@ -836,8 +1280,10 @@ class BrokerCredentialVault:
             return out
         if isinstance(value, list):
             return [self.scrub_value(x) for x in value]
+        if isinstance(value, tuple):
+            return tuple(self.scrub_value(x) for x in value)
         if isinstance(value, dict):
-            return {k: self.scrub_value(v) for k, v in value.items()}
+            return {self.scrub_value(k): self.scrub_value(v) for k, v in value.items()}
         return value
 
 
@@ -903,8 +1349,9 @@ class MCPStdioAdapter:
 
     def close(self) -> None:
         if self._proc is not None:
-            if self._proc.stdin:
-                self._proc.stdin.close()
+            for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+                if stream is not None and not stream.closed:
+                    stream.close()
             self._proc.terminate()
             self._proc.wait(timeout=3)
             self._proc = None
@@ -1149,6 +1596,7 @@ class ACTPBroker:
         caller_principal: str = "internal_ops",
         plan_timeout_sec: float = 5.0,
         handler_timeout_sec: float = 10.0,
+        max_regex_scan_chars: int = 65_536,
         session_id: Optional[str] = None,
         session_secret: Optional[bytes] = None,
         q_llm_extractor: Optional[Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = None,
@@ -1166,6 +1614,7 @@ class ACTPBroker:
         self.max_q_entropy_per_session = max_q_entropy_per_session
         self.plan_timeout_sec = plan_timeout_sec
         self.handler_timeout_sec = handler_timeout_sec
+        self.max_regex_scan_chars = max_regex_scan_chars
         self.heap = CASHeap(
             session_id=self.session_id,
             session_secret=self._session_secret,
@@ -1179,15 +1628,24 @@ class ACTPBroker:
         self.taint_audit: List[str] = []
         self._approval_lock = threading.RLock()
         self._approvals: Dict[str, ApprovalRecord] = {}
+        self.max_idempotency_entries = 1024
+        self.idempotency_ttl_sec = 3600.0
         self._idem_guard_lock = threading.Lock()
-        self._idem_key_locks: Dict[str, threading.Lock] = {}
-        self._idempotency_journal: Dict[str, CASEntry] = {}
+        self._idem_key_locks: 'OrderedDict[str, threading.Lock]' = OrderedDict()
+        self._idempotency_journal: 'OrderedDict[str, Tuple[CASEntry, float]]' = OrderedDict()
         self._q_llm = q_llm_extractor or self._default_q_llm_extractor
         self._semantic_scorer = semantic_scorer
+        self._metrics_lock = threading.Lock()
         self.metrics = BrokerTelemetry()
 
     def close(self) -> None:
         self.heap.close()
+
+    def __enter__(self) -> 'ACTPBroker':
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.close()
 
     def register_tool(self, spec: ToolSpec) -> None:
         self.tools[spec.name] = spec
@@ -1203,6 +1661,10 @@ class ACTPBroker:
             if lk is None:
                 lk = threading.Lock()
                 self._idem_key_locks[key] = lk
+                while len(self._idem_key_locks) > self.max_idempotency_entries:
+                    self._idem_key_locks.popitem(last=False)
+            else:
+                self._idem_key_locks.move_to_end(key)
             return lk
 
     def issue_approval(self, tool_name: str, args: Dict[str, Any], ttl_sec: float = 300.0) -> str:
@@ -1476,9 +1938,11 @@ class ACTPBroker:
         approval_token: Optional[str] = None,
         allow_raw_untrusted_return: bool = False,
         rollback_on_error: bool = False,
+        idempotency_scope: Optional[str] = None,
     ) -> Dict[str, Any]:
         self.metrics.plans_compiled += 1
         deadline = time.perf_counter() + self.plan_timeout_sec
+        regex_budget = [self.max_regex_scan_chars]
 
         def _check_deadline() -> None:
             if time.perf_counter() > deadline:
@@ -1497,6 +1961,8 @@ class ACTPBroker:
             return out
 
         env: Dict[str, CASEntry] = {}
+        rt_pc_stack: List[CapabilityLabel] = [CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "rt_pc_root")]
+        restricted_pc_flag = [False]
         executed_writes: List[Tuple[ToolSpec, Dict[str, Any], Any]] = []
         completed_caps: Dict[str, str] = {}
 
@@ -1529,13 +1995,17 @@ class ACTPBroker:
                     pred = node.right.args[0]
                     if isinstance(data, list):
                         res = []
-                        for i, row in enumerate(data):
-                            if i % 256 == 0:
-                                _check_deadline()
-                            if _eval_predicate(pred, row):
+                        for row in data:
+                            _check_deadline()
+                            if _eval_predicate(pred, row, regex_budget):
                                 res.append(row)
                     elif isinstance(data, str):
-                        res = "\n".join(ln for ln in data.splitlines() if _eval_predicate(pred, ln))
+                        res_lines = []
+                        for ln in data.splitlines():
+                            _check_deadline()
+                            if _eval_predicate(pred, ln, regex_budget):
+                                res_lines.append(ln)
+                        res = "\n".join(res_lines)
                     else:
                         raise ACTPError("PIPE_ERROR", f"filter unsupported on {type(data).__name__}")
                     return res, lb, None
@@ -1558,7 +2028,9 @@ class ACTPBroker:
                 if op == "group_count":
                     fld = str(_eval_node(node.right.args[0])[0])
                     counts: Dict[str, int] = {}
-                    for r in data:
+                    for idx_g, r in enumerate(data):
+                        if idx_g % 512 == 0:
+                            _check_deadline()
                         k = str(r.get(fld) if isinstance(r, dict) else r)
                         counts[k] = counts.get(k, 0) + 1
                     return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True)), lb, None
@@ -1572,7 +2044,9 @@ class ACTPBroker:
                             jk = json.dumps(r.get(on_key), sort_keys=True) if isinstance(r.get(on_key), (dict, list)) else r.get(on_key)
                             idx_map.setdefault(jk, []).append(r)
                     joined: List[Dict[str, Any]] = []
-                    for left_r in data:
+                    for idx_j, left_r in enumerate(data):
+                        if idx_j % 512 == 0:
+                            _check_deadline()
                         if isinstance(left_r, dict):
                             lk = json.dumps(left_r.get(on_key), sort_keys=True) if isinstance(left_r.get(on_key), (dict, list)) else left_r.get(on_key)
                             for right_r in idx_map.get(lk, []):
@@ -1611,7 +2085,13 @@ class ACTPBroker:
                     if bn == "branch":
                         c_val, c_lb, _ = _eval_node(node.args[0])
                         chosen = node.args[1] if bool(c_val) else node.args[2]
-                        r_val, r_lb, _ = _eval_node(chosen)
+                        rt_pc_stack.append(c_lb)
+                        if not c_lb.allows_egress(self.caller_principal):
+                            restricted_pc_flag[0] = True
+                        try:
+                            r_val, r_lb, _ = _eval_node(chosen)
+                        finally:
+                            rt_pc_stack.pop()
                         return r_val, CapabilityLabel.combine([c_lb, r_lb], "branch"), None
                     if bn == "q_extract":
                         src_val, src_lb, _ = _eval_node(node.args[0])
@@ -1619,10 +2099,13 @@ class ACTPBroker:
                         bits = self._compute_q_schema_entropy(schema)
                         extracted = self._q_llm(src_val, schema)
                         self._validate_q_extract_output(extracted, schema)
-                        self.metrics.q_extract_calls += 1
-                        self.metrics.q_extract_input_tokens += estimate_tokens(src_val) + estimate_tokens(schema) + 60
-                        self.metrics.q_extract_output_tokens += estimate_tokens(extracted)
-                        self.metrics.q_extract_entropy_bits_used += bits
+                        with self._metrics_lock:
+                            if self.metrics.q_extract_entropy_bits_used + bits > self.max_q_entropy_per_session:
+                                raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", "Concurrent session q_extract entropy cap exceeded.")
+                            self.metrics.q_extract_calls += 1
+                            self.metrics.q_extract_input_tokens += estimate_tokens(src_val) + estimate_tokens(schema) + 60
+                            self.metrics.q_extract_output_tokens += estimate_tokens(extracted)
+                            self.metrics.q_extract_entropy_bits_used += bits
                         new_lb = CapabilityLabel(
                             integrity=min(src_lb.integrity, IntegrityLevel.ENDORSED),
                             readers=src_lb.readers,
@@ -1650,8 +2133,14 @@ class ACTPBroker:
 
                     # Phase C: Complete IFC check + single atomic approval consumption
                     needs_approval_reason: Optional[Tuple[str, str]] = None
+                    rt_pc = CapabilityLabel.combine(rt_pc_stack, "rt_pc")
+                    if not rt_pc.allows_egress(spec.egress_principal):
+                        raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Runtime PC taint blocked '{tool_name}' (egress='{spec.egress_principal}').")
+                    if spec.risk_level == RiskLevel.HIGH_SINK and rt_pc.integrity > IntegrityLevel.TRUSTED:
+                        needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Runtime untrusted PC blocked high-risk sink '{tool_name}'.")
                     for arg_k, lb in arg_labels_map.items():
-                        if not lb.allows_egress(spec.egress_principal):
+                        eff_rt_lb = CapabilityLabel.combine([rt_pc, lb], "rt_pc_arg")
+                        if not eff_rt_lb.allows_egress(spec.egress_principal):
                             raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Blocked secret egress to '{tool_name}.{arg_k}' (egress='{spec.egress_principal}').")
                         max_i = spec.param_max_integrity.get(
                             arg_k, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
@@ -1670,15 +2159,18 @@ class ACTPBroker:
                             raise ACTPError(needs_approval_reason[0], needs_approval_reason[1])
 
                     # Phase D: Atomic per-key idempotency lock + Saga registration BEFORE CAS put()!
-                    idem_key = hashlib.sha256(f"{self.session_id}|{tool_name}|{'|'.join(input_cids)}".encode()).hexdigest()[:32]
+                    scope_tag = idempotency_scope or "default"
+                    idem_key = hashlib.sha256(f"{self.session_id}|{scope_tag}|{tool_name}|{'|'.join(input_cids)}".encode()).hexdigest()[:32]
                     if spec.risk_level >= RiskLevel.LOW_WRITE:
                         idem_lock = self._get_idem_lock(idem_key)
                         with idem_lock:
-                            if idem_key in self._idempotency_journal:
-                                cached_entry = self._idempotency_journal[idem_key]
+                            now_ts = time.time()
+                            cached_pair = self._idempotency_journal.get(idem_key)
+                            if cached_pair is not None and now_ts <= cached_pair[1]:
+                                cached_entry = cached_pair[0]
+                                self._idempotency_journal.move_to_end(idem_key)
                                 return self.heap.read_value(cached_entry.handle), cached_entry.label, cached_entry
                             res_val = self._call_handler_with_timeout(spec, resolved_args)
-                            # Register write for Saga rollback IMMEDIATELY before CAS/row-cap checks!
                             executed_writes.append((spec, resolved_args, res_val))
                             self._check_row_budget(res_val, tool_name)
                             out_lb = CapabilityLabel.combine(
@@ -1686,7 +2178,9 @@ class ACTPBroker:
                                 tool_name,
                             )
                             entry = self.heap.put(res_val, label=out_lb, source=tool_name)
-                            self._idempotency_journal[idem_key] = entry
+                            self._idempotency_journal[idem_key] = (entry, now_ts + self.idempotency_ttl_sec)
+                            while len(self._idempotency_journal) > self.max_idempotency_entries:
+                                self._idempotency_journal.popitem(last=False)
                             return res_val, out_lb, entry
                     else:
                         res_val = self._call_handler_with_timeout(spec, resolved_args)
@@ -1721,6 +2215,14 @@ class ACTPBroker:
                         if w_spec.compensate is not None:
                             w_spec.compensate(w_args, w_res)
                             rolled_back.append(w_spec.name)
+                if restricted_pc_flag[0]:
+                    return {
+                        "ok": False,
+                        "stage": "runtime",
+                        "code": "IFC_REDACTED_RUNTIME_ERROR",
+                        "error": "Execution halted inside restricted confidentiality branch (details redacted).",
+                        "rolled_back": rolled_back,
+                    }
                 return {
                     "ok": False,
                     "stage": "runtime",
@@ -1742,7 +2244,6 @@ class ACTPBroker:
                 "stage": "runtime",
                 "code": "IFC_TERMINAL_CONFIDENTIALITY_BLOCK",
                 "error": f"Caller '{self.caller_principal}' not in authorized readers {sorted(final_entry.label.readers)}.",
-                "cap": final_entry.handle,
             }
 
         if final_entry.label.integrity >= IntegrityLevel.UNTRUSTED:
