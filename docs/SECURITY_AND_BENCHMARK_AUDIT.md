@@ -22,7 +22,7 @@ Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **73/
 
 ## 2. Simulated-Baseline Head-to-Head Benchmarks
 
-Sumber data mentah: `results/head_to_head_benchmarks.csv` ($lpha=0.1, eta=5.0$, estimator `_TOKEN_RE` dan aproksimasi `~4 chars/token`—bukan tokenizer `cl100k_base` aktual). Baseline MCP, VMP, dan Code Mode disimulasikan oleh `src/baselines.py`.
+Sumber data mentah: `results/head_to_head_benchmarks.csv` ($\alpha=0.1, \beta=5.0$, estimator `_TOKEN_RE` dan aproksimasi `~4 chars/token`—bukan tokenizer `cl100k_base` aktual). Baseline MCP, VMP, dan Code Mode disimulasikan oleh `src/baselines.py`.
 
 - **Workload A (100 tool, 4.820 log $\to$ 142 ERROR $\to$ tiket):** ACTP **1.765,3** (`~4c/tok`) vs MCP-Naive `430.855,0` (**244,07×**), MCP-Stateless+Cache `60.968,6` (**34,54×**), VMP `2.181,5` (**-19,1%**), Code Mode `1.756,5` (paritas **+0,5%**).
 - **Workload B (Full-Read 3.190 token):** ACTP **5.280,9** (3 giliran) vs VMP `6.038,4` (5 giliran, **-12,5%**) dan Tool-Search `5.313,3` (3 giliran).

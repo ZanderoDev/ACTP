@@ -47,7 +47,7 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 |---|---|---|
 | **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Local deterministic suite |
 | **Adversarial Security Probes** | **73/73 BLOCKED** (`results/security_audit_results.json`) | Covers 73 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
-| **Simulated Baselines — Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($lpha=0.1, eta=5.0$) |
+| **Simulated Baselines — Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines — Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
 | **Simulated Baselines — Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
 | **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.787 ms**; 20k-row join+spillover: **62.76 ms** | Single-machine local run (`results/latency_stress_results.json`) |

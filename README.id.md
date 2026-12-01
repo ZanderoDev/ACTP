@@ -40,7 +40,7 @@ Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run
 |---|---|---|
 | **Uji Inti Fungsional & Protokol** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Suite deterministik lokal |
 | **Probe Keamanan Adversarial** | **73/73 BLOCKED** (`results/security_audit_results.json`) | Mencakup 73 vektor uji (termasuk `(a?){28}a{28}`, `a*a*b`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
-| **Simulated Baselines — Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($lpha=0.1, eta=5.0$) |
+| **Simulated Baselines — Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines — Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
 | **Simulated Baselines — Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
 | **Latensi & Spillover** | 500 rencana (200 baris): **p50 0.787 ms**; 20k baris `join+spillover`: **62.76 ms** | Eksekusi lokal 1 mesin (`results/latency_stress_results.json`) |
