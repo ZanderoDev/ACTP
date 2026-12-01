@@ -490,7 +490,7 @@ def _is_regex_word_char(ch: str) -> bool:
 
 
 class LinearRegexEngine:
-    """
+    r"""
     Pure-Python non-backtracking Thompson NFA regex engine (O(|P| * |T|) worst-case).
     Eliminates catastrophic exponential and polynomial ReDoS backtracking without external deps.
     Supports: literals, escapes, '.', \d/\D/\w/\W/\s/\S, [...], [^...], (...), (?:...),
