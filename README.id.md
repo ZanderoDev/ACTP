@@ -49,6 +49,17 @@ Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run
 
 > **Ruang Lingkup & Batasan:** ACTP adalah prototipe riset, bukan sistem *production-certified*. Evaluasi multi-model (seperti AgentDojo/BFCL), tokenizer `tiktoken` aktual, dukungan SSE penuh MCP HTTP, klaster CAS terdistribusi (Redis/S3), isolasi proses level OS untuk menghentikan paksa *thread handler* yang macet (`handler_timeout_sec` saat ini mengembalikan timeout lewat `ThreadPoolExecutor` tanpa membunuh *thread* latar belakang), dan isolasi *egress* level OS untuk *tool* MCP berskema netral merupakan pengembangan lanjutan.
 
+## Benchmark Live LLM: Standard MCP vs. ACTP (`gpt-6.2-astra`, 0 CFG)
+
+![ACTP Benchmark Analysis](assets/actp_benchmark_analysis.png)
+
+Penggunaan token API asli dan latensi *end-to-end* yang diukur langsung melawan server resmi `mcp-server-time` (`stdio`, v2026.11.27) dan triage 500 baris log produksi (0 retry, 0 grammar-constrained decoding):
+
+| Beban Kerja Live (`gpt-6.2-astra`) | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | Keunggulan ACTP |
+|---|---|---|---|
+| **W1: Live `mcp-server-time` (5 RPC)** | `2.592 tok` (3 turn, `44,21 dtk`) | **`397 tok`** (1 turn, `19,90 dtk`, broker `14,64 ms`) | **6,53× lebih hemat (-84,7%)**, **2,22× lebih cepat** |
+| **W2: Triage 500 Baris Log (`ans = 36`)** | `2.146 tok` (2 turn, `22,76 dtk`) | **`153 tok`** (1 turn, `9,43 dtk`, broker `5,20 ms`) | **14,03× lebih hemat (-92,9%)**, **2,41× lebih cepat** |
+
 ## Cara Menjalankan Ulang
 
 ```bash
@@ -58,4 +69,4 @@ python3 benchmarks/run_all.py
 
 ## Penulis
 
-- **M.ilham Mufid**
+- **M. Ilham Mufid**

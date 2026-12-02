@@ -89,6 +89,17 @@ ACTP/
 └── README.id.md                         # Indonesian README
 ```
 
+## Live LLM Benchmark: Standard MCP vs. ACTP (`gpt-6.2-astra`, 0 CFG)
+
+![ACTP Benchmark Analysis](assets/actp_benchmark_analysis.png)
+
+Real API token usage and end-to-end latency measured live against the official `mcp-server-time` (`stdio`, v2026.11.27) and a 500-row production log triage task (zero retries, zero grammar-constrained decoding):
+
+| Live Workload (`gpt-6.2-astra`) | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | ACTP Advantage |
+|---|---|---|---|
+| **W1: Live `mcp-server-time` (5 RPCs)** | `2,592 tok` (3 turns, `44.21 s`) | **`397 tok`** (1 turn, `19.90 s`, broker `14.64 ms`) | **6.53× less tokens (-84.7%)**, **2.22× faster** |
+| **W2: 500-Row Log Triage (`ans = 36`)** | `2,146 tok` (2 turns, `22.76 s`) | **`153 tok`** (1 turn, `9.43 s`, broker `5.20 ms`) | **14.03× less tokens (-92.9%)**, **2.41× faster** |
+
 ## Reproducing Offline Benchmarks
 
 ```bash
@@ -98,4 +109,4 @@ python3 benchmarks/run_all.py
 
 ## Author
 
-- **M.ilham Mufid**
+- **M. Ilham Mufid**

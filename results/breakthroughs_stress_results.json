@@ -4,11 +4,11 @@
     "nested_branch_implicit_leak_blocked": true,
     "converge_termination_channel_blocked": true,
     "infinite_loop_halted_at_fuel": 64,
-    "elapsed_ms": 0.43
+    "elapsed_ms": 0.248
   },
   "exp2_sgie_1000_tools": {
     "catalog_size": 1000,
-    "median_latency_ms": 9.89,
+    "median_latency_ms": 4.89,
     "lexical_r1_pct": 87.5,
     "lexical_r5_pct": 100.0,
     "semantic_hard_r1_pct": 75.0,
