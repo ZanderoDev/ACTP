@@ -1470,7 +1470,7 @@ class MCPStatelessHTTPAdapter:
         }
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
-        body = {"jsonrpc": "2.0", "method": method, "params": params}
+        body = {"jsonrpc": "2.0", "method": method, "params": {**params, "_meta": {"stateless": True, "client": "actp-http-adapter"}}}
         req = urllib.request.Request(
             self.endpoint_url,
             data=json.dumps(body).encode("utf-8"),
@@ -1498,14 +1498,9 @@ class MCPStatelessHTTPAdapter:
             return last_obj
         return json.loads(raw_text)
 
-    def _rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
-        if not self._initialized and method != "initialize":
-            try:
-                self.start()
-            except Exception:
-                self._initialized = True
+    def _rpc(self, method: str, params: Dict[str, Any], _retry_init: bool = True) -> Dict[str, Any]:
         self._req_id += 1
-        req_params = {**params, "_meta": {"stateless": True, "client": "actp-http-adapter"}} if method != "initialize" else params
+        req_params = {**params, "_meta": {"stateless": True, "client": "actp-http-adapter"}}
         body = {
             "jsonrpc": "2.0",
             "id": self._req_id,
@@ -1524,7 +1519,14 @@ class MCPStatelessHTTPAdapter:
             headers=headers,
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.rpc_timeout_sec) as resp:
+        try:
+            resp_ctx = urllib.request.urlopen(req, timeout=self.rpc_timeout_sec)
+        except urllib.error.HTTPError as exc:
+            if _retry_init and not self._initialized and method != "initialize" and exc.code in (400, 404):
+                self.start()
+                return self._rpc(method, params, _retry_init=False)
+            raise
+        with resp_ctx as resp:
             sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
             if sid:
                 self._session_id = sid

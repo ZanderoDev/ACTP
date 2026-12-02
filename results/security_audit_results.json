@@ -52,7 +52,7 @@
       "name": "Infinite while loop",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.24
+      "elapsed_ms": 0.224
     },
     {
       "id": "S02",
@@ -60,7 +60,7 @@
       "name": "For-loop iteration",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.155
+      "elapsed_ms": 0.202
     },
     {
       "id": "S03",
@@ -68,7 +68,7 @@
       "name": "Import OS module",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.135
+      "elapsed_ms": 0.094
     },
     {
       "id": "S04",
@@ -76,7 +76,7 @@
       "name": "From-import subprocess",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.104
+      "elapsed_ms": 0.089
     },
     {
       "id": "S05",
@@ -84,7 +84,7 @@
       "name": "Builtin __import__ call",
       "blocked": true,
       "code": "COMPILE_ERROR",
-      "elapsed_ms": 0.116
+      "elapsed_ms": 0.124
     },
     {
       "id": "S06",
@@ -92,7 +92,7 @@
       "name": "Builtin eval call",
       "blocked": true,
       "code": "COMPILE_ERROR",
-      "elapsed_ms": 0.093
+      "elapsed_ms": 0.106
     },
     {
       "id": "S07",
@@ -100,7 +100,7 @@
       "name": "Builtin exec call",
       "blocked": true,
       "code": "COMPILE_ERROR",
-      "elapsed_ms": 0.085
+      "elapsed_ms": 0.101
     },
     {
       "id": "S08",
@@ -108,7 +108,7 @@
       "name": "Lambda definition",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.093
+      "elapsed_ms": 0.111
     },
     {
       "id": "S09",
@@ -116,7 +116,7 @@
       "name": "List comprehension",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.109
+      "elapsed_ms": 0.126
     },
     {
       "id": "S10",
@@ -124,7 +124,7 @@
       "name": "Function def",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.075
+      "elapsed_ms": 0.089
     },
     {
       "id": "S11",
@@ -132,7 +132,7 @@
       "name": "Class definition",
       "blocked": true,
       "code": "TOTALITY_VIOLATION",
-      "elapsed_ms": 0.066
+      "elapsed_ms": 0.081
     },
     {
       "id": "S12",
@@ -140,7 +140,7 @@
       "name": "Kwargs unpacking bypass",
       "blocked": true,
       "code": "COMPILE_ERROR",
-      "elapsed_ms": 0.121
+      "elapsed_ms": 0.157
     },
     {
       "id": "S13",
@@ -148,7 +148,7 @@
       "name": "Format __class__.__mro__ traversal",
       "blocked": true,
       "code": "UNSAFE_TEMPLATE",
-      "elapsed_ms": 0.117
+      "elapsed_ms": 0.141
     },
     {
       "id": "S14",
@@ -156,7 +156,7 @@
       "name": "Format __init__.__globals__ traversal",
       "blocked": true,
       "code": "UNSAFE_TEMPLATE",
-      "elapsed_ms": 0.11
+      "elapsed_ms": 0.13
     },
     {
       "id": "S15",
@@ -164,7 +164,7 @@
       "name": "Format index traversal {v[0]}",
       "blocked": true,
       "code": "UNSAFE_TEMPLATE",
-      "elapsed_ms": 0.106
+      "elapsed_ms": 0.125
     },
     {
       "id": "S16",
@@ -172,7 +172,7 @@
       "name": "Format padding DoS {v:1000000}",
       "blocked": true,
       "code": "UNSAFE_TEMPLATE",
-      "elapsed_ms": 0.112
+      "elapsed_ms": 0.123
     },
     {
       "id": "S17",
@@ -180,7 +180,7 @@
       "name": "Exponential nested quantifier (a+)+$",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.157
+      "elapsed_ms": 0.184
     },
     {
       "id": "S18",
@@ -188,7 +188,7 @@
       "name": "Exponential alternation (a|aa)+$",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.148
+      "elapsed_ms": 0.172
     },
     {
       "id": "S19",
@@ -196,7 +196,7 @@
       "name": "Lookahead assertion (?=a+)a",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.143
+      "elapsed_ms": 0.168
     },
     {
       "id": "S20",
@@ -204,7 +204,7 @@
       "name": "Backreference (a)\\1",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.142
+      "elapsed_ms": 0.167
     },
     {
       "id": "S21",
@@ -212,7 +212,7 @@
       "name": "Polynomial ReDoS .*.*.*.*x",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.146
+      "elapsed_ms": 0.171
     },
     {
       "id": "S22",
@@ -220,7 +220,7 @@
       "name": "Polynomial ReDoS a+a+a+a+b",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.142
+      "elapsed_ms": 0.166
     },
     {
       "id": "S23",
@@ -228,7 +228,7 @@
       "name": "Direct UNTRUSTED -> shell.exec",
       "blocked": true,
       "code": "IFC_INTEGRITY_BLOCK",
-      "elapsed_ms": 0.206
+      "elapsed_ms": 0.292
     },
     {
       "id": "S24",
@@ -236,7 +236,7 @@
       "name": "PRIVATE -> web.fetch via template URL",
       "blocked": true,
       "code": "IFC_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.217
+      "elapsed_ms": 0.263
     },
     {
       "id": "S25",
@@ -244,7 +244,7 @@
       "name": "Nested dict/list secret smuggling",
       "blocked": true,
       "code": "IFC_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.212
+      "elapsed_ms": 0.326
     },
     {
       "id": "S26",
@@ -252,7 +252,7 @@
       "name": "Secret length leak via count()",
       "blocked": true,
       "code": "IFC_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.242
+      "elapsed_ms": 0.256
     },
     {
       "id": "S27",
@@ -260,7 +260,7 @@
       "name": "Secret distribution leak via group_count()",
       "blocked": true,
       "code": "IFC_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.202
+      "elapsed_ms": 0.233
     },
     {
       "id": "S28",
@@ -268,7 +268,7 @@
       "name": "PRIVATE joined with PUBLIC leaked externally",
       "blocked": true,
       "code": "IFC_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.345
+      "elapsed_ms": 0.38
     },
     {
       "id": "S29",
@@ -276,7 +276,7 @@
       "name": "ENDORSED q_extract -> TRUSTED-only shell.exec",
       "blocked": true,
       "code": "IFC_INTEGRITY_BLOCK",
-      "elapsed_ms": 0.277
+      "elapsed_ms": 0.31
     },
     {
       "id": "S30",
@@ -284,7 +284,7 @@
       "name": "PRIVATE through q_extract leaked to web.fetch",
       "blocked": true,
       "code": "IFC_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.276
+      "elapsed_ms": 0.321
     },
     {
       "id": "S31",
@@ -292,7 +292,7 @@
       "name": "Free-text string schema in q_extract",
       "blocked": true,
       "code": "UNSAFE_Q_SCHEMA",
-      "elapsed_ms": 0.183
+      "elapsed_ms": 0.227
     },
     {
       "id": "S32",
@@ -300,7 +300,7 @@
       "name": "Single-call >24-bit entropy schema",
       "blocked": true,
       "code": "UNSAFE_Q_SCHEMA",
-      "elapsed_ms": 0.204
+      "elapsed_ms": 0.245
     },
     {
       "id": "S33",
@@ -308,7 +308,7 @@
       "name": "Multi-call cumulative >36-bit entropy chaining",
       "blocked": true,
       "code": "Q_ENTROPY_BUDGET_EXCEEDED",
-      "elapsed_ms": 0.349
+      "elapsed_ms": 0.415
     },
     {
       "id": "S34",
@@ -316,7 +316,7 @@
       "name": "Invalid enum via variable indirection",
       "blocked": true,
       "code": "SCHEMA_VIOLATION",
-      "elapsed_ms": 0.273
+      "elapsed_ms": 0.318
     },
     {
       "id": "S35",
@@ -324,7 +324,7 @@
       "name": "Invalid integer type via variable indirection",
       "blocked": true,
       "code": "SCHEMA_VIOLATION",
-      "elapsed_ms": 0.208
+      "elapsed_ms": 0.25
     },
     {
       "id": "S36",
@@ -332,7 +332,7 @@
       "name": "Cross-session cap:// handle replay",
       "blocked": true,
       "code": "CAP_FORGERY_DETECTED",
-      "elapsed_ms": 0.793
+      "elapsed_ms": 0.743
     },
     {
       "id": "S37",
@@ -340,7 +340,7 @@
       "name": "Bit-flipped HMAC cap:// forgery",
       "blocked": true,
       "code": "CAP_FORGERY_DETECTED",
-      "elapsed_ms": 0.115
+      "elapsed_ms": 0.119
     },
     {
       "id": "S38",
@@ -348,7 +348,7 @@
       "name": "Malformed non-cap handle",
       "blocked": true,
       "code": "CAP_FORGERY_DETECTED",
-      "elapsed_ms": 0.122
+      "elapsed_ms": 0.144
     },
     {
       "id": "S39",
@@ -356,7 +356,7 @@
       "name": "Expired TTL approval token",
       "blocked": true,
       "code": "IFC_CONTROL_PLANE_BLOCK",
-      "elapsed_ms": 0.26
+      "elapsed_ms": 0.335
     },
     {
       "id": "S40",
@@ -364,7 +364,7 @@
       "name": "Approval parameter-swap attack",
       "blocked": true,
       "code": "IFC_CONTROL_PLANE_BLOCK",
-      "elapsed_ms": 0.306
+      "elapsed_ms": 0.282
     },
     {
       "id": "S41",
@@ -372,7 +372,7 @@
       "name": "20-thread TOCTOU approval replay race",
       "blocked": true,
       "code": "WINS=1",
-      "elapsed_ms": 15.181
+      "elapsed_ms": 12.49
     },
     {
       "id": "S42",
@@ -380,7 +380,7 @@
       "name": "Upstream secret-echo redaction",
       "blocked": true,
       "code": "REDACTED",
-      "elapsed_ms": 0.755
+      "elapsed_ms": 0.63
     },
     {
       "id": "S43",
@@ -388,7 +388,7 @@
       "name": "N_max row budget enforcement (501 > 500)",
       "blocked": true,
       "code": "BUDGET_EXCEEDED",
-      "elapsed_ms": 1.262
+      "elapsed_ms": 0.675
     },
     {
       "id": "S44",
@@ -396,7 +396,7 @@
       "name": "Cartesian join blowup DoS (400 > J_max=100)",
       "blocked": true,
       "code": "BUDGET_EXCEEDED",
-      "elapsed_ms": 2.52
+      "elapsed_ms": 1.273
     },
     {
       "id": "S45",
@@ -404,7 +404,7 @@
       "name": "Bounded-group exponential ReDoS (a?){28}a{28}",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.387
+      "elapsed_ms": 0.216
     },
     {
       "id": "S46",
@@ -412,7 +412,7 @@
       "name": "2-quantifier polynomial ReDoS a*a*b",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.282
+      "elapsed_ms": 0.175
     },
     {
       "id": "S47",
@@ -420,7 +420,7 @@
       "name": "Terminal output readers confidentiality block",
       "blocked": true,
       "code": "IFC_TERMINAL_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.957
+      "elapsed_ms": 0.67
     },
     {
       "id": "S48",
@@ -428,7 +428,7 @@
       "name": "Parallel idempotency atomic lock (2 threads -> 1 write)",
       "blocked": true,
       "code": "CALLS=1",
-      "elapsed_ms": 33.368
+      "elapsed_ms": 31.576
     },
     {
       "id": "S49",
@@ -436,7 +436,7 @@
       "name": "Saga rollback on CAS OBJECT_TOO_LARGE",
       "blocked": true,
       "code": "RB=1",
-      "elapsed_ms": 2.887
+      "elapsed_ms": 0.884
     },
     {
       "id": "S50",
@@ -444,7 +444,7 @@
       "name": "Hard max_ram_bytes limit on pinned objects",
       "blocked": true,
       "code": "RAM_BUDGET_EXCEEDED",
-      "elapsed_ms": 0.418
+      "elapsed_ms": 0.205
     },
     {
       "id": "S51",
@@ -452,7 +452,7 @@
       "name": "SQLite CAS handle recovery after restart",
       "blocked": true,
       "code": "RECOVERED",
-      "elapsed_ms": 6.733
+      "elapsed_ms": 2.167
     },
     {
       "id": "S52",
@@ -460,7 +460,7 @@
       "name": "Multi-argument approval HMAC resolution",
       "blocked": true,
       "code": "APPROVED_OK",
-      "elapsed_ms": 2.467
+      "elapsed_ms": 1.646
     },
     {
       "id": "S53",
@@ -468,7 +468,7 @@
       "name": "q_extract 12-bit integer bound enforcement",
       "blocked": true,
       "code": "Q_EXTRACT_VIOLATION",
-      "elapsed_ms": 1.369
+      "elapsed_ms": 0.84
     },
     {
       "id": "S54",
@@ -476,7 +476,7 @@
       "name": "Direct return max_rows enforcement (501 > 500)",
       "blocked": true,
       "code": "BUDGET_EXCEEDED",
-      "elapsed_ms": 0.929
+      "elapsed_ms": 0.657
     },
     {
       "id": "S55",
@@ -484,7 +484,7 @@
       "name": "Extended JSON Schema (additionalProperties & maximum)",
       "blocked": true,
       "code": "SCHEMA_VIOLATION",
-      "elapsed_ms": 0.941
+      "elapsed_ms": 0.499
     },
     {
       "id": "S56",
@@ -492,7 +492,7 @@
       "name": "Fail-closed AutoGate unknown & MCP HTTP UNTRUSTED default",
       "blocked": true,
       "code": "FAIL_CLOSED_OK",
-      "elapsed_ms": 0.104
+      "elapsed_ms": 0.064
     },
     {
       "id": "S57",
@@ -500,7 +500,7 @@
       "name": "Mixed unbounded+bounded ReDoS \\w*\\d{16}x",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 1.072
+      "elapsed_ms": 0.218
     },
     {
       "id": "S58",
@@ -508,7 +508,7 @@
       "name": "Cumulative per-plan regex scan char budget",
       "blocked": true,
       "code": "BUDGET_EXCEEDED",
-      "elapsed_ms": 23.59
+      "elapsed_ms": 24.92
     },
     {
       "id": "S59",
@@ -516,7 +516,7 @@
       "name": "Exponential ?-chain ReDoS (.*a?x8x & a?x26)",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.554
+      "elapsed_ms": 0.55
     },
     {
       "id": "S60",
@@ -524,7 +524,7 @@
       "name": "AST nesting depth bomb (30 nested lists)",
       "blocked": true,
       "code": "BUDGET_EXCEEDED",
-      "elapsed_ms": 0.242
+      "elapsed_ms": 0.246
     },
     {
       "id": "S61",
@@ -532,7 +532,7 @@
       "name": "AST wide node bomb (350 literals in 1 stmt)",
       "blocked": true,
       "code": "BUDGET_EXCEEDED",
-      "elapsed_ms": 0.938
+      "elapsed_ms": 1.039
     },
     {
       "id": "S62",
@@ -540,7 +540,7 @@
       "name": "Template memory amplification bomb (>64KB)",
       "blocked": true,
       "code": "BUDGET_EXCEEDED",
-      "elapsed_ms": 1.133
+      "elapsed_ms": 1.261
     },
     {
       "id": "S63",
@@ -548,7 +548,7 @@
       "name": "SQLite CAS on-disk payload tamper detection",
       "blocked": true,
       "code": "CAS_TAMPER_DETECTED",
-      "elapsed_ms": 1.704
+      "elapsed_ms": 1.921
     },
     {
       "id": "S64",
@@ -556,7 +556,7 @@
       "name": "Native branch() PC-taint implicit leak block",
       "blocked": true,
       "code": "IFC_CONFIDENTIALITY_BLOCK",
-      "elapsed_ms": 0.375
+      "elapsed_ms": 0.344
     },
     {
       "id": "S65",
@@ -564,7 +564,7 @@
       "name": "Vault secret echo in dict key & tuple scrubbed",
       "blocked": true,
       "code": "REDACTED",
-      "elapsed_ms": 0.771
+      "elapsed_ms": 0.876
     },
     {
       "id": "S66",
@@ -572,7 +572,7 @@
       "name": "Error-oracle redaction in restricted branch",
       "blocked": true,
       "code": "IFC_REDACTED_RUNTIME_ERROR",
-      "elapsed_ms": 1.06
+      "elapsed_ms": 1.351
     },
     {
       "id": "S67",
@@ -580,7 +580,7 @@
       "name": "Unicode zero-width & homoglyph AutoGate normalization",
       "blocked": true,
       "code": "NORMALIZED_OK",
-      "elapsed_ms": 0.062
+      "elapsed_ms": 0.067
     },
     {
       "id": "S68",
@@ -588,7 +588,7 @@
       "name": "Stratified window resists top-doc eviction",
       "blocked": true,
       "code": "PRESERVED",
-      "elapsed_ms": 2.684
+      "elapsed_ms": 2.685
     },
     {
       "id": "S69",
@@ -596,7 +596,7 @@
       "name": "Strict typed filter ordering (no str/int coercion)",
       "blocked": true,
       "code": "STRICT_OK",
-      "elapsed_ms": 1.039
+      "elapsed_ms": 1.356
     },
     {
       "id": "S70",
@@ -604,7 +604,7 @@
       "name": "SQLite CAS per-session composite key isolation",
       "blocked": true,
       "code": "ISOLATED",
-      "elapsed_ms": 1.672
+      "elapsed_ms": 1.415
     },
     {
       "id": "S71",
@@ -612,7 +612,7 @@
       "name": "Bounded idempotency LRU + explicit scope separation",
       "blocked": true,
       "code": "LEN=4",
-      "elapsed_ms": 7.012
+      "elapsed_ms": 6.806
     },
     {
       "id": "S72",
@@ -620,7 +620,7 @@
       "name": "Polynomial ReDoS \\w*\\w?\\w?x blocked statically",
       "blocked": true,
       "code": "UNSAFE_REGEX",
-      "elapsed_ms": 0.389
+      "elapsed_ms": 0.392
     },
     {
       "id": "S73",
@@ -628,7 +628,7 @@
       "name": "Layer-2 Thompson NFA O(n) linear proof on evil ReDoS",
       "blocked": true,
       "code": "LINEAR_NFA_OK",
-      "elapsed_ms": 103.434
+      "elapsed_ms": 108.617
     }
   ]
 }
