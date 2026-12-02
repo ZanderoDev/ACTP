@@ -1,10 +1,10 @@
 {
   "plans_500_200rows_ms": {
-    "p50": 0.74,
-    "p95": 0.874,
-    "p99": 1.132
+    "p50": 1.512,
+    "p95": 2.064,
+    "p99": 2.627
   },
-  "pipeline_20k_rows_join_spillover_ms": 48.4,
+  "pipeline_20k_rows_join_spillover_ms": 112.96,
   "cas_spill_events": 1,
   "cas_dedup_hits": 998,
   "q_extract_4k_doc": {

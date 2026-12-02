@@ -938,7 +938,7 @@ class CompiledStep:
 
 class ACTPCompiler:
     ALLOWED_PIPES = {"filter", "select", "sort", "group_count", "join", "slice", "lines", "count"}
-    ALLOWED_BUILTINS = {"cap", "q_extract", "template", "branch"}
+    ALLOWED_BUILTINS = {"cap", "q_extract", "template", "branch", "get"}
     MAX_STEPS = 32
 
     def compile(self, plan_src: str) -> List[CompiledStep]:
@@ -1034,6 +1034,12 @@ class ACTPCompiler:
                 for m in _SAFE_TEMPLATE_PLACEHOLDER.finditer(node.args[0].value):
                     if not _IDENT_RE.match(m.group(1)):
                         raise ACTPError("UNSAFE_TEMPLATE", f"Disallowed template placeholder '{{{m.group(1)}}}'.")
+            if node.func.id == "get":
+                if len(node.args) != 2 or not isinstance(node.args[1], ast.Constant) or not isinstance(node.args[1].value, str):
+                    raise ACTPError("COMPILE_ERROR", "get(obj, 'key') requires a target expression and a string literal key.")
+                k_str = node.args[1].value
+                if not k_str or k_str.startswith("__"):
+                    raise ACTPError("AST_SANDBOX_VIOLATION", f"Disallowed key '{k_str}' in get().")
             for a in node.args:
                 self._validate_expr(a, defined)
             for kw in node.keywords:
@@ -1413,6 +1419,9 @@ class MCPStdioAdapter:
         def _call(args: Dict[str, Any]) -> Any:
             res = self._rpc("tools/call", {"name": raw_name, "arguments": args})
             content = res.get("content", [])
+            if res.get("isError"):
+                err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
+                raise ACTPError("MCP_TOOL_ERROR", err_txt)
             if len(content) == 1 and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
                 try:
@@ -1441,32 +1450,92 @@ class MCPStatelessHTTPAdapter:
         self.max_response_bytes = max_response_bytes
         self._req_id = 0
         self._pinned: Dict[str, str] = {}
+        self._session_id: Optional[str] = None
+        self._initialized = False
+
+    def start(self) -> Dict[str, Any]:
+        res = self._rpc("initialize", {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "actp-http-adapter", "version": "1.0.0"},
+        })
+        self._notify("notifications/initialized", {})
+        self._initialized = True
+        return res
+
+    def _notify(self, method: str, params: Dict[str, Any]) -> None:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self._session_id:
+            headers["Mcp-Session-Id"] = self._session_id
+        body = {"jsonrpc": "2.0", "method": method, "params": params}
+        req = urllib.request.Request(
+            self.endpoint_url,
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.rpc_timeout_sec):
+                pass
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (200, 202, 204):
+                raise
+
+    @staticmethod
+    def _parse_http_or_sse(raw_text: str, content_type: str) -> Dict[str, Any]:
+        if "text/event-stream" in content_type.lower() or raw_text.lstrip().startswith("event:") or raw_text.lstrip().startswith("data:"):
+            last_obj: Optional[Dict[str, Any]] = None
+            for line in raw_text.splitlines():
+                if line.startswith("data:"):
+                    chunk = line[5:].strip()
+                    if chunk and chunk != "[DONE]":
+                        last_obj = json.loads(chunk)
+            if last_obj is None:
+                raise RuntimeError("Empty SSE response from MCP HTTP server.")
+            return last_obj
+        return json.loads(raw_text)
 
     def _rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        if not self._initialized and method != "initialize":
+            try:
+                self.start()
+            except Exception:
+                self._initialized = True
         self._req_id += 1
+        req_params = {**params, "_meta": {"stateless": True, "client": "actp-http-adapter"}} if method != "initialize" else params
         body = {
             "jsonrpc": "2.0",
             "id": self._req_id,
             "method": method,
-            "params": {
-                **params,
-                "_meta": {"stateless": True, "client": "actp-http-adapter"},
-            },
+            "params": req_params,
         }
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self._session_id:
+            headers["Mcp-Session-Id"] = self._session_id
         req = urllib.request.Request(
             self.endpoint_url,
             data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers=headers,
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=self.rpc_timeout_sec) as resp:
+            sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
+            if sid:
+                self._session_id = sid
+            ctype = resp.headers.get("Content-Type", "application/json")
             raw_bytes = resp.read(self.max_response_bytes + 1)
             if len(raw_bytes) > self.max_response_bytes:
                 raise ACTPError("OBJECT_TOO_LARGE", "MCP HTTP response exceeded max_response_bytes.")
-            payload = json.loads(raw_bytes.decode("utf-8"))
+            payload = self._parse_http_or_sse(raw_bytes.decode("utf-8"), ctype)
         if "error" in payload:
-            raise RuntimeError(f"MCP Stateless HTTP error: {payload['error']}")
-        return payload["result"]
+            raise RuntimeError(f"MCP Streamable HTTP error: {payload['error']}")
+        return payload.get("result", {})
 
     def discover_tools(self, use_autogate: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
@@ -1498,6 +1567,9 @@ class MCPStatelessHTTPAdapter:
         def _call(args: Dict[str, Any]) -> Any:
             res = self._rpc("tools/call", {"name": raw_name, "arguments": args})
             content = res.get("content", [])
+            if res.get("isError"):
+                err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
+                raise ACTPError("MCP_TOOL_ERROR", err_txt)
             if len(content) == 1 and content[0].get("type") == "text":
                 return json.loads(content[0]["text"])
             return content
@@ -1839,6 +1911,8 @@ class ACTPBroker:
                         return self.heap.get_entry(str(node.args[0].value)).label
                     if bn == "template":
                         return CapabilityLabel.combine([_infer_label(kw.value) for kw in node.keywords], "template")
+                    if bn == "get":
+                        return _infer_label(node.args[0])
                     if bn == "branch":
                         if len(node.args) != 3:
                             raise ACTPError("COMPILE_ERROR", "branch(cond, then_expr, else_expr) requires 3 args.")
@@ -2082,6 +2156,14 @@ class ACTPBroker:
                             v, lb, _ = _eval_node(kw.value)
                             kv_vals[kw.arg] = v; lbs.append(lb)
                         return safe_template_render(fmt, kv_vals), CapabilityLabel.combine(lbs, "template"), None
+                    if bn == "get":
+                        target_val, target_lb, _ = _eval_node(node.args[0])
+                        key_name = str(node.args[1].value)
+                        if not isinstance(target_val, dict):
+                            raise ACTPError("TYPE_ERROR", "get(obj, 'key') expects a JSON object (dict).")
+                        if key_name not in target_val:
+                            raise ACTPError("KEY_ERROR", f"Key '{key_name}' not found in object.")
+                        return target_val[key_name], target_lb, None
                     if bn == "branch":
                         c_val, c_lb, _ = _eval_node(node.args[0])
                         chosen = node.args[1] if bool(c_val) else node.args[2]
