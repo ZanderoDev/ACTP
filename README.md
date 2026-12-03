@@ -8,6 +8,9 @@
   <strong>Research Prototype: Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
+> [!NOTE]
+> **AI-Assisted Research Prototype:** Parts of this codebase, benchmark suite, and documentation were drafted and iteratively refined with AI assistance under human direction, independent adversarial review, and local execution testing. Please evaluate the project by its runnable code, automated tests, and raw benchmark outputs in `results/`. It is a research prototype and has not undergone a formal third-party security audit for production use.
+
 <p align="center">
   <strong>English</strong> | <a href="README.id.md">Bahasa Indonesia</a>
 </p>
