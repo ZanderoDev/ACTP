@@ -8,6 +8,9 @@
   <strong>Prototipe Riset: Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
+> [!NOTE]
+> **Prototipe Riset Berbantuan AI:** Sebagian kode, suite benchmark, dan dokumentasi di repositori ini disusun serta disempurnakan secara iteratif dengan bantuan AI di bawah arahan penulis, audit adversarial independen, dan pengujian eksekusi lokal. Silakan nilai proyek ini langsung dari kode yang dapat dijalankan, suite pengujian, dan data mentah di `results/`. Ini adalah prototipe riset dan belum melalui audit keamanan pihak ketiga untuk penggunaan produksi.
+
 <p align="center">
   <a href="README.md">English</a> | <strong>Bahasa Indonesia</strong>
 </p>
