@@ -2,10 +2,10 @@
 
 Seluruh angka dalam laporan ini berasal langsung dari eksekusi `python3 -W error::SyntaxWarning benchmarks/run_all.py` dan tersimpan mentah di folder `results/`.
 
-## 1. Hasil Probe Keamanan Adversarial (73 Vektor)
+## 1. Hasil Probe Keamanan Adversarial (75 Vektor)
 
-Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **73/73 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus**.
-*(Catatan: 73/73 berarti seluruh 73 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
+Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **75/75 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus**.
+*(Catatan: 75/75 berarti seluruh 75 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
 
 | Kategori Serangan | Jumlah Vektor | Diblokir | Cakupan Utama |
 |---|---:|---:|---|
@@ -17,7 +17,7 @@ Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **73/
 | `Runtime_Schema_Guard` | 2 | 2/2 | Enum & tipe salah lewat indirection variabel |
 | `Crypto_Handle_Approval` | 6 | 6/6 | *Replay* lintas sesi, *bit-flip* HMAC 128-bit, TTL kedaluwarsa, *param-swap*, TOCTOU 20 *thread* (`WINS=1`) |
 | `Vault_And_DoS` | 3 | 3/3 | *Upstream secret-echo*, `N_max`, *Cartesian join* |
-| `Deep_Self_Audit_Probes` | 15 | 15/15 | `?`-ReDoS, AST/template bomb, SQLite tamper, native `branch()` PC-taint, vault dict-key scrub, error-oracle redaction (`S66`), Unicode/homoglyph NFKC (`S67`), section-stratified windowing (`S68`), strict typed ordering (`S69`), per-session CAS SQLite (`S70`), bounded LRU+TTL idempotency (`S71`), static `\w*\w?\w?x` reject (`S72`), & Layer-2 Thompson NFA $O(n)$ proof (`S73`) |
+| `Deep_Self_Audit_Probes` | 17 | 17/17 | `?`-ReDoS, AST/template bomb, SQLite tamper, native `branch()` PC-taint, vault dict-key scrub, error-oracle redaction (`S66`), Unicode/homoglyph NFKC (`S67`), section-stratified windowing (`S68`), strict typed ordering (`S69`), per-session CAS SQLite (`S70`), bounded LRU+TTL idempotency (`S71`), static `\w*\w?\w?x` reject (`S72`), & Layer-2 Thompson NFA $O(n)$ proof (`S73`) |
 | `Reviewer_Exploit_Probes` | 14 | 14/14 | `(a?){28}a{28}`, `a*a*b`, `\w*\d{16}x`, anggaran karakter regex kumulatif, *terminal readers*, *parallel idempotency*, Saga saat `OBJECT_TOO_LARGE`, batas keras RAM *pinned*, *SQLite restart recovery*, *multi-arg approval*, `q_extract` 12-bit int, `max_rows` pada `return` langsung, `additionalProperties: false`, & AutoGate/MCP HTTP *fail-closed* |
 
 ## 2. Simulated-Baseline Head-to-Head Benchmarks
