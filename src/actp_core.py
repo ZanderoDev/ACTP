@@ -19,6 +19,7 @@ Security & Reliability Invariants Enforced:
 
 from __future__ import annotations
 
+from array import array as _uint32_array
 import ast
 import concurrent.futures
 import functools
@@ -78,7 +79,59 @@ PUBLIC_READERS: FrozenSet[str] = frozenset({"*"})
 class IntegrityLevel(IntEnum):
     TRUSTED = 0      # User / verified internal tools
     ENDORSED = 1     # Finite-entropy schema output from quarantined q_extract
+    SANITIZED_STRUCTURAL = 1  # Alias for 3-Tier Biba Lattice (allowed in LOW_WRITE, blocked in HIGH_SINK)
     UNTRUSTED = 2    # Raw external / unverified data
+
+
+
+
+class IndexedView:
+    """Zero-copy selection vector view over a tabular list of dicts using compact 32-bit indices (array('I'))."""
+    __slots__ = ("parent_cid", "base", "indices")
+
+    def __init__(self, parent_cid: str, base: List[Any], indices: Optional[_uint32_array] = None):
+        self.parent_cid = parent_cid
+        self.base = base
+        self.indices = indices if indices is not None else _uint32_array("I", range(len(base)))
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+    def filter_pred(self, pred_fn: Callable[[Any], bool]) -> "IndexedView":
+        out = _uint32_array("I")
+        base = self.base
+        for i in self.indices:
+            if pred_fn(base[i]):
+                out.append(i)
+        return IndexedView(self.parent_cid, base, out)
+
+    def sort_by(self, field: str, descending: bool = False) -> "IndexedView":
+        base = self.base
+        ordered = sorted(
+            self.indices,
+            key=lambda i: (base[i].get(field) is None, base[i].get(field, "") if isinstance(base[i], dict) else ""),
+            reverse=descending,
+        )
+        return IndexedView(self.parent_cid, base, _uint32_array("I", ordered))
+
+    def slice_view(self, start: int, end: Optional[int] = None) -> "IndexedView":
+        return IndexedView(self.parent_cid, self.base, self.indices[start:end])
+
+    def first(self) -> Any:
+        return self.base[self.indices[0]] if len(self.indices) > 0 else None
+
+    def materialize(self) -> List[Any]:
+        base = self.base
+        return [base[i] for i in self.indices]
+
+    def view_cid(self, op_tag: str) -> str:
+        h = hashlib.sha256()
+        h.update(self.parent_cid.encode("utf-8"))
+        h.update(b"|")
+        h.update(op_tag.encode("utf-8"))
+        h.update(b"|")
+        h.update(self.indices.tobytes())
+        return h.hexdigest()[:32]
 
 
 class RiskLevel(IntEnum):
