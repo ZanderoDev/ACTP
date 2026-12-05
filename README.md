@@ -18,7 +18,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-73%2F73%20BLOCKED-2EA043" alt="Security 73/73" />
+  <img src="https://img.shields.io/badge/Security%20Probes-75%2F75%20BLOCKED-2EA043" alt="Security 75/75" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
@@ -49,7 +49,7 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 | Evaluation | Measured Result (`results/`) | Scope / Caveat |
 |---|---|---|
 | **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Local deterministic suite |
-| **Adversarial Security Probes** | **73/73 BLOCKED** (`results/security_audit_results.json`) | Covers 73 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
+| **Adversarial Security Probes** | **75/75 BLOCKED** (`results/security_audit_results.json`) | Covers 75 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
 | **Simulated Baselines — Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines — Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
 | **Simulated Baselines — Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
