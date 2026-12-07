@@ -30,9 +30,8 @@ All offline suites are locally reproducible via `python3 benchmarks/run_all.py` 
 ---
 
 
-## Overview Video (60s)
+## Overview Video
 
-Watch the 60-second architecture overview of ACTP (Broker, `ACTP-IR`, Content-Addressed Memory Bus, Dual-Lattice IFC, and Fail-Closed Adapters):
 
 <img width="600" height="338" alt="ACTP" src="https://github.com/user-attachments/assets/dad65daa-a351-4667-8f1a-d6840f81ddbf" />
 
