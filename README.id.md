@@ -29,6 +29,15 @@ Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run
 
 ---
 
+
+## Video Ringkasan Arsitektur (60 Detik)
+
+Tonton ringkasan 60 detik arsitektur ACTP (Broker, `ACTP-IR`, Content-Addressed Memory Bus, Dual-Lattice IFC, dan Fail-Closed Adapters):
+
+https://github.com/ZanderoDev/ACTP/raw/main/assets/actp-explainer-1080p.mp4
+
+*(Local file: [`assets/actp-explainer-1080p.mp4`](assets/actp-explainer-1080p.mp4))*
+
 ## Arsitektur ACTP
 
 <p align="center">

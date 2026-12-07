@@ -2,7 +2,7 @@
   "bm25_trigram_only": {
     "mode": "BM25+Trigram (pure stdlib)",
     "catalog_size": 500,
-    "median_latency_ms": 13.04,
+    "median_latency_ms": 8.82,
     "lexical_recall_at_1_pct": 100.0,
     "lexical_recall_at_5_pct": 100.0,
     "semantic_hard_recall_at_1_pct": 0.0,
@@ -136,7 +136,7 @@
   "bm25_trigram_svd": {
     "mode": "Hybrid BM25+Trigram+SVD (numpy)",
     "catalog_size": 500,
-    "median_latency_ms": 13.63,
+    "median_latency_ms": 9.43,
     "lexical_recall_at_1_pct": 100.0,
     "lexical_recall_at_5_pct": 100.0,
     "semantic_hard_recall_at_1_pct": 0.0,
