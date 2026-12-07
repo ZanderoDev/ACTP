@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "actp"
+version = "0.1.0a3"
+description = "Research prototype: Algebraic Capability Transport Protocol — total-functional tool broker with 3-tier dual-lattice IFC for LLM agents."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "M. Ilham Mufid" },
+]
+keywords = ["llm", "agents", "mcp", "security", "information-flow-control", "tool-calling"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/ZanderoDev/ACTP"
+Repository = "https://github.com/ZanderoDev/ACTP"
+Issues = "https://github.com/ZanderoDev/ACTP/issues"
+
+[project.scripts]
+actp = "actp.cli:main"
+
+[tool.setuptools]
+package-dir = { "actp" = "src" }
+packages = ["actp"]

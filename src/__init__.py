@@ -1,4 +1,12 @@
-"""ACTP v1.1-Hardened Core Package."""
+"""ACTP — Algebraic Capability Transport Protocol."""
+
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
+
+try:
+    __version__ = _pkg_version("actp")
+except PackageNotFoundError:
+    __version__ = "0.1.0a3"
+
 from .actp_core import (
     ACTPBroker,
     ACTPCompiler,
@@ -7,7 +15,9 @@ from .actp_core import (
     CASHeap,
     CapabilityLabel,
     DirectVaultedDriver,
+    IndexedView,
     IntegrityLevel,
+    LinearRegexEngine,
     MCPStatelessHTTPAdapter,
     MCPStdioAdapter,
     PUBLIC_READERS,
@@ -18,23 +28,36 @@ from .actp_core import (
     estimate_tokens,
     validate_safe_regex,
 )
+from .actp_extensions import (
+    ACTPSGIEIndex,
+    autogate_infer_policy,
+    canonicalize_text,
+    tiered_q_extract,
+)
 
 __all__ = [
+    "__version__",
     "ACTPBroker",
     "ACTPCompiler",
     "ACTPError",
+    "ACTPSGIEIndex",
     "BrokerCredentialVault",
     "CASHeap",
     "CapabilityLabel",
     "DirectVaultedDriver",
+    "IndexedView",
     "IntegrityLevel",
+    "LinearRegexEngine",
     "MCPStatelessHTTPAdapter",
     "MCPStdioAdapter",
     "PUBLIC_READERS",
     "RiskLevel",
     "SQLiteCASBackend",
     "ToolSpec",
+    "autogate_infer_policy",
+    "canonicalize_text",
     "estimate_bpe_approx",
     "estimate_tokens",
+    "tiered_q_extract",
     "validate_safe_regex",
 ]

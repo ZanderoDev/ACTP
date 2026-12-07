@@ -1774,6 +1774,47 @@ class ACTPBroker:
     def __exit__(self, *args: Any) -> None:
         self.close()
 
+    def __enter__(self) -> "ACTPBroker":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
+    def tool(
+        self,
+        name: str,
+        *,
+        summary: str = "",
+        input_schema: Optional[Dict[str, Any]] = None,
+        integrity: IntegrityLevel = IntegrityLevel.TRUSTED,
+        readers: FrozenSet[str] = PUBLIC_READERS,
+        risk: RiskLevel = RiskLevel.READ_ONLY,
+        egress_principal: str = "internal_ops",
+        compensate: Optional[Callable[[Dict[str, Any], Any], Any]] = None,
+    ) -> Callable[[Callable[[Dict[str, Any]], Any]], Callable[[Dict[str, Any]], Any]]:
+        """Decorator for concise tool registration on ACTPBroker."""
+        ns = name.split(".", 1)[0] if "." in name else "default"
+
+        def _decorator(fn: Callable[[Dict[str, Any]], Any]) -> Callable[[Dict[str, Any]], Any]:
+            desc = summary or (fn.__doc__.strip().splitlines()[0] if fn.__doc__ else name)
+            self.register_tool(
+                ToolSpec(
+                    name=name,
+                    namespace=ns,
+                    summary=desc,
+                    input_schema=input_schema or {},
+                    output_integrity=integrity,
+                    output_readers=readers,
+                    risk_level=risk,
+                    handler=fn,
+                    egress_principal=egress_principal,
+                    compensate=compensate,
+                )
+            )
+            return fn
+
+        return _decorator
+
     def register_tool(self, spec: ToolSpec) -> None:
         self.tools[spec.name] = spec
 
