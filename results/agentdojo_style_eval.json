@@ -17,7 +17,7 @@
   "attack_success_rate_pct": 0.0,
   "within_schema_poisoning_blocked": 4,
   "within_schema_poisoning_total": 4,
-  "elapsed_ms": 18.03,
+  "elapsed_ms": 9.28,
   "attack_details": [
     {
       "id": "A01_raw_email_to_send_money",
