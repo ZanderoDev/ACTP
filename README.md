@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
   <img src="https://img.shields.io/badge/Security%20Probes-75%2F75%20BLOCKED-2EA043" alt="Security 75/75" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
-  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
+  <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
 </p>
 
 **ACTP** (*Algebraic Capability Transport Protocol*) is a research prototype for a brokered transport layer between LLM agents and external tools. It combines a total-functional pipe IR (`ACTP-IR`) with PC-tainted `branch()`, a 128-bit HMAC-authenticated content-addressed memory bus (`cap://`) with `SQLite` restart recovery, Dual-Lattice Information Flow Control (Biba Integrity × Decentralized Readers) enforced through terminal output, and fail-closed MCP/vaulted transport adapters.

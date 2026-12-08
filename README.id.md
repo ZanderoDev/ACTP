@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
   <img src="https://img.shields.io/badge/Security%20Probes-75%2F75%20BLOCKED-2EA043" alt="Security 75/75" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
-  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
+  <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
 </p>
 
 **ACTP** (*Algebraic Capability Transport Protocol*) adalah prototipe riset lapisan *broker* transport antara LLM agen dan *tools*. ACTP menyatukan bahasa pipa *total-functional* (`ACTP-IR`) dengan `branch()` ber-PC-taint, bus memori *content-addressed* bertanda tangan HMAC 128-bit (`cap://`) dengan pemulihan `SQLite` lintas *restart*, kontrol aliran informasi *Dual-Lattice* yang ditegakkan hingga batas output akhir (`caller_principal`), serta adaptor transport MCP/vault *fail-closed*.
