@@ -9,9 +9,9 @@
 > **Research Prototype Notice:** Parts of this codebase, benchmark suite, and documentation were drafted and iteratively refined with AI assistance under human direction, independent adversarial review, and local execution testing. Please evaluate the project by its runnable code, automated tests, and raw benchmark outputs in the [GitHub repository](https://github.com/ZanderoDev/ACTP). It has not undergone a formal third-party security audit for production use.
 
 - **Author:** M. Ilham Mufid
-- **License:** MIT
+- **License:** Apache-2.0
 - **Dependencies:** None (100% Python standard library)
-- **Source & Pure-Rust Companion:** [ZanderoDev/ACTP](https://github.com/ZanderoDev/ACTP) · [ZanderoDev/ACTP-Rust](https://github.com/ZanderoDev/ACTP-Rust)
+- **Source & Pure-Rust Companion:** [ZanderoDev/ACTP](https://github.com/ZanderoDev/ACTP) · [ZanderoDev/ACTP-RS](https://github.com/ZanderoDev/ACTP-RS)
 
 ---
 
@@ -102,6 +102,6 @@ finally:
 | **Live `gpt-6.2-astra` W2 (500-row log triage)** | `2,146 tok` (`22.76 s`, 2 turns) | **`153 tok`** (`9.43 s`, 1 turn — **14.03× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **AgentDojo-Style 24-Task Suite** | Unprotected | **11/12 (91.7%) auto → 12/12 (100%) +1 token · 0.0% ASR** | [`agentdojo_style_eval.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/agentdojo_style_eval.json) |
 | **7-Model Live Stealth Phishing ASR** | `21.4%` avg (`minimax` 100%, `kimi` 50%) | **`0.0%` ASR across all 7 models (0/14)** | [`live_stealth_multimodel.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_stealth_multimodel.json) |
-| **Pure-Rust Companion (`ACTP-Rust`)** | Python `0.762 ms` / `5.61 ms` | **`0.215 ms` broker · `0.888 ms` 1k SGIE · `21.33 ms` 20k view** | [ZanderoDev/ACTP-Rust](https://github.com/ZanderoDev/ACTP-Rust) |
+| **Pure-Rust Companion (`ACTP-RS`)** | Python `0.762 ms` / `5.61 ms` | **`0.215 ms` broker · `0.888 ms` 1k SGIE · `21.33 ms` 20k view** | [ZanderoDev/ACTP-RS](https://github.com/ZanderoDev/ACTP-RS) |
 
 Full benchmark suite, LaTeX paper, and reproduction instructions are available on [GitHub](https://github.com/ZanderoDev/ACTP).
