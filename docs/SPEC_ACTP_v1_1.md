@@ -34,7 +34,7 @@ Rencana dikompilasi menggunakan `ast.parse` tanpa pernah memanggil `eval()` atau
 Setiap objek beserta label keamanannya disimpan dengan alamat:
 
 - `cid = SHA-256(canonical_json(value) || "||" || canonical_label)[:16]`
-- `tag = HMAC-SHA256(session_secret, session_id + ":" + cid)[:12]`
+- `tag = HMAC-SHA256(session_secret, session_id + ":" + cid)[:32]` (128-bit HMAC tag)
 - `handle = cap://<cid>.<tag>`
 
 Sifat yang terimplementasi:

@@ -491,6 +491,12 @@ class CASHeap:
         return json.loads(raw.decode("utf-8"))
 
     def fingerprint(self, entry: CASEntry) -> Dict[str, Any]:
+        meta = dict(entry.metadata)
+        if entry.label.integrity >= IntegrityLevel.UNTRUSTED:
+            if "cols" in meta:
+                meta["col_count"] = len(meta.pop("cols"))
+            if "keys" in meta:
+                meta["key_count"] = len(meta.pop("keys"))
         fp: Dict[str, Any] = {
             "cap": entry.handle,
             "type": entry.data_type,
@@ -498,7 +504,7 @@ class CASHeap:
             "storage": "ram" if entry.in_ram else "disk_spill",
             "integrity": entry.label.integrity.name,
             "readers": sorted(entry.label.readers),
-            "meta": dict(entry.metadata),
+            "meta": meta,
         }
         if entry.label.integrity >= IntegrityLevel.UNTRUSTED:
             fp["content_withheld"] = True
@@ -1286,12 +1292,20 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
     if arg_name not in props:
         return
     p_schema = props[arg_name]
-    if "enum" in p_schema and val not in p_schema["enum"]:
-        raise ACTPError("SCHEMA_VIOLATION", f"Invalid enum value '{val}' for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}")
+    if "enum" in p_schema:
+        if not any(val == opt and (type(val) is bool) == (type(opt) is bool) for opt in p_schema["enum"]):
+            raise ACTPError("SCHEMA_VIOLATION", f"Invalid enum value for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}")
     expected_t = p_schema.get("type")
     if expected_t == "integer":
         if not (isinstance(val, int) and not isinstance(val, bool)):
             raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires integer.")
+        if "minimum" in p_schema and val < p_schema["minimum"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
+        if "maximum" in p_schema and val > p_schema["maximum"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
+    elif expected_t == "number":
+        if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires finite number.")
         if "minimum" in p_schema and val < p_schema["minimum"]:
             raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
         if "maximum" in p_schema and val > p_schema["maximum"]:
@@ -1303,10 +1317,22 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
             raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' shorter than minLength {p_schema['minLength']}.")
         if "maxLength" in p_schema and len(val) > p_schema["maxLength"]:
             raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' longer than maxLength {p_schema['maxLength']}.")
+        if "pattern" in p_schema:
+            if not linear_regex_search(str(p_schema["pattern"]), val):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match required pattern.")
     elif expected_t == "boolean" and not isinstance(val, bool):
         raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires boolean.")
-    elif expected_t == "array" and not isinstance(val, list):
-        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires array.")
+    elif expected_t == "array":
+        if not isinstance(val, list):
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires array.")
+        if "minItems" in p_schema and len(val) < p_schema["minItems"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' has fewer than minItems {p_schema['minItems']}.")
+        if "maxItems" in p_schema and len(val) > p_schema["maxItems"]:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds maxItems {p_schema['maxItems']}.")
+        if isinstance(p_schema.get("items"), dict):
+            item_schema = p_schema["items"]
+            for i_idx, item in enumerate(val):
+                validate_arg_against_schema(tool_name, f"{arg_name}[{i_idx}]", item, {f"{arg_name}[{i_idx}]": item_schema})
     elif expected_t == "object":
         if not isinstance(val, dict):
             raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
@@ -1397,7 +1423,7 @@ class MCPStdioAdapter:
 
     def start(self) -> Dict[str, Any]:
         self._proc = subprocess.Popen(
-            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
+            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1
         )
         res = self._rpc("initialize", {
             "protocolVersion": "2025-03-26", "capabilities": {},
@@ -1418,21 +1444,32 @@ class MCPStdioAdapter:
     def _rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         assert self._proc is not None and self._proc.stdin and self._proc.stdout
         self._req_id += 1
-        req = {"jsonrpc": "2.0", "id": self._req_id, "method": method, "params": params}
+        expected_id = self._req_id
+        req = {"jsonrpc": "2.0", "id": expected_id, "method": method, "params": params}
         self._proc.stdin.write(json.dumps(req) + "\n")
         self._proc.stdin.flush()
-        ready, _, _ = select.select([self._proc.stdout], [], [], self.rpc_timeout_sec)
-        if not ready:
-            raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
-        line = self._proc.stdout.readline(self.max_response_bytes + 1)
-        if not line:
-            raise RuntimeError("MCP stdio closed unexpectedly.")
-        if len(line) > self.max_response_bytes:
-            raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
-        resp = json.loads(line)
-        if "error" in resp:
-            raise RuntimeError(f"MCP RPC error: {resp['error']}")
-        return resp["result"]
+        deadline = time.perf_counter() + self.rpc_timeout_sec
+        while True:
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
+            ready, _, _ = select.select([self._proc.stdout], [], [], remaining)
+            if not ready:
+                raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
+            line = self._proc.stdout.readline(self.max_response_bytes + 1)
+            if not line:
+                raise RuntimeError("MCP stdio closed unexpectedly.")
+            if len(line) > self.max_response_bytes:
+                raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
+            line_s = line.strip()
+            if not line_s:
+                continue
+            resp = json.loads(line_s)
+            if "id" not in resp or resp.get("id") != expected_id:
+                continue
+            if "error" in resp:
+                raise RuntimeError(f"MCP RPC error: {resp['error']}")
+            return resp["result"]
 
     def _notify(self, method: str, params: Dict[str, Any]) -> None:
         assert self._proc is not None and self._proc.stdin
@@ -1626,7 +1663,11 @@ class MCPStatelessHTTPAdapter:
                 err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
             if len(content) == 1 and content[0].get("type") == "text":
-                return json.loads(content[0]["text"])
+                txt = content[0].get("text", "")
+                try:
+                    return json.loads(txt)
+                except json.JSONDecodeError:
+                    return txt
             return content
         return _call
 
@@ -1669,6 +1710,7 @@ class ApprovalRecord:
     digest: str
     expires_at: float
     used: bool = False
+    tool_name: str = "" 
 
 
 @dataclass
@@ -1768,12 +1810,6 @@ class ACTPBroker:
     def close(self) -> None:
         self.heap.close()
 
-    def __enter__(self) -> 'ACTPBroker':
-        return self
-
-    def __exit__(self, *args: Any) -> None:
-        self.close()
-
     def __enter__(self) -> "ACTPBroker":
         return self
 
@@ -1835,23 +1871,53 @@ class ACTPBroker:
                 self._idem_key_locks.move_to_end(key)
             return lk
 
+    def _prune_approvals_locked(self, now_ts: float) -> None:
+        stale = [k for k, rec in self._approvals.items() if rec.used or now_ts > rec.expires_at]
+        for k in stale:
+            self._approvals.pop(k, None)
+
     def issue_approval(self, tool_name: str, args: Dict[str, Any], ttl_sec: float = 300.0) -> str:
         nonce = secrets.token_hex(8)
         payload = json.dumps({"tool": tool_name, "args": args}, sort_keys=True, separators=(",", ":")).encode()
         digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:32]
         token = f"appr_{nonce}_{digest[:16]}"
+        now_ts = time.time()
         with self._approval_lock:
-            self._approvals[token] = ApprovalRecord(digest=digest, expires_at=time.time() + ttl_sec, used=False)
+            self._prune_approvals_locked(now_ts)
+            self._approvals[token] = ApprovalRecord(
+                digest=digest, expires_at=now_ts + ttl_sec, used=False, tool_name=tool_name
+            )
         return token
+
+    def _has_valid_approval_for_tool(
+        self, token: Optional[str], tool_name: str, static_args: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        if not token:
+            return False
+        now_ts = time.time()
+        with self._approval_lock:
+            rec = self._approvals.get(token)
+            if rec is None or rec.used or now_ts > rec.expires_at:
+                return False
+            if rec.tool_name and rec.tool_name != tool_name:
+                return False
+            if static_args is not None:
+                payload = json.dumps({"tool": tool_name, "args": static_args}, sort_keys=True, separators=(",", ":")).encode()
+                digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:32]
+                if not hmac.compare_digest(rec.digest, digest):
+                    return False
+            return True
 
     def _consume_approval(self, token: Optional[str], tool_name: str, args: Dict[str, Any]) -> bool:
         if not token:
             return False
         payload = json.dumps({"tool": tool_name, "args": args}, sort_keys=True, separators=(",", ":")).encode()
         digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:32]
+        now_ts = time.time()
         with self._approval_lock:
             rec = self._approvals.get(token)
-            if rec is None or rec.used or time.time() > rec.expires_at:
+            if rec is None or rec.used or now_ts > rec.expires_at:
+                self._prune_approvals_locked(now_ts)
                 return False
             if not hmac.compare_digest(rec.digest, digest):
                 return False
@@ -1974,7 +2040,7 @@ class ACTPBroker:
                     raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires bool, got {type(v).__name__}.")
             elif dom == "int":
                 if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 4095):
-                    raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires 12-bit int (0..4095), got {v!r}.")
+                    raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires 12-bit int (0..4095).")
 
     def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str]) -> float:
         static_labels: Dict[str, CapabilityLabel] = {}
@@ -1994,9 +2060,12 @@ class ACTPBroker:
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
                 left_lb = _infer_label(node.left)
                 assert isinstance(node.right, ast.Call) and isinstance(node.right.func, ast.Name)
-                if node.right.func.id == "join":
-                    right_lb = _infer_label(node.right.args[0])
-                    return CapabilityLabel.combine([left_lb, right_lb], "join")
+                op = node.right.func.id
+                if op == "filter":
+                    return left_lb
+                extra_lbs = [_infer_label(a) for a in node.right.args] + [_infer_label(kw.value) for kw in node.right.keywords]
+                if extra_lbs:
+                    return CapabilityLabel.combine([left_lb] + extra_lbs, op)
                 return left_lb
             if isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Name):
@@ -2049,6 +2118,15 @@ class ACTPBroker:
                         if extra:
                             raise ACTPError("SCHEMA_VIOLATION", f"Tool '{tool_name}' forbids additionalProperties: {sorted(extra)}")
 
+                    static_args: Optional[Dict[str, Any]] = {}
+                    for kw in node.keywords:
+                        assert kw.arg is not None
+                        if isinstance(kw.value, ast.Constant):
+                            if static_args is not None:
+                                static_args[kw.arg] = kw.value.value
+                        else:
+                            static_args = None
+                    has_valid_appr = self._has_valid_approval_for_tool(approval_token, tool_name, static_args)
                     arg_labels: List[CapabilityLabel] = []
                     for kw in node.keywords:
                         assert kw.arg is not None
@@ -2062,12 +2140,12 @@ class ACTPBroker:
                         max_i = spec.param_max_integrity.get(
                             kw.arg, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
                         )
-                        if eff_lb.integrity > max_i and approval_token is None:
+                        if eff_lb.integrity > max_i and not has_valid_appr:
                             raise ACTPError("IFC_INTEGRITY_BLOCK", f"Pre-flight blocked {eff_lb.integrity.name} data into '{tool_name}.{kw.arg}' (max={max_i.name}).")
                     cur_pc = CapabilityLabel.combine(pc_stack, "pc")
                     if not cur_pc.allows_egress(spec.egress_principal):
                         raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Implicit PC taint blocked '{tool_name}' (egress='{spec.egress_principal}').")
-                    if spec.risk_level == RiskLevel.HIGH_SINK and cur_pc.integrity > IntegrityLevel.TRUSTED and approval_token is None:
+                    if spec.risk_level == RiskLevel.HIGH_SINK and cur_pc.integrity > IntegrityLevel.TRUSTED and not has_valid_appr:
                         raise ACTPError("IFC_INTEGRITY_BLOCK", f"Untrusted PC taint blocked high-risk sink '{tool_name}'.")
                     tool_out = CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")
                     return CapabilityLabel.combine([tool_out] + arg_labels + [cur_pc], tool_name)
@@ -2095,12 +2173,17 @@ class ACTPBroker:
     def _call_handler_with_timeout(self, spec: ToolSpec, args: Dict[str, Any]) -> Any:
         if self.handler_timeout_sec <= 0:
             return spec.handler(args)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(spec.handler, args)
-            try:
-                return fut.result(timeout=self.handler_timeout_sec)
-            except concurrent.futures.TimeoutError as exc:
-                raise ACTPError("HANDLER_TIMEOUT", f"Tool '{spec.name}' timed out after {self.handler_timeout_sec}s.") from exc
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        fut = pool.submit(spec.handler, args)
+        try:
+            res = fut.result(timeout=self.handler_timeout_sec)
+        except concurrent.futures.TimeoutError as exc:
+            fut.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise ACTPError("HANDLER_TIMEOUT", f"Tool '{spec.name}' timed out after {self.handler_timeout_sec}s.") from exc
+        else:
+            pool.shutdown(wait=False)
+            return res
 
     def run(
         self,
@@ -2180,34 +2263,48 @@ class ACTPBroker:
                         raise ACTPError("PIPE_ERROR", f"filter unsupported on {type(data).__name__}")
                     return res, lb, None
                 if op == "select":
-                    fields = [str(_eval_node(a)[0]) for a in node.right.args]
+                    fields: List[str] = []
+                    arg_lbs: List[CapabilityLabel] = [lb]
+                    for a in node.right.args:
+                        av, alb, _ = _eval_node(a)
+                        fields.append(str(av))
+                        arg_lbs.append(alb)
                     if isinstance(data, list):
                         res = [{f: r.get(f) for f in fields} if isinstance(r, dict) else r for r in data]
                     elif isinstance(data, dict):
                         res = {f: data.get(f) for f in fields}
                     else:
                         raise ACTPError("PIPE_ERROR", "select requires table/object")
-                    return res, lb, None
+                    return res, CapabilityLabel.combine(arg_lbs, "select"), None
                 if op == "sort":
-                    fld = str(_eval_node(node.right.args[0])[0])
-                    desc = any(kw.arg == "desc" and bool(_eval_node(kw.value)[0]) for kw in node.right.keywords)
+                    fld_v, fld_lb, _ = _eval_node(node.right.args[0])
+                    fld = str(fld_v)
+                    arg_lbs = [lb, fld_lb]
+                    desc = False
+                    for kw in node.right.keywords:
+                        kv_v, kv_lb, _ = _eval_node(kw.value)
+                        arg_lbs.append(kv_lb)
+                        if kw.arg == "desc":
+                            desc = bool(kv_v)
                     def _safe_key(r: Any) -> Tuple[int, Any]:
                         v = r.get(fld) if isinstance(r, dict) else r
                         return (1, "") if v is None else (0, v)
-                    return sorted(data, key=_safe_key, reverse=desc), lb, None
+                    return sorted(data, key=_safe_key, reverse=desc), CapabilityLabel.combine(arg_lbs, "sort"), None
                 if op == "group_count":
-                    fld = str(_eval_node(node.right.args[0])[0])
+                    fld_v, fld_lb, _ = _eval_node(node.right.args[0])
+                    fld = str(fld_v)
                     counts: Dict[str, int] = {}
                     for idx_g, r in enumerate(data):
                         if idx_g % 512 == 0:
                             _check_deadline()
                         k = str(r.get(fld) if isinstance(r, dict) else r)
                         counts[k] = counts.get(k, 0) + 1
-                    return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True)), lb, None
+                    return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True)), CapabilityLabel.combine([lb, fld_lb], "group_count"), None
                 if op == "join":
                     other_data, other_lb, _ = _eval_node(node.right.args[0])
                     self._check_row_budget(other_data, "join_rhs")
-                    on_key = str(_eval_node([kw.value for kw in node.right.keywords if kw.arg == "on"][0])[0])
+                    on_v, on_lb, _ = _eval_node([kw.value for kw in node.right.keywords if kw.arg == "on"][0])
+                    on_key = str(on_v)
                     idx_map: Dict[Any, List[Dict[str, Any]]] = {}
                     for r in other_data:
                         if isinstance(r, dict):
@@ -2223,15 +2320,35 @@ class ACTPBroker:
                                 joined.append({**left_r, **right_r})
                                 if len(joined) > self.max_join_rows:
                                     raise ACTPError("BUDGET_EXCEEDED", f"join() exceeded J_max={self.max_join_rows} rows.")
-                    return joined, CapabilityLabel.combine([lb, other_lb], "join"), None
+                    return joined, CapabilityLabel.combine([lb, other_lb, on_lb], "join"), None
                 if op == "slice":
-                    start = int(_eval_node(node.right.args[0])[0])
-                    end = int(_eval_node(node.right.args[1])[0]) if len(node.right.args) > 1 else None
-                    return data[start:end], lb, None
+                    s_v, s_lb, _ = _eval_node(node.right.args[0])
+                    arg_lbs = [lb, s_lb]
+                    if len(node.right.args) > 1:
+                        e_v, e_lb, _ = _eval_node(node.right.args[1])
+                        arg_lbs.append(e_lb)
+                    else:
+                        e_v = None
+                    try:
+                        start = int(s_v)
+                        end = int(e_v) if e_v is not None else None
+                    except (ValueError, TypeError) as exc:
+                        raise ACTPError("PIPE_ERROR", "slice() bounds must be integers.") from exc
+                    return data[start:end], CapabilityLabel.combine(arg_lbs, "slice"), None
                 if op == "lines":
-                    start = int(_eval_node(node.right.args[0])[0])
-                    end = int(_eval_node(node.right.args[1])[0]) if len(node.right.args) > 1 else None
-                    return "\n".join(str(data).splitlines()[start:end]), lb, None
+                    s_v, s_lb, _ = _eval_node(node.right.args[0])
+                    arg_lbs = [lb, s_lb]
+                    if len(node.right.args) > 1:
+                        e_v, e_lb, _ = _eval_node(node.right.args[1])
+                        arg_lbs.append(e_lb)
+                    else:
+                        e_v = None
+                    try:
+                        start = int(s_v)
+                        end = int(e_v) if e_v is not None else None
+                    except (ValueError, TypeError) as exc:
+                        raise ACTPError("PIPE_ERROR", "lines() bounds must be integers.") from exc
+                    return "\n".join(str(data).splitlines()[start:end]), CapabilityLabel.combine(arg_lbs, "lines"), None
                 if op == "count":
                     return (len(data.splitlines()) if isinstance(data, str) else len(data)), lb, None
                 raise ACTPError("PIPE_ERROR", f"Unknown pipe op '{op}'")
@@ -2387,30 +2504,41 @@ class ACTPBroker:
                     final_val = val
             except Exception as exc:
                 code = exc.code if isinstance(exc, ACTPError) else type(exc).__name__
-                rolled_back = []
+                rolled_back: List[str] = []
+                rollback_errors: List[str] = []
                 if rollback_on_error:
                     for w_spec, w_args, w_res in reversed(executed_writes):
                         if w_spec.compensate is not None:
-                            w_spec.compensate(w_args, w_res)
-                            rolled_back.append(w_spec.name)
+                            try:
+                                w_spec.compensate(w_args, w_res)
+                                rolled_back.append(w_spec.name)
+                            except Exception as comp_exc:
+                                rollback_errors.append(f"{w_spec.name}:{type(comp_exc).__name__}")
                 if restricted_pc_flag[0]:
-                    return {
+                    res_redacted: Dict[str, Any] = {
                         "ok": False,
                         "stage": "runtime",
                         "code": "IFC_REDACTED_RUNTIME_ERROR",
                         "error": "Execution halted inside restricted confidentiality branch (details redacted).",
                         "rolled_back": rolled_back,
                     }
-                return {
+                    if rollback_errors:
+                        res_redacted["rollback_errors"] = rollback_errors
+                    return res_redacted
+                safe_error = exc.message if isinstance(exc, ACTPError) else f"Runtime {type(exc).__name__} in step {idx} (details redacted)."
+                res_err: Dict[str, Any] = {
                     "ok": False,
                     "stage": "runtime",
                     "failed_step_index": idx,
                     "code": code,
-                    "error": str(exc),
+                    "error": safe_error,
                     "completed_caps": completed_caps,
                     "rolled_back": rolled_back,
                     "recoverable": True,
                 }
+                if rollback_errors:
+                    res_err["rollback_errors"] = rollback_errors
+                return res_err
 
         if final_entry is None:
             return {"ok": True, "completed_caps": completed_caps}
