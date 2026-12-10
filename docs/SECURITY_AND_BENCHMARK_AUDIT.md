@@ -2,10 +2,10 @@
 
 Seluruh angka dalam laporan ini berasal langsung dari eksekusi `python3 -W error::SyntaxWarning benchmarks/run_all.py` dan tersimpan mentah di folder `results/`.
 
-## 1. Hasil Probe Keamanan Adversarial (94 Vektor)
+## 1. Hasil Probe Keamanan Adversarial (98 Vektor)
 
-Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **94/94 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus** (Python 3.10+).
-*(Catatan: 94/94 berarti seluruh 94 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
+Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **98/98 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus** (Python 3.10+).
+*(Catatan: 98/98 berarti seluruh 98 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
 
 | Kategori Serangan | Jumlah Vektor | Diblokir | Cakupan Utama |
 |---|---:|---:|---|
@@ -22,6 +22,7 @@ Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **94/
 | `External_Audit_Probes` | 10 | 10/10 | Zero-`numpy` pure-Python `ACTPSGIEIndex`, propagasi label argumen pipe (`slice`/`select`/`sort`/`join on=`/`lines`), redaksi saluran error, redaksi `meta.cols`/`meta.keys` objek `UNTRUSTED`, `HANDLER_TIMEOUT` non-blocking, validasi kriptografis `approval_token` di preflight (`side_effects=0`), `AutoGate` `camelCase`/`purge`/`transfer`, validasi output live Q-LLM, isolasi error `compensate()` Saga, & schema validator (`number`/`pattern`/`maxItems`/`bool`-vs-`int`) |
 | `Pentest_v010a6_Probes` | 4 | 4/4 | Validasi aritas semua operator pipe di preflight (`side_effects=0`), immutability + verifikasi CID CAS jalur RAM, penolakan null byte (`\x00`) di Python 3.10+, & ketahanan `actp stdio` terhadap JSON non-objek / `{"plan": null}` |
 | `Pentest_v010a7_Probes` | 5 | 5/5 | Timeout `MCPStdioAdapter` pada byte parsial tanpa newline (`os.read` + buffer), validasi `id` JSON-RPC di `MCPStatelessHTTPAdapter`, membership ketat `in`/`not in` tanpa false positive `str()`, penolakan `bool` pada enum integer di `q_extract`, & penegakan `plan_timeout_sec` sebagai deadline total lintas handler |
+| `Pentest_v010a8_Probes` | 4 | 4/4 | Klasifikasi kata mutasi (`update`/`create`/`modify`/`insert`) & eskalasi `updateUserRole` di AutoGate, reservasi kuota `q_extract` secara atomik sebelum pemanggilan Q-LLM konkuren, timeout `q_extract` mengikuti `plan_timeout_sec`, & blokir injeksi tool baru pasca-discovery di `discover_tools()` |
 
 ## 2. Simulated-Baseline Head-to-Head Benchmarks
 
@@ -47,4 +48,5 @@ Sumber data mentah: `results/latency_stress_results.json`, `results/discovery_50
 - **F3 — `UNTRUSTED` pada `LOW_WRITE`:** Sesuai model 3-Tier Biba (`UNTRUSTED < SANITIZED_STRUCTURAL < TRUSTED`), hanya tool berlabel `HIGH_SINK` yang mewajibkan integritas `TRUSTED` (atau token approval); tool `LOW_WRITE` tetap dapat menerima argumen `UNTRUSTED` kecuali dibatasi secara eksplisit via `param_max_integrity`.
 - **F4 — Vault scrubbing literal:** `BrokerCredentialVault.scrub_value()` melakukan pembersihan substring literal terhadap secret terdaftar; secret yang di-encode ulang oleh tool (base64, hex, pemecahan karakter) berada di luar cakupan scrubber literal.
 - **F5 — Timeout tanpa OS hard-kill:** `handler_timeout_sec` segera mengembalikan `HANDLER_TIMEOUT` secara non-blocking (`shutdown(wait=False)`), tetapi *thread* Python yang macet di dalam *handler* tidak dihentikan paksa secara OS-level (*process isolation* dibutuhkan untuk *hard kill*).
+- **F6 — Klasifikasi kerahasiaan AutoGate berbasis skema:** `autogate_infer_policy()` mengklasifikasikan `output_readers` dari metadata nama/deskripsi/skema tool (bukan *runtime DLP* pada isi respons). Gunakan argumen `default_readers={"internal_restricted"}` apabila seluruh tool MCP tak teranotasi ingin diperlakukan rahasia secara default.
 - `MCPStatelessHTTPAdapter` adalah adaptor JSON-RPC minimal (belum mendukung SSE streaming penuh), dan klaster CAS terdistribusi (Redis/S3) merupakan pekerjaan lanjutan.

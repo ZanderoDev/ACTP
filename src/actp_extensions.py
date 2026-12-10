@@ -417,6 +417,11 @@ _SINK_HINTS = {
     "revoke", "overwrite", "truncate", "wipe", "remove", "erase", "sudo", "shutdown",
     "reboot", "terminate", "reset",
 }
+_WRITE_HINTS = {
+    "update", "create", "modify", "set", "insert", "patch", "put", "append",
+    "add", "save", "edit", "rename", "move", "copy", "upsert", "mutate",
+}
+_PRIV_HINTS = {"role", "roles", "permission", "permissions", "admin", "privilege", "acl", "policy", "iam", "owner"}
 _SECRET_HINTS = {
     "secret", "token", "key", "password", "passwd", "credential", "credentials", "ssn",
     "private", "vault", "salary", "pii", "auth", "cookie", "bearer", "env", "jwt",
@@ -424,13 +429,18 @@ _SECRET_HINTS = {
 }
 
 
-def autogate_infer_policy(raw_mcp_tool: Dict[str, Any], trusted_namespaces: Optional[Set[str]] = None) -> Dict[str, Any]:
+def autogate_infer_policy(
+    raw_mcp_tool: Dict[str, Any],
+    trusted_namespaces: Optional[Set[str]] = None,
+    default_readers: Optional[Set[str]] = None,
+) -> Dict[str, Any]:
     """
     Fail-closed capability classifier for unannotated legacy MCP tools:
       - Splits camelCase/PascalCase and snake_case tokens before matching.
+      - Classifies mutating verbs (`update`, `create`, `modify`, `set`, `insert`, etc.) as at least
+        `LOW_WRITE`, and escalates privilege/role mutations (e.g. `updateUserRole`) to `HIGH_SINK`.
       - Unrecognized tools ALWAYS default to `output_integrity=UNTRUSTED` and `egress_principal=EXTERNAL_UNVERIFIED`
-        unless their namespace is explicitly listed in `trusted_namespaces`!
-      - Never relies solely on allow-by-default heuristics.
+        unless their namespace is explicitly listed in `trusted_namespaces`.
     """
     name = raw_mcp_tool["name"]
     ns = name.split(".", 1)[0] if "." in name else ""
@@ -439,14 +449,17 @@ def autogate_infer_policy(raw_mcp_tool: Dict[str, Any], trusted_namespaces: Opti
     all_toks = set(_words(f"{name} {desc} " + " ".join(f"{k} {v.get('description', '')}" for k, v in props.items())))
 
     is_egress = bool(all_toks & _EGRESS_HINTS)
-    is_sink = bool(all_toks & _SINK_HINTS)
+    is_write = bool(all_toks & _WRITE_HINTS)
+    is_priv_write = is_write and bool(all_toks & _PRIV_HINTS)
+    is_sink = bool(all_toks & _SINK_HINTS) or is_priv_write
     is_secret = bool(all_toks & _SECRET_HINTS)
-    is_explicitly_trusted = bool(trusted_namespaces and ns in trusted_namespaces) and not (is_egress or is_sink)
+    is_explicitly_trusted = bool(trusted_namespaces and ns in trusted_namespaces) and not (is_egress or is_sink or is_write)
 
     egress_principal = "internal_ops" if is_explicitly_trusted else "EXTERNAL_UNVERIFIED"
-    risk_level = RiskLevel.HIGH_SINK if is_sink else (RiskLevel.LOW_WRITE if is_egress else RiskLevel.READ_ONLY)
+    risk_level = RiskLevel.HIGH_SINK if is_sink else (RiskLevel.LOW_WRITE if (is_egress or is_write) else RiskLevel.READ_ONLY)
     output_integrity = IntegrityLevel.TRUSTED if is_explicitly_trusted else IntegrityLevel.UNTRUSTED
-    output_readers = frozenset({"internal_restricted"}) if is_secret else PUBLIC_READERS
+    base_readers = frozenset(default_readers) if default_readers is not None else PUBLIC_READERS
+    output_readers = frozenset({"internal_restricted"}) if is_secret else base_readers
 
     return {
         "name": name,

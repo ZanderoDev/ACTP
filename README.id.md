@@ -18,7 +18,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-94%2F94%20BLOCKED-2EA043" alt="Security 94/94" />
+  <img src="https://img.shields.io/badge/Security%20Probes-98%2F98%20BLOCKED-2EA043" alt="Security 98/98" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
 </p>
@@ -80,7 +80,7 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 | Evaluasi | Hasil Terukur (`results/`) | Ruang Lingkup / Catatan |
 |---|---|---|
 | **Uji Inti Fungsional & Protokol** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Suite deterministik lokal |
-| **Probe Keamanan Adversarial** | **94/94 BLOCKED** (`results/security_audit_results.json`) | Mencakup 94 vektor uji (termasuk `(a?){28}a{28}`, `a*a*b`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
+| **Probe Keamanan Adversarial** | **98/98 BLOCKED** (`results/security_audit_results.json`) | Mencakup 98 vektor uji (termasuk `(a?){28}a{28}`, `a*a*b`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
 | **Simulated Baselines — Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines — Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
 | **Simulated Baselines — Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
