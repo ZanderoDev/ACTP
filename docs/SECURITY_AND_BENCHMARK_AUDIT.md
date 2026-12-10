@@ -4,8 +4,8 @@ Seluruh angka dalam laporan ini berasal langsung dari eksekusi `python3 -W error
 
 ## 1. Hasil Probe Keamanan Adversarial (98 Vektor)
 
-Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **98/98 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus** (Python 3.10+).
-*(Catatan: 98/98 berarti seluruh 98 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
+Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **104/104 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus** (Python 3.10+).
+*(Catatan: 104/104 berarti seluruh 104 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
 
 | Kategori Serangan | Jumlah Vektor | Diblokir | Cakupan Utama |
 |---|---:|---:|---|

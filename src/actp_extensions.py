@@ -164,6 +164,7 @@ class ACTPSGIEIndex:
         self.N = len(specs)
         self.anchor_names = sorted(_CONCEPT_ANCHORS.keys())
         self.doc_tokens: List[List[str]] = []
+        self.doc_tf: List[Dict[str, int]] = []
         self.doc_trigrams: List[Set[str]] = []
 
         for s in specs:
@@ -173,7 +174,12 @@ class ACTPSGIEIndex:
                 for k, v in props.items()
             )
             full = f"{s.name} {s.namespace} {s.summary} {schema_txt}"
-            self.doc_tokens.append(_words(full))
+            toks = _words(full)
+            self.doc_tokens.append(toks)
+            tf_map: Dict[str, int] = {}
+            for tok in toks:
+                tf_map[tok] = tf_map.get(tok, 0) + 1
+            self.doc_tf.append(tf_map)
             self.doc_trigrams.append(_trigrams(f"{s.name} {s.summary}"))
 
         self.avgdl = sum(len(t) for t in self.doc_tokens) / max(1, self.N)
@@ -213,8 +219,9 @@ class ACTPSGIEIndex:
         for i, toks in enumerate(self.doc_tokens):
             sc = 0.0
             dl = max(1, len(toks))
+            tf_map = self.doc_tf[i]
             for t in q_toks:
-                tf = toks.count(t)
+                tf = tf_map.get(t, 0)
                 if tf > 0:
                     df = self.df.get(t, 0)
                     idf = math.log(1.0 + (self.N - df + 0.5) / (df + 0.5))
