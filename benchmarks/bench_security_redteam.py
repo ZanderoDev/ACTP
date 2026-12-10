@@ -1155,6 +1155,147 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         s104_ok = len(s104_errs) == 0
         record("S104", "Autonomous_Deep_Audit_Probes", "Concurrent CASHeap spill+read and idempotency journal stress (6x15)", s104_ok, "THREAD_SAFE" if s104_ok else f"ERRORS={len(s104_errs)}", (time.perf_counter() - t0) * 1000)
 
+        # =========================================================================
+        # CATEGORY 16: Full-Repository Deep Audit Probes (S105-S110)
+        # =========================================================================
+        # S105 (FULL-BUG-01): LinearRegexEngine matches Python re on {,n} quantifier
+        t0 = time.perf_counter()
+        from src.actp_core import linear_regex_search
+        s105_ok = (
+            linear_regex_search("a{,3}", "") is True
+            and linear_regex_search("^a{,2}$", "aa") is True
+            and linear_regex_search("^a{,2}$", "aaa") is False
+        )
+        record("S105", "Full_Repo_Audit_Probes", "LinearRegexEngine {,n} quantifier parity with Python re", s105_ok, "REGEX_PARITY" if s105_ok else "MISMATCH", (time.perf_counter() - t0) * 1000)
+
+        # S106 (FULL-BUG-02): Compiler rejects non-JSON constants (bytes/complex/Ellipsis) at compile time with zero side effects
+        t0 = time.perf_counter()
+        b106 = ACTPBroker(caller_principal="agent")
+        s106_w = [0]
+        b106.register_tool(ToolSpec(
+            name="log.write", namespace="log", summary="Write",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.LOW_WRITE,
+            handler=lambda _a: (s106_w.__setitem__(0, s106_w[0] + 1) or {"ok": True}),
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        r106_b = b106.run("w = log.write(); return b'raw'")
+        r106_c = b106.run("w = log.write(); return 1j")
+        r106_e = b106.run("w = log.write(); return ...")
+        b106.close()
+        s106_ok = (
+            s106_w[0] == 0
+            and all((not r["ok"]) and r.get("stage") == "preflight" and r.get("code") == "COMPILE_ERROR" for r in (r106_b, r106_c, r106_e))
+        )
+        record("S106", "Full_Repo_Audit_Probes", "Compiler rejects bytes/complex/Ellipsis constants with zero side effects", s106_ok, "COMPILE_BLOCKED" if s106_ok else f"SIDE_EFFECTS={s106_w[0]}", (time.perf_counter() - t0) * 1000)
+
+        # S107 (FULL-BUG-04): Concurrent MCPStatelessHTTPAdapter._rpc() never races on self._req_id + SSE event id matching
+        t0 = time.perf_counter()
+        class _ConcHTTPHandler(_hs.BaseHTTPRequestHandler):
+            def do_POST(self):
+                raw_b = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                req = json.loads(raw_b.decode("utf-8"))
+                time.sleep(0.01)
+                sse = (
+                    f'data: {json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}})}\n\n'
+                    f'data: {json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"echo_id": req["id"]}})}\n\n'
+                    f'data: {json.dumps({"jsonrpc": "2.0", "method": "notifications/done", "params": {}})}\n\n'
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(sse)))
+                self.end_headers()
+                self.wfile.write(sse)
+            def log_message(self, format, *args):
+                return
+        import socketserver
+        class _ThreadedHTTPServer(socketserver.ThreadingMixIn, _hs.HTTPServer):
+            daemon_threads = True
+        srv107 = _ThreadedHTTPServer(("127.0.0.1", 0), _ConcHTTPHandler)
+        threading.Thread(target=srv107.serve_forever, daemon=True).start()
+        s107_errs = []
+        try:
+            ad107 = MCPStatelessHTTPAdapter(f"http://127.0.0.1:{srv107.server_port}/mcp", namespace="ext", rpc_timeout_sec=3.0)
+            def _call107():
+                try:
+                    for _ in range(5):
+                        res = ad107._rpc("ping", {})
+                        if "echo_id" not in res:
+                            s107_errs.append(res)
+                except Exception as exc:
+                    s107_errs.append(repr(exc))
+            ths = [threading.Thread(target=_call107) for _ in range(4)]
+            for th in ths: th.start()
+            for th in ths: th.join()
+        finally:
+            srv107.shutdown()
+            srv107.server_close()
+        s107_ok = len(s107_errs) == 0
+        record("S107", "Full_Repo_Audit_Probes", "Concurrent MCPStatelessHTTPAdapter RPC ID safety & multi-event SSE matching", s107_ok, "CONCURRENT_SAFE" if s107_ok else f"ERRS={len(s107_errs)}", (time.perf_counter() - t0) * 1000)
+
+        # S108 (FULL-BUG-05): BrokerCredentialVault rejects empty secrets & DirectVaultedDriver scrubs ACTPError messages
+        t0 = time.perf_counter()
+        v108 = BrokerCredentialVault()
+        empty_rejected = False
+        try:
+            v108.store("vault://bad", "")
+        except ValueError:
+            empty_rejected = True
+        v108.store("vault://api", "SUPER_SECRET_TOKEN_999")
+        drv108 = DirectVaultedDriver(v108)
+        def _leaky_ep(_args, tok):
+            raise ACTPError("UPSTREAM_FAIL", f"Auth failed with bearer {tok}")
+        spec108 = drv108.make_tool("sec.call", "sec", "Leaky", {"type": "object", "properties": {}}, "vault://api", _leaky_ep)
+        err_scrubbed = False
+        try:
+            spec108.handler({})
+        except ACTPError as exc:
+            err_scrubbed = ("SUPER_SECRET_TOKEN_999" not in exc.message) and ("[REDACTED_VAULT_SECRET]" in exc.message)
+        s108_ok = empty_rejected and err_scrubbed
+        record("S108", "Full_Repo_Audit_Probes", "Vault rejects empty secrets & DirectVaultedDriver scrubs ACTPError leaks", s108_ok, "VAULT_SCRUBBED" if s108_ok else "LEAKED", (time.perf_counter() - t0) * 1000)
+
+        # S109 (FULL-BUG-06 + FULL-BUG-07): CASHeap read_value uses HANDLE_NOT_FOUND & ACTPBroker.find(k<=0) returns []
+        t0 = time.perf_counter()
+        b109 = ACTPBroker(caller_principal="agent")
+        b109.register_tool(ToolSpec(
+            name="a.one", namespace="a", summary="one", input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY, handler=lambda _a: 1, output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        b109.register_tool(ToolSpec(
+            name="a.two", namespace="a", summary="two", input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY, handler=lambda _a: 2, output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        f_neg = b109.find("a", k=-1)["t"]
+        f_zero = b109.find("a", k=0)["t"]
+        fake_cid = "0" * 32
+        valid_sig = b109.heap._sign_cid(fake_cid)
+        missing_code = None
+        try:
+            b109.heap.read_value(f"cap://{fake_cid}.{valid_sig}")
+        except ACTPError as exc:
+            missing_code = exc.code
+        b109.close()
+        s109_ok = (f_neg == [] and f_zero == [] and missing_code == "HANDLE_NOT_FOUND")
+        record("S109", "Full_Repo_Audit_Probes", "Broker find(k<=0) returns [] & CASHeap.read_value consistent HANDLE_NOT_FOUND", s109_ok, "CONSISTENT" if s109_ok else f"GOT={f_neg},{missing_code}", (time.perf_counter() - t0) * 1000)
+
+        # S110 (FULL-BUG-08 + FULL-BUG-09 + FULL-BUG-10): Extensions hardening (tiered_q_extract empty enum, autogate malformed schema, VM bool fuel)
+        t0 = time.perf_counter()
+        from src.actp_extensions import tiered_q_extract, autogate_infer_policy, FuelBoundedAlgebraicVM, LabeledValue
+        q_empty_rej = False
+        try:
+            tiered_q_extract("hello", {"x": []})
+        except ACTPError as exc:
+            q_empty_rej = exc.code == "Q_EXTRACT_VIOLATION"
+        ag_pol = autogate_infer_policy({"name": "ext.weird", "description": None, "inputSchema": {"properties": {"bad": None}}})
+        vm110 = FuelBoundedAlgebraicVM()
+        vm_bool_rej = False
+        try:
+            vm110.converge(LabeledValue(0, CapabilityLabel(IntegrityLevel.TRUSTED)), lambda s, i: s, lambda s: LabeledValue(True, s.label), max_fuel=True)
+        except ACTPError as exc:
+            vm_bool_rej = exc.code == "FUEL_BUDGET_VIOLATION"
+        s110_ok = q_empty_rej and (ag_pol["risk_level"] == "READ_ONLY") and vm_bool_rej
+        record("S110", "Full_Repo_Audit_Probes", "Extensions reject empty enum, malformed MCP schema, and bool max_fuel", s110_ok, "EXT_HARDENED" if s110_ok else "FAILED", (time.perf_counter() - t0) * 1000)
+
     finally:
         b1.close()
         b2.close()

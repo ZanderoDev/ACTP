@@ -121,8 +121,8 @@ class FuelBoundedAlgebraicVM:
         stop_pred: Callable[[LabeledValue], LabeledValue],
         max_fuel: int = 16,
     ) -> Tuple[LabeledValue, int, bool]:
-        if max_fuel <= 0 or max_fuel > self.HARD_MAX_FUEL:
-            raise ACTPError("FUEL_BUDGET_VIOLATION", f"max_fuel={max_fuel} exceeds HARD_MAX_FUEL={self.HARD_MAX_FUEL}.")
+        if isinstance(max_fuel, bool) or not isinstance(max_fuel, int) or max_fuel <= 0 or max_fuel > self.HARD_MAX_FUEL:
+            raise ACTPError("FUEL_BUDGET_VIOLATION", f"max_fuel={max_fuel!r} must be an int in 1..{self.HARD_MAX_FUEL}.")
         state = init_lv
         acc_cond_labels: List[CapabilityLabel] = [state.label]
         for step_idx in range(1, max_fuel + 1):
@@ -300,6 +300,13 @@ def tiered_q_extract(
         parsed_json = None
 
     for fld, dom in schema.items():
+        if isinstance(dom, list):
+            if not dom:
+                raise ACTPError("Q_EXTRACT_VIOLATION", f"Enum domain for field '{fld}' must not be empty.")
+        elif dom not in ("bool", "int"):
+            raise ACTPError("Q_EXTRACT_VIOLATION", f"Unsupported schema domain for field '{fld}'.")
+
+    for fld, dom in schema.items():
         val = None
         if isinstance(parsed_json, dict) and fld in parsed_json:
             cand = parsed_json[fld]
@@ -451,9 +458,11 @@ def autogate_infer_policy(
     """
     name = raw_mcp_tool["name"]
     ns = name.split(".", 1)[0] if "." in name else ""
-    desc = raw_mcp_tool.get("description", "")
-    props = raw_mcp_tool.get("inputSchema", {}).get("properties", {})
-    all_toks = set(_words(f"{name} {desc} " + " ".join(f"{k} {v.get('description', '')}" for k, v in props.items())))
+    desc = raw_mcp_tool.get("description") or ""
+    in_schema = raw_mcp_tool.get("inputSchema")
+    raw_props = in_schema.get("properties") if isinstance(in_schema, dict) else {}
+    props = raw_props if isinstance(raw_props, dict) else {}
+    all_toks = set(_words(f"{name} {desc} " + " ".join(f"{k} {v.get('description', '') if isinstance(v, dict) else ''}" for k, v in props.items())))
 
     is_egress = bool(all_toks & _EGRESS_HINTS)
     is_write = bool(all_toks & _WRITE_HINTS)
