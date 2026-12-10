@@ -1230,10 +1230,16 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
             return lhs == rhs
         if isinstance(op, ast.NotEq):
             return lhs != rhs
-        if isinstance(op, ast.In):
-            return str(lhs) in str(rhs)
-        if isinstance(op, ast.NotIn):
-            return str(lhs) not in str(rhs)
+        if isinstance(op, (ast.In, ast.NotIn)):
+            if isinstance(rhs, str):
+                contained = isinstance(lhs, str) and (lhs in rhs)
+            elif isinstance(rhs, (list, tuple, set, frozenset)):
+                contained = any(lhs == item and (type(lhs) is bool) == (type(item) is bool) for item in rhs)
+            elif isinstance(rhs, dict):
+                contained = any(lhs == k and (type(lhs) is bool) == (type(k) is bool) for k in rhs.keys())
+            else:
+                contained = False
+            return contained if isinstance(op, ast.In) else (not contained)
         if isinstance(lhs, bool) or isinstance(rhs, bool) or lhs is None or rhs is None:
             return False
         if isinstance(lhs, (int, float)) and isinstance(rhs, (int, float)):
@@ -1444,13 +1450,15 @@ class MCPStdioAdapter:
         self.default_integrity = default_integrity
         self.rpc_timeout_sec = rpc_timeout_sec
         self.max_response_bytes = max_response_bytes
-        self._proc: Optional[subprocess.Popen[str]] = None
+        self._proc: Optional[subprocess.Popen[bytes]] = None
+        self._read_buf = bytearray()
         self._req_id = 0
         self._pinned: Dict[str, str] = {}
 
     def start(self) -> Dict[str, Any]:
+        self._read_buf.clear()
         self._proc = subprocess.Popen(
-            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1
+            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
         )
         res = self._rpc("initialize", {
             "protocolVersion": "2025-03-26", "capabilities": {},
@@ -1465,34 +1473,58 @@ class MCPStdioAdapter:
                 if stream is not None and not stream.closed:
                     stream.close()
             self._proc.terminate()
-            self._proc.wait(timeout=3)
+            try:
+                self._proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=1)
             self._proc = None
+            self._read_buf.clear()
+
+    def _read_line_with_deadline(self, deadline: float, method: str) -> bytes:
+        assert self._proc is not None and self._proc.stdout is not None
+        fd = self._proc.stdout.fileno()
+        while True:
+            nl_idx = self._read_buf.find(b"\n")
+            if nl_idx != -1:
+                line = bytes(self._read_buf[:nl_idx + 1])
+                del self._read_buf[:nl_idx + 1]
+                if len(line) > self.max_response_bytes:
+                    raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
+                return line
+            if len(self._read_buf) > self.max_response_bytes:
+                self._read_buf.clear()
+                raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
+            to_read = min(65536, (self.max_response_bytes + 1) - len(self._read_buf))
+            chunk = os.read(fd, max(1, to_read))
+            if not chunk:
+                raise RuntimeError("MCP stdio closed unexpectedly.")
+            self._read_buf.extend(chunk)
 
     def _rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         assert self._proc is not None and self._proc.stdin and self._proc.stdout
         self._req_id += 1
         expected_id = self._req_id
         req = {"jsonrpc": "2.0", "id": expected_id, "method": method, "params": params}
-        self._proc.stdin.write(json.dumps(req) + "\n")
+        self._proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
         self._proc.stdin.flush()
         deadline = time.perf_counter() + self.rpc_timeout_sec
         while True:
-            remaining = deadline - time.perf_counter()
-            if remaining <= 0:
-                raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
-            ready, _, _ = select.select([self._proc.stdout], [], [], remaining)
-            if not ready:
-                raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
-            line = self._proc.stdout.readline(self.max_response_bytes + 1)
-            if not line:
-                raise RuntimeError("MCP stdio closed unexpectedly.")
-            if len(line) > self.max_response_bytes:
-                raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
-            line_s = line.strip()
+            raw_line = self._read_line_with_deadline(deadline, method)
+            line_s = raw_line.decode("utf-8", errors="replace").strip()
             if not line_s:
                 continue
             resp = json.loads(line_s)
-            if "id" not in resp or resp.get("id") != expected_id:
+            if not isinstance(resp, dict):
+                continue
+            resp_id = resp.get("id")
+            if "id" not in resp or isinstance(resp_id, bool) or resp_id != expected_id:
                 continue
             if "error" in resp:
                 raise RuntimeError(f"MCP RPC error: {resp['error']}")
@@ -1500,7 +1532,7 @@ class MCPStdioAdapter:
 
     def _notify(self, method: str, params: Dict[str, Any]) -> None:
         assert self._proc is not None and self._proc.stdin
-        self._proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n")
+        self._proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n").encode("utf-8"))
         self._proc.stdin.flush()
 
     def discover_tools(self, use_autogate: bool = False) -> List[ToolSpec]:
@@ -1652,6 +1684,11 @@ class MCPStatelessHTTPAdapter:
             if len(raw_bytes) > self.max_response_bytes:
                 raise ACTPError("OBJECT_TOO_LARGE", "MCP HTTP response exceeded max_response_bytes.")
             payload = self._parse_http_or_sse(raw_bytes.decode("utf-8"), ctype)
+        if not isinstance(payload, dict):
+            raise RuntimeError("Invalid MCP HTTP JSON-RPC response (expected object).")
+        resp_id = payload.get("id")
+        if "id" not in payload or isinstance(resp_id, bool) or resp_id != self._req_id:
+            raise RuntimeError(f"MCP HTTP JSON-RPC response id mismatch (expected {self._req_id}).")
         if "error" in payload:
             raise RuntimeError(f"MCP Streamable HTTP error: {payload['error']}")
         return payload.get("result", {})
@@ -2060,8 +2097,8 @@ class ACTPBroker:
         for k, dom in schema.items():
             v = extracted[k]
             if isinstance(dom, list):
-                if v not in dom:
-                    raise ACTPError("Q_EXTRACT_VIOLATION", f"Out-of-domain enum value '{v}' for '{k}'.")
+                if not any(v == opt and (type(v) is bool) == (type(opt) is bool) for opt in dom):
+                    raise ACTPError("Q_EXTRACT_VIOLATION", f"Out-of-domain enum value for '{k}'; allowed: {dom}.")
             elif dom == "bool":
                 if not isinstance(v, bool):
                     raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires bool, got {type(v).__name__}.")
@@ -2197,19 +2234,31 @@ class ACTPBroker:
         if isinstance(data, list) and len(data) > self.max_rows:
             raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() rows ({len(data)}) exceed N_max={self.max_rows}.")
 
-    def _call_handler_with_timeout(self, spec: ToolSpec, args: Dict[str, Any]) -> Any:
-        if self.handler_timeout_sec <= 0:
+    def _call_handler_with_timeout(
+        self, spec: ToolSpec, args: Dict[str, Any], deadline: Optional[float] = None
+    ) -> Any:
+        eff_timeout: Optional[float] = self.handler_timeout_sec if self.handler_timeout_sec > 0 else None
+        if deadline is not None:
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
+            eff_timeout = remaining if eff_timeout is None else min(eff_timeout, remaining)
+        if eff_timeout is None:
             return spec.handler(args)
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         fut = pool.submit(spec.handler, args)
         try:
-            res = fut.result(timeout=self.handler_timeout_sec)
+            res = fut.result(timeout=eff_timeout)
         except concurrent.futures.TimeoutError as exc:
             fut.cancel()
             pool.shutdown(wait=False, cancel_futures=True)
+            if deadline is not None and time.perf_counter() >= deadline:
+                raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.") from exc
             raise ACTPError("HANDLER_TIMEOUT", f"Tool '{spec.name}' timed out after {self.handler_timeout_sec}s.") from exc
         else:
             pool.shutdown(wait=False)
+            if deadline is not None and time.perf_counter() > deadline:
+                raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
             return res
 
     def run(
@@ -2492,7 +2541,7 @@ class ACTPBroker:
                                 cached_entry = cached_pair[0]
                                 self._idempotency_journal.move_to_end(idem_key)
                                 return self.heap.read_value(cached_entry.handle), cached_entry.label, cached_entry
-                            res_val = self._call_handler_with_timeout(spec, resolved_args)
+                            res_val = self._call_handler_with_timeout(spec, resolved_args, deadline=deadline)
                             executed_writes.append((spec, resolved_args, res_val))
                             self._check_row_budget(res_val, tool_name)
                             out_lb = CapabilityLabel.combine(
@@ -2505,7 +2554,7 @@ class ACTPBroker:
                                 self._idempotency_journal.popitem(last=False)
                             return res_val, out_lb, entry
                     else:
-                        res_val = self._call_handler_with_timeout(spec, resolved_args)
+                        res_val = self._call_handler_with_timeout(spec, resolved_args, deadline=deadline)
                         self._check_row_budget(res_val, tool_name)
                         out_lb = CapabilityLabel.combine(
                             [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")] + list(arg_labels_map.values()),
