@@ -392,8 +392,8 @@ class CASHeap:
                 "OBJECT_TOO_LARGE",
                 f"Payload ({size} bytes) exceeds max CAS budget ({self.max_disk_bytes} bytes).",
             )
-        # 128-bit CID bound to canonical payload + full label (including provenance)
-        cid_hash = hashlib.sha256(raw + b"||" + label.canonical().encode("utf-8")).hexdigest()[:32]
+        # 128-bit keyed CID bound to session secret + canonical payload + full label (prevents offline secret guessing)
+        cid_hash = hmac.new(self._secret, raw + b"||" + label.canonical().encode("utf-8"), hashlib.sha256).hexdigest()[:32]
         handle = f"cap://{cid_hash}.{self._sign_cid(cid_hash)}"
 
         with self._lock:
@@ -514,9 +514,12 @@ class CASHeap:
                 if self._backend is not None and entry.spill_path.startswith("sqlite://"):
                     raw = self._backend.get_bytes(self.session_id, expected_cid)
                 else:
-                    with open(entry.spill_path, "rb") as f:
-                        raw = f.read()
-        actual_cid = hashlib.sha256(raw + b"||" + label_canon.encode("utf-8")).hexdigest()[:32]
+                    try:
+                        with open(entry.spill_path, "rb") as f:
+                            raw = f.read()
+                    except FileNotFoundError as exc:
+                        raise ACTPError("HANDLE_NOT_FOUND", f"Spill file for handle '{handle}' is missing.") from exc
+        actual_cid = hmac.new(self._secret, raw + b"||" + label_canon.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
         if not hmac.compare_digest(actual_cid, expected_cid):
             raise ACTPError("CAS_TAMPER_DETECTED", f"CAS payload hash mismatch for handle '{handle}'.")
         return json.loads(raw.decode("utf-8"))
@@ -551,7 +554,7 @@ _REDOS_BACKREF = re.compile(r"\\[1-9]")
 _REDOS_LOOKAROUND = re.compile(r"\(\?[=!<]")
 _REDOS_REPEATED_GROUP = re.compile(r"\([^)]*\)\s*([+*?]|\{\d+(?:,\d*)?\})")
 _UNBOUNDED_QUANT = re.compile(r"(?<!\\)([+*]|\{\d+,\s*\})")
-_BOUNDED_QUANT = re.compile(r"\{(\d+)(?:,(\d*))?\}")
+_BOUNDED_QUANT = re.compile(r"\{(\d*)(?:,(\d*))?\}")
 _SAFE_TEMPLATE_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 MAX_REGEX_INPUT_CHARS = 4096
@@ -960,13 +963,45 @@ def validate_safe_regex(pattern: str) -> None:
         raise ACTPError("UNSAFE_REGEX", "Backreferences are disallowed.")
     if _REDOS_LOOKAROUND.search(pattern):
         raise ACTPError("UNSAFE_REGEX", "Lookaround assertions are disallowed.")
+    # Scan with escape & char-class awareness to reject ANY quantified group (including nested `((a|aa))+`)
+    _in_cc = False
+    _esc = False
+    _i = 0
+    _plen = len(pattern)
+    while _i < _plen:
+        _ch = pattern[_i]
+        if _esc:
+            _esc = False
+            _i += 1
+            continue
+        if _ch == "\\":
+            _esc = True
+            _i += 1
+            continue
+        if _ch == "[" and not _in_cc:
+            _in_cc = True
+            _i += 1
+            continue
+        if _ch == "]" and _in_cc:
+            _in_cc = False
+            _i += 1
+            continue
+        if not _in_cc and _ch == ")":
+            _j = _i + 1
+            while _j < _plen and pattern[_j].isspace():
+                _j += 1
+            if _j < _plen and (pattern[_j] in ("+", "*", "?") or re.match(r"\{\d*(?:,\d*)?\}", pattern[_j:])):
+                raise ACTPError("UNSAFE_REGEX", f"Quantified group (exponential ReDoS risk) rejected: '{pattern}'.")
+        _i += 1
     if _REDOS_REPEATED_GROUP.search(pattern):
         raise ACTPError("UNSAFE_REGEX", f"Quantified group (exponential ReDoS risk) rejected: '{pattern}'.")
     if len(_UNBOUNDED_QUANT.findall(pattern)) > 1:
         raise ACTPError("UNSAFE_REGEX", f"Multiple unbounded quantifiers (polynomial ReDoS risk) rejected: '{pattern}'.")
     has_unbounded = bool(_UNBOUNDED_QUANT.search(pattern))
     for m in _BOUNDED_QUANT.finditer(pattern):
-        lo = int(m.group(1))
+        if m.group(1) == "" and (m.group(2) is None or m.group(2) == ""):
+            continue
+        lo = int(m.group(1)) if m.group(1) != "" else 0
         hi = int(m.group(2)) if m.group(2) else lo
         if lo > 16 or hi > 16:
             raise ACTPError("UNSAFE_REGEX", f"Bounded quantifier exceeds safety cap 16: '{m.group(0)}'.")
@@ -1032,6 +1067,8 @@ class ACTPCompiler:
     MAX_STEPS = 32
 
     def compile(self, plan_src: str) -> List[CompiledStep]:
+        if not isinstance(plan_src, str):
+            raise ACTPError("COMPILE_ERROR", "ACTP plan must be a string.")
         if not plan_src or not plan_src.strip():
             raise ACTPError("COMPILE_ERROR", "Empty ACTP plan.")
         if len(plan_src) > 16384:
@@ -1234,8 +1271,14 @@ class ACTPCompiler:
                 raise ACTPError("COMPILE_ERROR", "Predicate right operand must be field name or literal.")
             return
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("contains", "regex"):
-            if len(node.args) != 2 or not isinstance(node.args[0], ast.Name) or not isinstance(node.args[1], ast.Constant):
-                raise ACTPError("COMPILE_ERROR", f"{node.func.id}(field, 'pattern') requires field name and string literal.")
+            if (
+                len(node.args) != 2
+                or node.keywords
+                or not isinstance(node.args[0], ast.Name)
+                or not isinstance(node.args[1], ast.Constant)
+                or not isinstance(node.args[1].value, str)
+            ):
+                raise ACTPError("COMPILE_ERROR", f"{node.func.id}(field, 'pattern') requires field name, string literal, and no keywords.")
             if node.func.id == "regex":
                 validate_safe_regex(str(node.args[1].value))
             return
@@ -1495,7 +1538,10 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
             if "maxLength" in p_schema and len(val) > p_schema["maxLength"]:
                 raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' longer than maxLength {p_schema['maxLength']}.")
             if "pattern" in p_schema:
+                if len(val) > MAX_REGEX_INPUT_CHARS:
+                    raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds {MAX_REGEX_INPUT_CHARS}-char pattern validation limit.")
                 try:
+                    validate_safe_regex(p_schema["pattern"])
                     matched = linear_regex_search(p_schema["pattern"], val)
                 except (ValueError, ACTPError) as exc:
                     raise ACTPError("SCHEMA_VIOLATION", f"Invalid regex pattern in schema for '{tool_name}.{arg_name}'.") from exc
@@ -1535,6 +1581,20 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
             raise last_err or ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match union type {expected_t}.")
     elif isinstance(expected_t, str):
         _validate_single_type(expected_t)
+    else:
+        # Type-less JSON Schema: enforce applicable constraints based on runtime value type
+        if isinstance(val, bool):
+            pass
+        elif isinstance(val, int):
+            _validate_single_type("integer")
+        elif isinstance(val, float):
+            _validate_single_type("number")
+        elif isinstance(val, str):
+            _validate_single_type("string")
+        elif isinstance(val, list):
+            _validate_single_type("array")
+        elif isinstance(val, dict):
+            _validate_single_type("object")
 
 
 class BrokerCredentialVault:
@@ -1558,7 +1618,7 @@ class BrokerCredentialVault:
 
     def scrub_value(self, value: Any) -> Any:
         with self._lock:
-            secrets_snapshot = list(self._secrets.values())
+            secrets_snapshot = sorted(self._secrets.values(), key=len, reverse=True)
         if not secrets_snapshot:
             return value
         if isinstance(value, str):
@@ -1567,6 +1627,13 @@ class BrokerCredentialVault:
                 if sec and sec in out:
                     out = out.replace(sec, "[REDACTED_VAULT_SECRET]")
             return out
+        if isinstance(value, bytes):
+            out_b = value
+            for sec in secrets_snapshot:
+                sec_b = sec.encode("utf-8", errors="ignore")
+                if sec_b and sec_b in out_b:
+                    out_b = out_b.replace(sec_b, b"[REDACTED_VAULT_SECRET]")
+            return out_b
         if isinstance(value, list):
             return [self.scrub_value(x) for x in value]
         if isinstance(value, tuple):
@@ -1599,6 +1666,8 @@ class DirectVaultedDriver:
                 raw_res = endpoint_fn(args, auth_token)
             except ACTPError as exc:
                 raise ACTPError(exc.code, str(self.vault.scrub_value(exc.message)), suggestions=exc.suggestions) from exc
+            except Exception as exc:
+                raise ACTPError("VAULT_TOOL_ERROR", str(self.vault.scrub_value(str(exc)))) from exc
             return self.vault.scrub_value(raw_res)
 
         return ToolSpec(
@@ -1692,7 +1761,8 @@ class MCPStdioAdapter:
 
     def _rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         with self._io_lock:
-            assert self._proc is not None and self._proc.stdin and self._proc.stdout
+            if self._proc is None or self._proc.stdin is None or self._proc.stdout is None:
+                raise ACTPError("MCP_NOT_STARTED", "MCPStdioAdapter must be started via start() before RPC calls.")
             self._req_id += 1
             expected_id = self._req_id
             req = {"jsonrpc": "2.0", "id": expected_id, "method": method, "params": params}
@@ -1719,7 +1789,8 @@ class MCPStdioAdapter:
 
     def _notify(self, method: str, params: Dict[str, Any]) -> None:
         with self._io_lock:
-            assert self._proc is not None and self._proc.stdin
+            if self._proc is None or self._proc.stdin is None:
+                raise ACTPError("MCP_NOT_STARTED", "MCPStdioAdapter must be started via start() before notify.")
             self._proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n").encode("utf-8"))
             self._proc.stdin.flush()
 
@@ -1773,15 +1844,20 @@ class MCPStdioAdapter:
             if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
                 try:
-                    return json.loads(txt)
-                except json.JSONDecodeError:
+                    return json.loads(txt, parse_constant=lambda _c: (_ for _ in ()).throw(ValueError("Non-finite JSON constant")))
+                except (json.JSONDecodeError, ValueError, RecursionError):
                     return txt
             return content
         return _call
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ACTPError("SSRF_REDIRECT_BLOCKED", f"MCP HTTP adapter blocked redirect ({code}) to '{newurl}'.")
+
+
 class MCPStatelessHTTPAdapter:
-    """Minimal JSON-RPC Stateless HTTP Adapter (fail-closed UNTRUSTED default + SHA-256 pinning; SSE not yet implemented)."""
+    """Minimal JSON-RPC Stateless HTTP Adapter (fail-closed UNTRUSTED default + SHA-256 pinning + no-redirect SSRF guard)."""
 
     def __init__(
         self,
@@ -1831,7 +1907,7 @@ class MCPStatelessHTTPAdapter:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.rpc_timeout_sec):
+            with urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec):
                 pass
         except urllib.error.HTTPError as exc:
             if exc.code not in (200, 202, 204):
@@ -1846,7 +1922,10 @@ class MCPStatelessHTTPAdapter:
                 if line.startswith("data:"):
                     chunk = line[5:].strip()
                     if chunk and chunk != "[DONE]":
-                        obj = json.loads(chunk)
+                        try:
+                            obj = json.loads(chunk)
+                        except json.JSONDecodeError:
+                            continue
                         if isinstance(obj, dict):
                             last_obj = obj
                             if expected_id is not None and not isinstance(obj.get("id"), bool) and obj.get("id") == expected_id:
@@ -1855,7 +1934,10 @@ class MCPStatelessHTTPAdapter:
             if chosen is None:
                 raise RuntimeError("Empty SSE response from MCP HTTP server.")
             return chosen
-        return json.loads(raw_text)
+        try:
+            return json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Invalid JSON response from MCP HTTP server: {exc}") from exc
 
     def _rpc(self, method: str, params: Dict[str, Any], _retry_init: bool = True) -> Dict[str, Any]:
         with self._id_lock:
@@ -1881,7 +1963,7 @@ class MCPStatelessHTTPAdapter:
             method="POST",
         )
         try:
-            resp_ctx = urllib.request.urlopen(req, timeout=self.rpc_timeout_sec)
+            resp_ctx = urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec)
         except urllib.error.HTTPError as exc:
             if _retry_init and not self._initialized and method != "initialize" and exc.code in (400, 404):
                 self.start()
@@ -1890,12 +1972,14 @@ class MCPStatelessHTTPAdapter:
         with resp_ctx as resp:
             sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
             if sid:
+                if any(ord(c) < 32 or ord(c) == 127 for c in sid) or len(sid) > 512:
+                    raise ACTPError("MCP_INVALID_HEADER", "Invalid control characters or excessive length in Mcp-Session-Id.")
                 self._session_id = sid
             ctype = resp.headers.get("Content-Type", "application/json")
             raw_bytes = resp.read(self.max_response_bytes + 1)
             if len(raw_bytes) > self.max_response_bytes:
                 raise ACTPError("OBJECT_TOO_LARGE", "MCP HTTP response exceeded max_response_bytes.")
-            payload = self._parse_http_or_sse(raw_bytes.decode("utf-8"), ctype, expected_id=expected_id)
+            payload = self._parse_http_or_sse(raw_bytes.decode("utf-8", errors="replace"), ctype, expected_id=expected_id)
         if not isinstance(payload, dict):
             raise RuntimeError("Invalid MCP HTTP JSON-RPC response (expected object).")
         resp_id = payload.get("id")
@@ -1952,8 +2036,8 @@ class MCPStatelessHTTPAdapter:
             if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
                 try:
-                    return json.loads(txt)
-                except json.JSONDecodeError:
+                    return json.loads(txt, parse_constant=lambda _c: (_ for _ in ()).throw(ValueError("Non-finite JSON constant")))
+                except (json.JSONDecodeError, ValueError, RecursionError):
                     return txt
             return content
         return _call
@@ -2259,7 +2343,7 @@ class ACTPBroker:
         q_tri = _trigrams(bad_name)
         scored = [(len(q_tri & _trigrams(n)) / max(1, len(q_tri | _trigrams(n))), n) for n in self.tools]
         scored.sort(reverse=True)
-        return [n for _, n in scored[:k]]
+        return [] if k <= 0 else [n for _, n in scored[:k]]
 
     def find(self, query: str, detail: str = "compact", k: int = 5) -> Dict[str, Any]:
         if query.strip() == "*" or detail == "catalog":
@@ -2268,9 +2352,10 @@ class ACTPBroker:
             for spec in self.tools.values():
                 is_u = spec.untrusted_metadata or (spec.egress_principal == "EXTERNAL_UNVERIFIED" and spec.output_integrity >= IntegrityLevel.UNTRUSTED)
                 safe_n = re.sub(r"[\x00-\x1f\x7f]+", "", str(spec.name))[:80] if is_u else spec.name
-                ns_map.setdefault(spec.namespace, []).append(safe_n)
+                safe_ns = re.sub(r"[\x00-\x1f\x7f]+", "", str(spec.namespace))[:48] if is_u else spec.namespace
+                ns_map.setdefault(safe_ns, []).append(safe_n)
                 if is_u:
-                    untrusted_ns.add(spec.namespace)
+                    untrusted_ns.add(safe_ns)
             res_cat: Dict[str, Any] = {
                 "m": "cat",
                 "n": len(self.tools),
@@ -2346,8 +2431,9 @@ class ACTPBroker:
                 else:
                     clean_summary = s.summary
                     clean_schema = s.input_schema
+                clean_name = re.sub(r"[\x00-\x1f\x7f]+", "", str(s.name))[:80] if is_untrusted else s.name
                 full_items.append({
-                    "name": s.name,
+                    "name": clean_name,
                     "summary": clean_summary,
                     "risk": s.risk_level.name,
                     "egress": s.egress_principal,
@@ -2377,6 +2463,8 @@ class ACTPBroker:
         low = text.lower()
         extracted: Dict[str, Any] = {}
         for field_name, domain in schema.items():
+            if not isinstance(field_name, str) or not field_name:
+                raise ACTPError("UNSAFE_Q_SCHEMA", "q_extract schema field names must be non-empty strings.")
             if isinstance(domain, list):
                 matched = next((opt for opt in domain if str(opt).lower() in low), domain[0])
                 extracted[field_name] = matched
@@ -2556,17 +2644,31 @@ class ACTPBroker:
         if isinstance(node, ast.List):
             return [self._eval_literal_only(e) for e in node.elts]
         if isinstance(node, ast.Dict):
-            return {self._eval_literal_only(k): self._eval_literal_only(v) for k, v in zip(node.keys, node.values)}
+            out: Dict[Any, Any] = {}
+            for k, v in zip(node.keys, node.values):
+                kv = self._eval_literal_only(k)
+                try:
+                    hash(kv)
+                except TypeError as exc:
+                    raise ACTPError("COMPILE_ERROR", f"Unhashable key in literal dict: {type(kv).__name__}") from exc
+                out[kv] = self._eval_literal_only(v)
+            return out
         raise ACTPError("COMPILE_ERROR", "Expected static literal schema.")
 
     def _check_row_budget(self, data: Any, op_name: str) -> None:
         if isinstance(data, list) and len(data) > self.max_rows:
             raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() rows ({len(data)}) exceed N_max={self.max_rows}.")
+        if isinstance(data, str) and (data.count("\n") + 1) > self.max_rows:
+            raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() lines exceed N_max={self.max_rows}.")
 
     def _call_with_timeout(
         self, fn: Callable[[], Any], op_name: str, deadline: Optional[float] = None
     ) -> Any:
-        eff_timeout: Optional[float] = self.handler_timeout_sec if self.handler_timeout_sec > 0 else None
+        eff_timeout: Optional[float] = (
+            float(self.handler_timeout_sec)
+            if (isinstance(self.handler_timeout_sec, (int, float)) and not isinstance(self.handler_timeout_sec, bool) and math.isfinite(self.handler_timeout_sec) and self.handler_timeout_sec > 0)
+            else None
+        )
         if deadline is not None:
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
@@ -2615,7 +2717,8 @@ class ACTPBroker:
         rollback_on_error: bool = False,
         idempotency_scope: Optional[str] = None,
     ) -> Dict[str, Any]:
-        self.metrics.plans_compiled += 1
+        with self._metrics_lock:
+            self.metrics.plans_compiled += 1
         eff_plan_timeout = self.plan_timeout_sec if (isinstance(self.plan_timeout_sec, (int, float)) and not isinstance(self.plan_timeout_sec, bool) and math.isfinite(self.plan_timeout_sec) and self.plan_timeout_sec > 0) else 0.0
         deadline = time.perf_counter() + eff_plan_timeout
         regex_budget = [self.max_regex_scan_chars]
@@ -2628,7 +2731,8 @@ class ACTPBroker:
             steps = self.compiler.compile(plan)
             self._preflight_verify(steps, approval_token)
         except ACTPError as exc:
-            self.metrics.preflight_rejects += 1
+            with self._metrics_lock:
+                self.metrics.preflight_rejects += 1
             out: Dict[str, Any] = {
                 "ok": False, "stage": "preflight", "code": exc.code, "error": exc.message, "side_effects": 0
             }
@@ -2648,6 +2752,8 @@ class ACTPBroker:
                 return node.value, CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "lit"), None
             if isinstance(node, ast.Name):
                 e = env[node.id]
+                if not e.label.allows_egress(self.caller_principal):
+                    restricted_pc_flag[0] = True
                 return self.heap.read_value(e.handle), e.label, e
             if isinstance(node, (ast.List, ast.Tuple)):
                 vals, lbs = [], []
@@ -2660,7 +2766,11 @@ class ACTPBroker:
                 for k_n, v_n in zip(node.keys, node.values):
                     kv, klb, _ = _eval_node(k_n)
                     vv, vlb, _ = _eval_node(v_n)
-                    out_d[kv] = vv; lbs.extend([klb, vlb])
+                    try:
+                        out_d[kv] = vv
+                    except TypeError as exc:
+                        raise ACTPError("TYPE_ERROR", f"Unhashable dict key type: {type(kv).__name__}.") from exc
+                    lbs.extend([klb, vlb])
                 return out_d, CapabilityLabel.combine(lbs, "dict"), None
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
                 data, lb, _ = _eval_node(node.left)
@@ -2693,7 +2803,11 @@ class ACTPBroker:
                         fields.append(str(av))
                         arg_lbs.append(alb)
                     if isinstance(data, list):
-                        res = [{f: r.get(f) for f in fields} if isinstance(r, dict) else r for r in data]
+                        res = []
+                        for idx_s, r in enumerate(data):
+                            if idx_s % 512 == 0:
+                                _check_deadline()
+                            res.append({f: r.get(f) for f in fields} if isinstance(r, dict) else r)
                     elif isinstance(data, dict):
                         res = {f: data.get(f) for f in fields}
                     else:
@@ -2806,7 +2920,10 @@ class ACTPBroker:
                         h_val, h_lb, _ = _eval_node(node.args[0])
                         h = str(h_val)
                         e = self.heap.get_entry(h)
-                        return self.heap.read_value(h), CapabilityLabel.combine([h_lb, e.label], "cap"), e
+                        comb_cap_lb = CapabilityLabel.combine([h_lb, e.label], "cap")
+                        if not comb_cap_lb.allows_egress(self.caller_principal):
+                            restricted_pc_flag[0] = True
+                        return self.heap.read_value(h), comb_cap_lb, e
                     if bn == "template":
                         fmt_val, fmt_lb, _ = _eval_node(node.args[0])
                         fmt = str(fmt_val)
@@ -2909,8 +3026,8 @@ class ACTPBroker:
                         max_i = spec.param_max_integrity.get(
                             arg_k, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
                         )
-                        if lb.integrity > max_i:
-                            needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Blocked {lb.integrity.name} arg into '{tool_name}.{arg_k}' without valid approval.")
+                        if eff_rt_lb.integrity > max_i:
+                            needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Blocked {eff_rt_lb.integrity.name} arg into '{tool_name}.{arg_k}' without valid approval.")
 
                     if spec.risk_level == RiskLevel.HIGH_SINK and self.control_plane_taint >= IntegrityLevel.UNTRUSTED:
                         taint_src = self.taint_audit[-1] if self.taint_audit else "untrusted_session"
@@ -2933,6 +3050,8 @@ class ACTPBroker:
                         or (not rt_pc.allows_egress(self.caller_principal))
                         or any(not lb.allows_egress(self.caller_principal) for lb in arg_labels_map.values())
                     )
+                    if is_restricted_ctx:
+                        restricted_pc_flag[0] = True
                     eff_idem_ttl = self.idempotency_ttl_sec if (isinstance(self.idempotency_ttl_sec, (int, float)) and not isinstance(self.idempotency_ttl_sec, bool) and math.isfinite(self.idempotency_ttl_sec) and self.idempotency_ttl_sec > 0) else 0.0
                     if spec.risk_level >= RiskLevel.LOW_WRITE:
                         with self._acquire_idem_lock(idem_key):
@@ -2964,10 +3083,11 @@ class ACTPBroker:
                                 tool_name,
                             )
                             entry = self.heap.put(res_val, label=out_lb, source=tool_name)
-                            with self._idem_guard_lock:
-                                self._idempotency_journal[idem_key] = (entry, now_ts + eff_idem_ttl)
-                                while len(self._idempotency_journal) > self.max_idempotency_entries:
-                                    self._idempotency_journal.popitem(last=False)
+                            if eff_idem_ttl > 0.0:
+                                with self._idem_guard_lock:
+                                    self._idempotency_journal[idem_key] = (entry, now_ts + eff_idem_ttl)
+                                    while len(self._idempotency_journal) > self.max_idempotency_entries:
+                                        self._idempotency_journal.popitem(last=False)
                             return res_val, out_lb, entry
                     else:
                         res_val = self._call_handler_with_timeout(
@@ -3035,7 +3155,11 @@ class ACTPBroker:
                 return res_err
 
         if final_entry is None:
-            return {"ok": True, "completed_caps": completed_caps}
+            safe_caps = {
+                k: h for k, h in completed_caps.items()
+                if k in env and env[k].label.allows_egress(self.caller_principal)
+            }
+            return {"ok": True, "completed_caps": safe_caps}
 
         # CRITICAL FIX: Enforce confidentiality `readers` at the terminal broker output boundary!
         if not final_entry.label.allows_egress(self.caller_principal):

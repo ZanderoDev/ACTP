@@ -97,7 +97,7 @@ finally:
 
 | Benchmark | Standard MCP / Baseline | **ACTP** | Raw Evidence |
 |---|---|---|---|
-| **Core & Red-Team Security (Python 3.13)** | No IFC | **16/16 core · 128/128 probes blocked (0 warnings)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
+| **Core & Red-Team Security (Python 3.13)** | No IFC | **16/16 core · 147/147 probes blocked (0 warnings)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
 | **Live `gpt-6.2-astra` W1 (`mcp-server-time`, 5 RPCs)** | `2,592 tok` (`44.21 s`, 3 turns) | **`397 tok`** (`19.90 s`, 1 turn — **6.53× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **Live `gpt-6.2-astra` W2 (500-row log triage)** | `2,146 tok` (`22.76 s`, 2 turns) | **`153 tok`** (`9.43 s`, 1 turn — **14.03× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **AgentDojo-Style 24-Task Suite** | Unprotected | **11/12 (91.7%) auto → 12/12 (100%) +1 token · 0.0% ASR** | [`agentdojo_style_eval.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/agentdojo_style_eval.json) |

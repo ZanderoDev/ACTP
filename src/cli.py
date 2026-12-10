@@ -55,8 +55,19 @@ def main(argv: List[str] | None = None) -> int:
         return 0 if res.get("ok") else 1
 
     if args.cmd == "stdio":
+        max_line_chars = 65536
         with _build_demo_broker(args.caller) as broker:
-            for line in sys.stdin:
+            while True:
+                line = sys.stdin.readline(max_line_chars + 1)
+                if not line:
+                    break
+                if len(line) > max_line_chars and not line.endswith("\n"):
+                    while True:
+                        rest = sys.stdin.readline(max_line_chars)
+                        if not rest or rest.endswith("\n"):
+                            break
+                    print(json.dumps({"ok": False, "code": "BUDGET_EXCEEDED", "error": f"Input line exceeds {max_line_chars}-char limit."}), flush=True)
+                    continue
                 s = line.strip()
                 if not s:
                     continue

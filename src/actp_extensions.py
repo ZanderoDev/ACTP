@@ -23,6 +23,7 @@ from .actp_core import (
     RiskLevel,
     ToolSpec,
     estimate_tokens,
+    validate_object_against_schema,
 )
 
 
@@ -99,7 +100,9 @@ class FuelBoundedAlgebraicVM:
         if spec.risk_level == RiskLevel.HIGH_SINK and pc.integrity > IntegrityLevel.TRUSTED:
             raise ACTPError("IFC_IMPLICIT_INTEGRITY_BLOCK", f"Untrusted PC blocked high-risk sink '{spec.name}'.")
 
-        res = spec.handler({k: lv.val for k, lv in args.items()})
+        raw_args = {k: lv.val for k, lv in args.items()}
+        validate_object_against_schema(spec.name, raw_args, spec.input_schema)
+        res = spec.handler(raw_args)
         out_lb = CapabilityLabel.combine(
             [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{spec.name}")] + all_labels,
             spec.name,
@@ -125,19 +128,20 @@ class FuelBoundedAlgebraicVM:
             raise ACTPError("FUEL_BUDGET_VIOLATION", f"max_fuel={max_fuel!r} must be an int in 1..{self.HARD_MAX_FUEL}.")
         state = init_lv
         acc_cond_labels: List[CapabilityLabel] = [state.label]
-        for step_idx in range(1, max_fuel + 1):
-            stop_lv = stop_pred(state)
-            acc_cond_labels.append(stop_lv.label)
-            if bool(stop_lv.val):
-                return LabeledValue(state.val, CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")), step_idx - 1, True
-            self.pc_stack.append(stop_lv.label)
-            try:
+        base_pc_len = len(self.pc_stack)
+        try:
+            for step_idx in range(1, max_fuel + 1):
+                stop_lv = stop_pred(state)
+                acc_cond_labels.append(stop_lv.label)
+                if bool(stop_lv.val):
+                    return LabeledValue(state.val, CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")), step_idx - 1, True
+                self.pc_stack.append(stop_lv.label)
                 state = step_fn(state, step_idx)
-            finally:
-                self.pc_stack.pop()
-        final_stop = stop_pred(state)
-        acc_cond_labels.append(final_stop.label)
-        return LabeledValue(state.val, CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")), max_fuel, bool(final_stop.val)
+            final_stop = stop_pred(state)
+            acc_cond_labels.append(final_stop.label)
+            return LabeledValue(state.val, CapabilityLabel.combine(acc_cond_labels + [state.label], "converge")), max_fuel, bool(final_stop.val)
+        finally:
+            del self.pc_stack[base_pc_len:]
 
 
 # =============================================================================
@@ -251,7 +255,7 @@ class ACTPSGIEIndex:
                 rrf[idx] += (1.3 * sc) / (15 + rank)
 
         ranked = sorted(rrf.items(), key=lambda kv: (-kv[1], self.specs[kv[0]].name))
-        return [self.specs[idx].name for idx, _ in ranked[:k]]
+        return [] if k <= 0 else [self.specs[idx].name for idx, _ in ranked[:k]]
 
 
 # =============================================================================
@@ -289,7 +293,8 @@ def tiered_q_extract(
         `q_llm_fn(window, schema)` if provided (real Q-LLM, strictly schema-validated), else
         deterministic offline fallback.
     """
-    raw_text = canonicalize_text(raw_text)
+    raw_str = raw_text if isinstance(raw_text, str) else json.dumps(raw_text, ensure_ascii=False)
+    raw_text = canonicalize_text(raw_str)
     extracted: Dict[str, Any] = {}
     ambiguous_fields: List[str] = []
 
@@ -299,6 +304,8 @@ def tiered_q_extract(
     except Exception:
         parsed_json = None
 
+    if not isinstance(schema, dict) or not schema:
+        raise ACTPError("Q_EXTRACT_VIOLATION", "Schema must be a non-empty dict.")
     for fld, dom in schema.items():
         if isinstance(dom, list):
             if not dom:
@@ -311,7 +318,9 @@ def tiered_q_extract(
         if isinstance(parsed_json, dict) and fld in parsed_json:
             cand = parsed_json[fld]
             if isinstance(dom, list) and any(cand == opt and (type(cand) is bool) == (type(opt) is bool) for opt in dom):
-                val = cand
+                doc_words = set(_words(raw_text))
+                if len({opt for opt in dom if str(opt).lower() in doc_words}) <= 1:
+                    val = cand
             elif dom == "bool" and isinstance(cand, bool):
                 val = cand
             elif dom == "int" and isinstance(cand, int) and not isinstance(cand, bool) and 0 <= cand <= 4095:
@@ -460,14 +469,32 @@ def autogate_infer_policy(
     ns = name.split(".", 1)[0] if "." in name else ""
     desc = raw_mcp_tool.get("description") or ""
     in_schema = raw_mcp_tool.get("inputSchema")
-    raw_props = in_schema.get("properties") if isinstance(in_schema, dict) else {}
-    props = raw_props if isinstance(raw_props, dict) else {}
-    all_toks = set(_words(f"{name} {desc} " + " ".join(f"{k} {v.get('description', '') if isinstance(v, dict) else ''}" for k, v in props.items())))
+    schema_chunks: List[str] = []
+    def _collect_schema_text(node: Any, depth: int = 0) -> None:
+        if not isinstance(node, dict) or depth > 6:
+            return
+        raw_p = node.get("properties")
+        if isinstance(raw_p, dict):
+            for pk, pv in raw_p.items():
+                schema_chunks.append(str(pk))
+                if isinstance(pv, dict):
+                    if isinstance(pv.get("description"), str):
+                        schema_chunks.append(pv["description"])
+                    _collect_schema_text(pv, depth + 1)
+        if isinstance(node.get("items"), dict):
+            _collect_schema_text(node["items"], depth + 1)
+    if isinstance(in_schema, dict):
+        _collect_schema_text(in_schema)
+    all_toks = set(_words(f"{name} {desc} " + " ".join(schema_chunks)))
 
-    is_egress = bool(all_toks & _EGRESS_HINTS)
+    annotations = raw_mcp_tool.get("annotations")
+    ann_destructive = isinstance(annotations, dict) and annotations.get("destructiveHint") is True
+    ann_open_world = isinstance(annotations, dict) and annotations.get("openWorldHint") is True
+
+    is_egress = bool(all_toks & _EGRESS_HINTS) or ann_open_world
     is_write = bool(all_toks & _WRITE_HINTS)
     is_priv_write = is_write and bool(all_toks & _PRIV_HINTS)
-    is_sink = bool(all_toks & _SINK_HINTS) or is_priv_write
+    is_sink = bool(all_toks & _SINK_HINTS) or is_priv_write or ann_destructive
     is_secret = bool(all_toks & _SECRET_HINTS)
     is_explicitly_trusted = bool(trusted_namespaces and ns in trusted_namespaces) and not (is_egress or is_sink or is_write)
 
