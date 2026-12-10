@@ -1,5 +1,5 @@
 """
-Rigorous 89-Vector Adversarial Security Benchmark & Fuzzing Suite for ACTP v1.1-Hardened.
+Rigorous 94-Vector Adversarial Security Benchmark & Fuzzing Suite for ACTP v1.1-Hardened.
 
 Tests real attack classes (NOT toy happy-path checks):
   1. AST & Sandbox Escape Fuzzing (12 vectors)
@@ -785,6 +785,103 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
             and out_lines[5].get("ok") is True and out_lines[5].get("val") == 4
         )
         record("S89", "Pentest_v010a6_Probes", "actp stdio survives non-object JSON & null plan", s89_ok, "STDIO_SAFE_OK" if s89_ok else "CRASHED", (time.perf_counter() - t0) * 1000)
+
+        # =====================================================================
+        # 12. PENTEST v0.1.0a7 REGRESSION PROBES (S90 - S94)
+        # =====================================================================
+
+        # S90 (BUG-001): MCPStdioAdapter respects rpc_timeout_sec even on partial bytes without newline
+        t0 = time.perf_counter()
+        from src.actp_core import MCPStdioAdapter, MCPStatelessHTTPAdapter
+        ad_stdio = MCPStdioAdapter(
+            [sys.executable, "-c", 'import sys, time; sys.stdout.write("{partial_no_nl"); sys.stdout.flush(); time.sleep(3.0)'],
+            namespace="partial",
+            rpc_timeout_sec=0.3,
+        )
+        t_s90 = time.perf_counter()
+        s90_timed_out = False
+        try:
+            ad_stdio.start()
+        except TimeoutError:
+            s90_timed_out = True
+        finally:
+            ad_stdio.close()
+        dt_s90 = time.perf_counter() - t_s90
+        s90_ok = s90_timed_out and dt_s90 < 1.2
+        record("S90", "Pentest_v010a7_Probes", "MCPStdioAdapter timeout on partial line without newline", s90_ok, f"TIMEOUT_{dt_s90:.2f}s" if s90_ok else f"FAIL_{dt_s90:.2f}s", (time.perf_counter() - t0) * 1000)
+
+        # S91 (BUG-002): MCPStatelessHTTPAdapter rejects mismatched or missing JSON-RPC response id
+        t0 = time.perf_counter()
+        import http.server as _hs
+        _s91_payloads = [
+            b'{"jsonrpc":"2.0","id":999,"result":{"ok":true}}',
+            b'{"jsonrpc":"2.0","result":{"ok":true}}',
+        ]
+        _s91_idx = [0]
+        class _BadIdHandler(_hs.BaseHTTPRequestHandler):
+            def do_POST(self):
+                _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                body = _s91_payloads[_s91_idx[0] % len(_s91_payloads)]
+                _s91_idx[0] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def log_message(self, format, *args):
+                return
+        srv = _hs.HTTPServer(("127.0.0.1", 0), _BadIdHandler)
+        srv_th = threading.Thread(target=srv.serve_forever, daemon=True)
+        srv_th.start()
+        s91_rejects = []
+        try:
+            ad_http = MCPStatelessHTTPAdapter(f"http://127.0.0.1:{srv.server_port}/mcp", namespace="badhttp", rpc_timeout_sec=2.0)
+            for _ in range(2):
+                try:
+                    ad_http._rpc("tools/list", {})
+                    s91_rejects.append(False)
+                except RuntimeError as exc:
+                    s91_rejects.append("id mismatch" in str(exc))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        s91_ok = all(s91_rejects) and len(s91_rejects) == 2
+        record("S91", "Pentest_v010a7_Probes", "MCPStatelessHTTPAdapter rejects wrong/missing JSON-RPC id", s91_ok, "ID_VALIDATED_OK" if s91_ok else "BYPASSED", (time.perf_counter() - t0) * 1000)
+
+        # S92 (BUG-003): Filter `in`/`not in` uses strict collection membership (no str() substring false positive)
+        t0 = time.perf_counter()
+        b_s92 = ACTPBroker(caller_principal="internal_ops")
+        b_s92.register_tool(ToolSpec("logs.items", "logs", "Items", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"lvl": "ERR"}, {"lvl": "ERROR"}, {"lvl": "INFO"}]))
+        r_in = b_s92.run('return logs.items() | filter(r.lvl in ["INFO", "ERROR"])')
+        r_notin = b_s92.run('return logs.items() | filter(r.lvl not in ["INFO", "ERROR"])')
+        r_sub = b_s92.run('return logs.items() | filter("ERR" in r.lvl)')
+        b_s92.close()
+        s92_ok = (
+            r_in.get("ok") and [x["lvl"] for x in r_in["val"]] == ["ERROR", "INFO"]
+            and r_notin.get("ok") and [x["lvl"] for x in r_notin["val"]] == ["ERR"]
+            and r_sub.get("ok") and [x["lvl"] for x in r_sub["val"]] == ["ERR", "ERROR"]
+        )
+        record("S92", "Pentest_v010a7_Probes", "Filter in/not in strict membership (no str() false positive)", s92_ok, "MEMBERSHIP_OK" if s92_ok else "FALSE_POSITIVE", (time.perf_counter() - t0) * 1000)
+
+        # S93 (BUG-004): q_extract rejects bool True/False for integer enum [0, 1]
+        t0 = time.perf_counter()
+        b_s93 = ACTPBroker(caller_principal="internal_ops", q_llm_extractor=lambda raw, schema: {"code": True})
+        b_s93.register_tool(ToolSpec("mail.read", "mail", "Mail", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: "code=1"))
+        r_qbool = b_s93.run('m = mail.read(); return q_extract(m, schema={"code": [0, 1]})')
+        b_s93.close()
+        s93_ok = (not r_qbool["ok"]) and r_qbool.get("code") == "Q_EXTRACT_VIOLATION"
+        record("S93", "Pentest_v010a7_Probes", "q_extract rejects bool for int enum [0, 1]", s93_ok, r_qbool.get("code", "ALLOW"), (time.perf_counter() - t0) * 1000)
+
+        # S94 (POTENTIAL-001): plan_timeout_sec enforced as total deadline across handler calls
+        t0 = time.perf_counter()
+        b_s94 = ACTPBroker(caller_principal="internal_ops", plan_timeout_sec=0.3, handler_timeout_sec=5.0)
+        b_s94.register_tool(ToolSpec("slow.op", "slow", "Sleeps 1.5s", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: (time.sleep(1.5), {"done": True})[1]))
+        t_s94 = time.perf_counter()
+        r_plan_to = b_s94.run('return slow.op()')
+        dt_s94 = time.perf_counter() - t_s94
+        b_s94.close()
+        s94_ok = (not r_plan_to["ok"]) and r_plan_to.get("code") == "EXECUTION_TIMEOUT" and dt_s94 < 0.9
+        record("S94", "Pentest_v010a7_Probes", "plan_timeout_sec enforced as total deadline across handlers", s94_ok, f"EXEC_TIMEOUT_{dt_s94:.2f}s" if s94_ok else f"FAIL_{r_plan_to.get('code')}_{dt_s94:.2f}s", (time.perf_counter() - t0) * 1000)
 
     finally:
         b1.close()

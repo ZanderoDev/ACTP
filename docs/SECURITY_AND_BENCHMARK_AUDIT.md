@@ -2,10 +2,10 @@
 
 Seluruh angka dalam laporan ini berasal langsung dari eksekusi `python3 -W error::SyntaxWarning benchmarks/run_all.py` dan tersimpan mentah di folder `results/`.
 
-## 1. Hasil Probe Keamanan Adversarial (89 Vektor)
+## 1. Hasil Probe Keamanan Adversarial (94 Vektor)
 
-Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **89/89 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus** (Python 3.10+).
-*(Catatan: 89/89 berarti seluruh 89 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
+Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **94/94 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus** (Python 3.10+).
+*(Catatan: 94/94 berarti seluruh 94 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
 
 | Kategori Serangan | Jumlah Vektor | Diblokir | Cakupan Utama |
 |---|---:|---:|---|
@@ -21,6 +21,7 @@ Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **89/
 | `Reviewer_Exploit_Probes` | 14 | 14/14 | `(a?){28}a{28}`, `a*a*b`, `\w*\d{16}x`, anggaran karakter regex kumulatif, *terminal readers*, *parallel idempotency*, Saga saat `OBJECT_TOO_LARGE`, batas keras RAM *pinned*, *SQLite restart recovery*, *multi-arg approval*, `q_extract` 12-bit int, `max_rows` pada `return` langsung, `additionalProperties: false`, & AutoGate/MCP HTTP *fail-closed* |
 | `External_Audit_Probes` | 10 | 10/10 | Zero-`numpy` pure-Python `ACTPSGIEIndex`, propagasi label argumen pipe (`slice`/`select`/`sort`/`join on=`/`lines`), redaksi saluran error, redaksi `meta.cols`/`meta.keys` objek `UNTRUSTED`, `HANDLER_TIMEOUT` non-blocking, validasi kriptografis `approval_token` di preflight (`side_effects=0`), `AutoGate` `camelCase`/`purge`/`transfer`, validasi output live Q-LLM, isolasi error `compensate()` Saga, & schema validator (`number`/`pattern`/`maxItems`/`bool`-vs-`int`) |
 | `Pentest_v010a6_Probes` | 4 | 4/4 | Validasi aritas semua operator pipe di preflight (`side_effects=0`), immutability + verifikasi CID CAS jalur RAM, penolakan null byte (`\x00`) di Python 3.10+, & ketahanan `actp stdio` terhadap JSON non-objek / `{"plan": null}` |
+| `Pentest_v010a7_Probes` | 5 | 5/5 | Timeout `MCPStdioAdapter` pada byte parsial tanpa newline (`os.read` + buffer), validasi `id` JSON-RPC di `MCPStatelessHTTPAdapter`, membership ketat `in`/`not in` tanpa false positive `str()`, penolakan `bool` pada enum integer di `q_extract`, & penegakan `plan_timeout_sec` sebagai deadline total lintas handler |
 
 ## 2. Simulated-Baseline Head-to-Head Benchmarks
 
