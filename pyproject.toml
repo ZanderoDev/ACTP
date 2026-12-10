@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0", "packaging>=24.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "actp"
-version = "0.1.0a5"
+version = "0.1.0a6"
 description = "Research prototype: Algebraic Capability Transport Protocol — total-functional tool broker with 3-tier dual-lattice IFC for LLM agents."
 readme = "README_PYPI.md"
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 authors = [
     { name = "M. Ilham Mufid" },
@@ -16,7 +17,6 @@ keywords = ["llm", "agents", "mcp", "security", "information-flow-control", "too
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

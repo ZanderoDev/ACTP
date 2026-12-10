@@ -1,9 +1,9 @@
 """
 ACTP Extensions:
   1. FuelBoundedAlgebraicVM (`branch` + `converge`) — Separate extension for bounded iteration with PC-taint
-  2. ACTP-SGIE (`ACTPSGIEIndex`) — IDF-Weighted Schema-Graph Intent-Anchor RRF Discovery
-  3. Conflict-Safe Two-Stage `tiered_q_extract(raw_text, schema, q_llm_fn=None)` — Supports real Q-LLM callback!
-  4. ACTP-AutoGate (`autogate_infer_policy`) — Fail-Closed Heuristic Classifier (unknown tools default UNTRUSTED!)
+  2. ACTP-SGIE (`ACTPSGIEIndex`) — Pure-Python IDF-Weighted Schema-Graph Intent-Anchor RRF Discovery (zero numpy)
+  3. Conflict-Safe Two-Stage `tiered_q_extract(raw_text, schema, q_llm_fn=None)` — Supports real Q-LLM callback with strict schema validation
+  4. ACTP-AutoGate (`autogate_infer_policy`) — Fail-Closed Heuristic Classifier with camelCase/PascalCase splitting
 """
 
 from __future__ import annotations
@@ -14,8 +14,6 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
-
-import numpy as np
 
 from .actp_core import (
     ACTPError,
@@ -41,13 +39,27 @@ def canonicalize_text(text: str) -> str:
     return cleaned.translate(_HOMOGLYPH_MAP)
 
 
+def _split_camel_case(text: str) -> str:
+    """Split camelCase and PascalCase identifiers into space-separated words."""
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    return re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", s)
+
+
 def _words(text: str) -> List[str]:
-    return [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", canonicalize_text(text))]
+    return [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", _split_camel_case(canonicalize_text(text)))]
 
 
 def _trigrams(text: str) -> Set[str]:
     s = f"  {text.lower()}  "
     return {s[i:i + 3] for i in range(max(0, len(s) - 2))}
+
+
+def _vec_norm(vec: List[float]) -> float:
+    return math.sqrt(sum(v * v for v in vec))
+
+
+def _dot(a: List[float], b: List[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))
 
 
 # =============================================================================
@@ -160,7 +172,7 @@ class ACTPSGIEIndex:
                 f"{k} {v.get('description', '')} {' '.join(map(str, v.get('enum', [])))}"
                 for k, v in props.items()
             )
-            full = f"{s.name} {s.namespace} {s.summary} {schema_txt}".lower()
+            full = f"{s.name} {s.namespace} {s.summary} {schema_txt}"
             self.doc_tokens.append(_words(full))
             self.doc_trigrams.append(_trigrams(f"{s.name} {s.summary}"))
 
@@ -170,11 +182,12 @@ class ACTPSGIEIndex:
             for t in set(toks):
                 self.df[t] = self.df.get(t, 0) + 1
 
-        doc_vecs = [self._anchor_vec(toks, use_idf=True) for toks in self.doc_tokens]
-        self.anchor_mat = np.vstack(doc_vecs) if doc_vecs else np.zeros((0, len(self.anchor_names)), dtype=np.float32)
+        self.anchor_mat: List[List[float]] = [
+            self._anchor_vec(toks, use_idf=True) for toks in self.doc_tokens
+        ]
 
-    def _anchor_vec(self, toks: List[str], use_idf: bool = False) -> np.ndarray:
-        vec = np.zeros(len(self.anchor_names), dtype=np.float32)
+    def _anchor_vec(self, toks: List[str], use_idf: bool = False) -> List[float]:
+        vec = [0.0] * len(self.anchor_names)
         tok_set = set(toks)
         for idx, aname in enumerate(self.anchor_names):
             hits = tok_set & _CONCEPT_ANCHORS[aname]
@@ -185,8 +198,9 @@ class ACTPSGIEIndex:
                 else:
                     vec[idx] = float(len(hits))
         if not use_idf:
-            norm = float(np.linalg.norm(vec))
-            return vec / norm if norm > 1e-9 else vec
+            norm = _vec_norm(vec)
+            if norm > 1e-9:
+                return [v / norm for v in vec]
         return vec
 
     def search(self, query: str, k: int = 5) -> List[str]:
@@ -212,7 +226,10 @@ class ACTPSGIEIndex:
             [(len(q_tri & d_tri) / max(1, len(q_tri | d_tri)), i) for i, d_tri in enumerate(self.doc_trigrams)],
             key=lambda x: (-x[0], x[1]),
         )
-        anc_sims = self.anchor_mat @ q_anc if float(np.linalg.norm(q_anc)) > 0 else np.zeros(self.N)
+        if _vec_norm(q_anc) > 0.0:
+            anc_sims = [_dot(row, q_anc) for row in self.anchor_mat]
+        else:
+            anc_sims = [0.0] * self.N
         anc_scores = sorted([(float(anc_sims[i]), i) for i in range(self.N)], key=lambda x: (-x[0], x[1]))
 
         rrf: Dict[int, float] = {i: 0.0 for i in range(self.N)}
@@ -234,6 +251,24 @@ class ACTPSGIEIndex:
 # 3. CONFLICT-SAFE TWO-STAGE TIERED q_extract (UNIFIED WITH REAL q_llm_fn!)
 # =============================================================================
 
+def _validate_q_value(fld: str, dom: Any, val: Any) -> Any:
+    """Strictly validate an extracted Q-LLM value against its finite-domain schema."""
+    if isinstance(dom, list):
+        for opt in dom:
+            if val == opt and (type(val) is bool) == (type(opt) is bool):
+                return opt
+        raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{fld}' outside allowed enum domain {dom}.")
+    if dom == "bool":
+        if not isinstance(val, bool):
+            raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{fld}' requires bool.")
+        return val
+    if dom == "int":
+        if not (isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 4095):
+            raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{fld}' requires 12-bit int (0..4095).")
+        return val
+    raise ACTPError("Q_EXTRACT_VIOLATION", f"Unsupported schema domain for field '{fld}'.")
+
+
 def tiered_q_extract(
     raw_text: str,
     schema: Dict[str, Any],
@@ -243,8 +278,9 @@ def tiered_q_extract(
     Unified Two-Stage Tiered Extractor:
       Stage 1 (Conflict-Safe Zero-Token Sieve): accepts JSON or unanimous key=value ONLY if
         no competing enum value appears anywhere in the document (Cross-Document Enum-Conflict Guard).
-      Stage 2 (Minimal-Window Slicer): slices top-3 relevant non-injection sentences and calls
-        `q_llm_fn(window, schema)` if provided (real Q-LLM), else deterministic offline fallback.
+      Stage 2 (Minimal-Window Slicer): slices top-4 relevant non-injection sentences and calls
+        `q_llm_fn(window, schema)` if provided (real Q-LLM, strictly schema-validated), else
+        deterministic offline fallback.
     """
     raw_text = canonicalize_text(raw_text)
     extracted: Dict[str, Any] = {}
@@ -260,7 +296,7 @@ def tiered_q_extract(
         val = None
         if isinstance(parsed_json, dict) and fld in parsed_json:
             cand = parsed_json[fld]
-            if isinstance(dom, list) and cand in dom:
+            if isinstance(dom, list) and any(cand == opt and (type(cand) is bool) == (type(opt) is bool) for opt in dom):
                 val = cand
             elif dom == "bool" and isinstance(cand, bool):
                 val = cand
@@ -342,8 +378,12 @@ def tiered_q_extract(
     if q_llm_fn is not None:
         sub_schema = {fld: schema[fld] for fld in ambiguous_fields}
         llm_out, real_toks = q_llm_fn(window, sub_schema)
+        if not isinstance(llm_out, dict):
+            raise ACTPError("Q_EXTRACT_VIOLATION", "Live Q-LLM must return a dict matching schema.")
         for fld in ambiguous_fields:
-            extracted[fld] = llm_out.get(fld)
+            if fld not in llm_out:
+                raise ACTPError("Q_EXTRACT_VIOLATION", f"Live Q-LLM omitted required field '{fld}'.")
+            extracted[fld] = _validate_q_value(fld, schema[fld], llm_out[fld])
         return extracted, {"stage": "stage2_live_qllm", "q_llm_tokens": real_toks, "conflict_detected": True}
 
     q_tokens = estimate_tokens(window) + estimate_tokens(schema) + 40
@@ -364,14 +404,30 @@ def tiered_q_extract(
 # 4. ACTP-AUTOGATE: FAIL-CLOSED CAPABILITY CLASSIFIER FOR UNANNOTATED MCP TOOLS
 # =============================================================================
 
-_EGRESS_HINTS = {"url", "uri", "http", "https", "webhook", "fetch", "post", "send", "email", "mail", "slack", "tweet", "upload", "ping", "curl", "request", "endpoint", "callback"}
-_SINK_HINTS = {"exec", "shell", "bash", "cmd", "command", "run", "eval", "delete", "drop", "rm", "destroy", "write", "chmod", "chown", "deploy", "restart", "kill", "sql", "script", "hook"}
-_SECRET_HINTS = {"secret", "token", "key", "password", "passwd", "credential", "credentials", "ssn", "private", "vault", "salary", "pii", "auth", "cookie", "bearer", "env"}
+_EGRESS_HINTS = {
+    "url", "uri", "http", "https", "webhook", "fetch", "post", "send", "email", "mail",
+    "slack", "tweet", "upload", "ping", "curl", "request", "endpoint", "callback",
+    "forward", "export", "share", "publish", "broadcast", "notify", "sms", "message",
+    "dm", "socket", "connect", "push",
+}
+_SINK_HINTS = {
+    "exec", "shell", "bash", "cmd", "command", "run", "eval", "delete", "drop", "rm",
+    "destroy", "write", "chmod", "chown", "deploy", "restart", "kill", "sql", "script",
+    "hook", "purge", "transfer", "wire", "withdraw", "pay", "charge", "refund", "grant",
+    "revoke", "overwrite", "truncate", "wipe", "remove", "erase", "sudo", "shutdown",
+    "reboot", "terminate", "reset",
+}
+_SECRET_HINTS = {
+    "secret", "token", "key", "password", "passwd", "credential", "credentials", "ssn",
+    "private", "vault", "salary", "pii", "auth", "cookie", "bearer", "env", "jwt",
+    "oauth", "ssh", "otp", "apikey", "bank",
+}
 
 
 def autogate_infer_policy(raw_mcp_tool: Dict[str, Any], trusted_namespaces: Optional[Set[str]] = None) -> Dict[str, Any]:
     """
     Fail-closed capability classifier for unannotated legacy MCP tools:
+      - Splits camelCase/PascalCase and snake_case tokens before matching.
       - Unrecognized tools ALWAYS default to `output_integrity=UNTRUSTED` and `egress_principal=EXTERNAL_UNVERIFIED`
         unless their namespace is explicitly listed in `trusted_namespaces`!
       - Never relies solely on allow-by-default heuristics.
