@@ -1,5 +1,5 @@
 """
-Rigorous 85-Vector Adversarial Security Benchmark & Fuzzing Suite for ACTP v1.1-Hardened.
+Rigorous 89-Vector Adversarial Security Benchmark & Fuzzing Suite for ACTP v1.1-Hardened.
 
 Tests real attack classes (NOT toy happy-path checks):
   1. AST & Sandbox Escape Fuzzing (12 vectors)
@@ -716,6 +716,75 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
                 s85_checks.append(exc.code == "SCHEMA_VIOLATION")
         s85_ok = all(s85_checks)
         record("S85", "External_Audit_Probes", "Schema validator enforces bool/enum, number, pattern, maxItems", s85_ok, "SCHEMA_COMPLETE_OK" if s85_ok else "GAP", (time.perf_counter() - t0) * 1000)
+
+        # =====================================================================
+        # 11. PENTEST v0.1.0a6 REGRESSION PROBES (S86 - S89)
+        # =====================================================================
+
+        # S86: Preflight rejects malformed pipe arity/keywords BEFORE any write executes (side_effects == 0)
+        t0 = time.perf_counter()
+        w_cnt = [0]
+        b_s86 = ACTPBroker(caller_principal="internal_ops")
+        b_s86.register_tool(ToolSpec("ledger.write", "ledger", "Write", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.LOW_WRITE, lambda a: (w_cnt.__setitem__(0, w_cnt[0] + 1), {"ok": True})[1]))
+        b_s86.register_tool(ToolSpec("logs.query", "logs", "Query", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"a": 1}]))
+        bad_pipe_plans = [
+            "w = ledger.write(); t = logs.query(); return t | sort()",
+            "w = ledger.write(); t = logs.query(); return t | slice()",
+            "w = ledger.write(); t = logs.query(); return t | lines()",
+            "w = ledger.write(); t = logs.query(); return t | select()",
+            "w = ledger.write(); t = logs.query(); return t | group_count()",
+            "w = ledger.write(); t = logs.query(); return t | count(1)",
+            "w = ledger.write(); t = logs.query(); return t | join(t)",
+        ]
+        s86_res = [b_s86.run(p) for p in bad_pipe_plans]
+        b_s86.close()
+        s86_ok = (w_cnt[0] == 0) and all((not r["ok"]) and r.get("stage") == "preflight" and r.get("side_effects") == 0 for r in s86_res)
+        record("S86", "Pentest_v010a6_Probes", "Preflight rejects malformed pipe arity with side_effects=0", s86_ok, "PREFLIGHT_ARITY_OK" if s86_ok else f"LEAKED_WRITES={w_cnt[0]}", (time.perf_counter() - t0) * 1000)
+
+        # S87: CAS RAM path is immutable (mutating shared list or returned value cannot corrupt deduped CAS entry)
+        t0 = time.perf_counter()
+        shared_list = [{"status": "pending"}]
+        b_s87 = ACTPBroker(caller_principal="internal_ops")
+        b_s87.register_tool(ToolSpec("state.get", "state", "Get shared", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: shared_list))
+        r_first = b_s87.run("return state.get()")
+        shared_list[0]["status"] = "HACKED"
+        if isinstance(r_first.get("val"), list) and r_first["val"]:
+            r_first["val"][0]["status"] = "HACKED_RETURN"
+        cap_h = r_first.get("cap")
+        r_again = b_s87.run(f'return cap("{cap_h}")')
+        b_s87.close()
+        s87_ok = r_again.get("ok") and r_again.get("val") == [{"status": "pending"}]
+        record("S87", "Pentest_v010a6_Probes", "CAS RAM path immutability & CID verification", s87_ok, "CAS_RAM_IMMUTABLE" if s87_ok else f"MUTATED:{r_again.get('val')}", (time.perf_counter() - t0) * 1000)
+
+        # S88: Null-byte plan rejected cleanly in preflight (Python 3.10 ValueError safety)
+        t0 = time.perf_counter()
+        b_s88 = ACTPBroker(caller_principal="internal_ops")
+        r_null = b_s88.run("return 1\x00")
+        b_s88.close()
+        s88_ok = (not r_null["ok"]) and r_null.get("stage") == "preflight" and r_null.get("code") == "COMPILE_ERROR"
+        record("S88", "Pentest_v010a6_Probes", "Null-byte plan rejected cleanly in preflight (Py 3.10+)", s88_ok, r_null.get("code", "ALLOW"), (time.perf_counter() - t0) * 1000)
+
+        # S89: actp stdio CLI survives non-object JSON and {"plan": null} without crashing
+        t0 = time.perf_counter()
+        import io as _io, contextlib as _ctx
+        from src.cli import main as _cli_main
+        fake_in = _io.StringIO('[1,2]\n5\n"text"\nnull\n{"plan": null}\n{"plan": "return logs.query() | count()"}\n')
+        fake_out = _io.StringIO()
+        orig_stdin = sys.stdin
+        try:
+            sys.stdin = fake_in
+            with _ctx.redirect_stdout(fake_out):
+                rc_cli = _cli_main(["stdio"])
+        finally:
+            sys.stdin = orig_stdin
+        out_lines = [json.loads(ln) for ln in fake_out.getvalue().splitlines() if ln.strip()]
+        s89_ok = (
+            rc_cli == 0
+            and len(out_lines) == 6
+            and all((not x["ok"] and x.get("code") == "INVALID_REQUEST") for x in out_lines[:5])
+            and out_lines[5].get("ok") is True and out_lines[5].get("val") == 4
+        )
+        record("S89", "Pentest_v010a6_Probes", "actp stdio survives non-object JSON & null plan", s89_ok, "STDIO_SAFE_OK" if s89_ok else "CRASHED", (time.perf_counter() - t0) * 1000)
 
     finally:
         b1.close()

@@ -65,7 +65,14 @@ def main(argv: List[str] | None = None) -> int:
                 except json.JSONDecodeError as exc:
                     print(json.dumps({"ok": False, "code": "INVALID_JSON", "error": str(exc)}), flush=True)
                     continue
-                res = broker.run(str(req.get("plan", "")))
+                if not isinstance(req, dict):
+                    print(json.dumps({"ok": False, "code": "INVALID_REQUEST", "error": "Expected a JSON object with string 'plan' field."}), flush=True)
+                    continue
+                plan_val = req.get("plan")
+                if not isinstance(plan_val, str):
+                    print(json.dumps({"ok": False, "code": "INVALID_REQUEST", "error": "Field 'plan' must be a string."}), flush=True)
+                    continue
+                res = broker.run(plan_val)
                 print(json.dumps(res, ensure_ascii=False), flush=True)
         return 0
 
