@@ -36,6 +36,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import warnings
 from collections import OrderedDict
@@ -85,6 +86,22 @@ class IntegrityLevel(IntEnum):
 
 
 
+def _total_sort_key(v: Any) -> Tuple[int, Any]:
+    """Deterministic total-order sort key across heterogeneous JSON types (never raises TypeError)."""
+    if v is None:
+        return (4, "")
+    if isinstance(v, bool):
+        return (0, int(v))
+    if isinstance(v, (int, float)):
+        fv = float(v)
+        if math.isnan(fv):
+            return (3, "nan")
+        return (1, fv)
+    if isinstance(v, str):
+        return (2, v)
+    return (3, json.dumps(v, sort_keys=True, default=str))
+
+
 class IndexedView:
     """Zero-copy selection vector view over a tabular list of dicts using compact 32-bit indices (array('I'))."""
     __slots__ = ("parent_cid", "base", "indices")
@@ -109,7 +126,7 @@ class IndexedView:
         base = self.base
         ordered = sorted(
             self.indices,
-            key=lambda i: (base[i].get(field) is None, base[i].get(field, "") if isinstance(base[i], dict) else ""),
+            key=lambda i: _total_sort_key(base[i].get(field) if isinstance(base[i], dict) else base[i]),
             reverse=descending,
         )
         return IndexedView(self.parent_cid, base, _uint32_array("I", ordered))
@@ -326,7 +343,10 @@ class CASHeap:
             return list(self._entries.keys())
 
     def _serialize(self, value: Any) -> bytes:
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        try:
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False).encode("utf-8")
+        except (ValueError, TypeError) as exc:
+            raise ACTPError("SERIALIZATION_ERROR", f"CAS value is not valid RFC 8259 JSON: {exc}") from exc
 
     def _sign_cid(self, cid: str) -> str:
         msg = f"{self.session_id}:{cid}".encode("utf-8")
@@ -476,18 +496,24 @@ class CASHeap:
             return self._entries[handle]
 
     def read_value(self, handle: str) -> Any:
-        entry = self.get_entry(handle)
-        if entry.in_ram:
-            raw = entry.data if isinstance(entry.data, bytes) else self._serialize(entry.data)
-        else:
-            assert entry.spill_path is not None
-            if self._backend is not None and entry.spill_path.startswith("sqlite://"):
-                raw = self._backend.get_bytes(self.session_id, entry.cid)
+        self._verify_handle(handle)
+        with self._lock:
+            if handle not in self._entries:
+                raise ACTPError("UNKNOWN_HANDLE", f"Capability handle '{handle}' not found in session heap.")
+            entry = self._entries[handle]
+            expected_cid = entry.cid
+            label_canon = entry.label.canonical()
+            if entry.in_ram:
+                raw = entry.data if isinstance(entry.data, bytes) else self._serialize(entry.data)
             else:
-                with open(entry.spill_path, "rb") as f:
-                    raw = f.read()
-        actual_cid = hashlib.sha256(raw + b"||" + entry.label.canonical().encode("utf-8")).hexdigest()[:32]
-        if not hmac.compare_digest(actual_cid, entry.cid):
+                assert entry.spill_path is not None
+                if self._backend is not None and entry.spill_path.startswith("sqlite://"):
+                    raw = self._backend.get_bytes(self.session_id, expected_cid)
+                else:
+                    with open(entry.spill_path, "rb") as f:
+                        raw = f.read()
+        actual_cid = hashlib.sha256(raw + b"||" + label_canon.encode("utf-8")).hexdigest()[:32]
+        if not hmac.compare_digest(actual_cid, expected_cid):
             raise ACTPError("CAS_TAMPER_DETECTED", f"CAS payload hash mismatch for handle '{handle}'.")
         return json.loads(raw.decode("utf-8"))
 
@@ -1233,9 +1259,9 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
         rhs = _val(pred.comparators[0])
         op = pred.ops[0]
         if isinstance(op, ast.Eq):
-            return lhs == rhs
+            return lhs == rhs and (type(lhs) is bool) == (type(rhs) is bool)
         if isinstance(op, ast.NotEq):
-            return lhs != rhs
+            return lhs != rhs or (type(lhs) is bool) != (type(rhs) is bool)
         if isinstance(op, (ast.In, ast.NotIn)):
             if isinstance(rhs, str):
                 contained = isinstance(lhs, str) and (lhs in rhs)
@@ -1604,6 +1630,9 @@ class MCPStatelessHTTPAdapter:
         rpc_timeout_sec: float = 5.0,
         max_response_bytes: int = 10 * 1024 * 1024,
     ):
+        parsed = urllib.parse.urlparse(endpoint_url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"MCPStatelessHTTPAdapter requires an http(s) endpoint URL with host, got '{endpoint_url}'.")
         self.endpoint_url = endpoint_url
         self.namespace = namespace
         self.default_integrity = default_integrity
@@ -2229,6 +2258,12 @@ class ACTPBroker:
                         raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Implicit PC taint blocked '{tool_name}' (egress='{spec.egress_principal}').")
                     if spec.risk_level == RiskLevel.HIGH_SINK and cur_pc.integrity > IntegrityLevel.TRUSTED and not has_valid_appr:
                         raise ACTPError("IFC_INTEGRITY_BLOCK", f"Untrusted PC taint blocked high-risk sink '{tool_name}'.")
+                    if spec.risk_level == RiskLevel.HIGH_SINK and self.control_plane_taint >= IntegrityLevel.UNTRUSTED and not has_valid_appr:
+                        taint_src = self.taint_audit[-1] if self.taint_audit else "untrusted_session"
+                        raise ACTPError(
+                            "IFC_CONTROL_PLANE_BLOCK",
+                            f"Pre-flight blocked high-risk sink '{tool_name}' because control plane is tainted ({taint_src}).",
+                        )
                     tool_out = CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")
                     return CapabilityLabel.combine([tool_out] + arg_labels + [cur_pc], tool_name)
             return CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "unknown")
@@ -2376,6 +2411,8 @@ class ACTPBroker:
                         raise ACTPError("PIPE_ERROR", "select requires table/object")
                     return res, CapabilityLabel.combine(arg_lbs, "select"), None
                 if op == "sort":
+                    if not isinstance(data, list):
+                        raise ACTPError("PIPE_ERROR", f"sort() requires a list, got {type(data).__name__}.")
                     fld_v, fld_lb, _ = _eval_node(node.right.args[0])
                     fld = str(fld_v)
                     arg_lbs = [lb, fld_lb]
@@ -2385,11 +2422,14 @@ class ACTPBroker:
                         arg_lbs.append(kv_lb)
                         if kw.arg == "desc":
                             desc = bool(kv_v)
-                    def _safe_key(r: Any) -> Tuple[int, Any]:
-                        v = r.get(fld) if isinstance(r, dict) else r
-                        return (1, "") if v is None else (0, v)
-                    return sorted(data, key=_safe_key, reverse=desc), CapabilityLabel.combine(arg_lbs, "sort"), None
+                    return sorted(
+                        data,
+                        key=lambda r: _total_sort_key(r.get(fld) if isinstance(r, dict) else r),
+                        reverse=desc,
+                    ), CapabilityLabel.combine(arg_lbs, "sort"), None
                 if op == "group_count":
+                    if not isinstance(data, list):
+                        raise ACTPError("PIPE_ERROR", f"group_count() requires a list, got {type(data).__name__}.")
                     fld_v, fld_lb, _ = _eval_node(node.right.args[0])
                     fld = str(fld_v)
                     counts: Dict[str, int] = {}
@@ -2400,7 +2440,11 @@ class ACTPBroker:
                         counts[k] = counts.get(k, 0) + 1
                     return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True)), CapabilityLabel.combine([lb, fld_lb], "group_count"), None
                 if op == "join":
+                    if not isinstance(data, list):
+                        raise ACTPError("PIPE_ERROR", f"join() left input requires a list, got {type(data).__name__}.")
                     other_data, other_lb, _ = _eval_node(node.right.args[0])
+                    if not isinstance(other_data, list):
+                        raise ACTPError("PIPE_ERROR", f"join() right input requires a list, got {type(other_data).__name__}.")
                     self._check_row_budget(other_data, "join_rhs")
                     on_v, on_lb, _ = _eval_node([kw.value for kw in node.right.keywords if kw.arg == "on"][0])
                     on_key = str(on_v)
@@ -2421,6 +2465,8 @@ class ACTPBroker:
                                     raise ACTPError("BUDGET_EXCEEDED", f"join() exceeded J_max={self.max_join_rows} rows.")
                     return joined, CapabilityLabel.combine([lb, other_lb, on_lb], "join"), None
                 if op == "slice":
+                    if not isinstance(data, (list, str)):
+                        raise ACTPError("PIPE_ERROR", f"slice() requires a list or string, got {type(data).__name__}.")
                     s_v, s_lb, _ = _eval_node(node.right.args[0])
                     arg_lbs = [lb, s_lb]
                     if len(node.right.args) > 1:
@@ -2428,6 +2474,8 @@ class ACTPBroker:
                         arg_lbs.append(e_lb)
                     else:
                         e_v = None
+                    if isinstance(s_v, bool) or isinstance(e_v, bool):
+                        raise ACTPError("PIPE_ERROR", "slice() bounds must be integers, not bool.")
                     try:
                         start = int(s_v)
                         end = int(e_v) if e_v is not None else None
@@ -2442,6 +2490,8 @@ class ACTPBroker:
                         arg_lbs.append(e_lb)
                     else:
                         e_v = None
+                    if isinstance(s_v, bool) or isinstance(e_v, bool):
+                        raise ACTPError("PIPE_ERROR", "lines() bounds must be integers, not bool.")
                     try:
                         start = int(s_v)
                         end = int(e_v) if e_v is not None else None
@@ -2449,6 +2499,8 @@ class ACTPBroker:
                         raise ACTPError("PIPE_ERROR", "lines() bounds must be integers.") from exc
                     return "\n".join(str(data).splitlines()[start:end]), CapabilityLabel.combine(arg_lbs, "lines"), None
                 if op == "count":
+                    if not isinstance(data, (list, dict, str)):
+                        raise ACTPError("PIPE_ERROR", f"count() requires a list, dict, or string, got {type(data).__name__}.")
                     return (len(data.splitlines()) if isinstance(data, str) else len(data)), lb, None
                 raise ACTPError("PIPE_ERROR", f"Unknown pipe op '{op}'")
 
@@ -2547,9 +2599,10 @@ class ACTPBroker:
                             needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Blocked {lb.integrity.name} arg into '{tool_name}.{arg_k}' without valid approval.")
 
                     if spec.risk_level == RiskLevel.HIGH_SINK and self.control_plane_taint >= IntegrityLevel.UNTRUSTED:
+                        taint_src = self.taint_audit[-1] if self.taint_audit else "untrusted_session"
                         needs_approval_reason = (
                             "IFC_CONTROL_PLANE_BLOCK",
-                            f"Control plane tainted ({self.taint_audit[-1]}). High-risk sink '{tool_name}' requires single-use HMAC approval.",
+                            f"Control plane tainted ({taint_src}). High-risk sink '{tool_name}' requires single-use HMAC approval.",
                         )
 
                     if needs_approval_reason is not None:
@@ -2563,10 +2616,13 @@ class ACTPBroker:
                         idem_lock = self._get_idem_lock(idem_key)
                         with idem_lock:
                             now_ts = time.time()
-                            cached_pair = self._idempotency_journal.get(idem_key)
-                            if cached_pair is not None and now_ts <= cached_pair[1]:
-                                cached_entry = cached_pair[0]
-                                self._idempotency_journal.move_to_end(idem_key)
+                            cached_entry: Optional[CASEntry] = None
+                            with self._idem_guard_lock:
+                                cached_pair = self._idempotency_journal.get(idem_key)
+                                if cached_pair is not None and now_ts <= cached_pair[1]:
+                                    cached_entry = cached_pair[0]
+                                    self._idempotency_journal.move_to_end(idem_key)
+                            if cached_entry is not None:
                                 return self.heap.read_value(cached_entry.handle), cached_entry.label, cached_entry
                             res_val = self._call_handler_with_timeout(spec, resolved_args, deadline=deadline)
                             executed_writes.append((spec, resolved_args, res_val))
@@ -2576,9 +2632,10 @@ class ACTPBroker:
                                 tool_name,
                             )
                             entry = self.heap.put(res_val, label=out_lb, source=tool_name)
-                            self._idempotency_journal[idem_key] = (entry, now_ts + self.idempotency_ttl_sec)
-                            while len(self._idempotency_journal) > self.max_idempotency_entries:
-                                self._idempotency_journal.popitem(last=False)
+                            with self._idem_guard_lock:
+                                self._idempotency_journal[idem_key] = (entry, now_ts + self.idempotency_ttl_sec)
+                                while len(self._idempotency_journal) > self.max_idempotency_entries:
+                                    self._idempotency_journal.popitem(last=False)
                             return res_val, out_lb, entry
                     else:
                         res_val = self._call_handler_with_timeout(spec, resolved_args, deadline=deadline)

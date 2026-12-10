@@ -976,6 +976,185 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
             srv98.server_close()
         record("S98", "Pentest_v010a8_Probes", "MCP discover_tools blocks newly injected tool post-pinning", s98_ok, "RUG_PULL_BLOCKED" if s98_ok else "INJECTED", (time.perf_counter() - t0) * 1000)
 
+        # =========================================================================
+        # CATEGORY 15: Autonomous 5-Tier Deep Audit Regression Probes (S99-S104)
+        # =========================================================================
+        # S99 (AUDIT-BUG-01 + AUDIT-BUG-02): Mixed-type sort & IndexedView.sort_by + structured PIPE_ERROR on non-list inputs
+        t0 = time.perf_counter()
+        from src.actp_core import IndexedView
+        b99 = ACTPBroker(caller_principal="agent")
+        b99.register_tool(ToolSpec(
+            name="mix.rows", namespace="mix", summary="Mixed types",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY,
+            handler=lambda _a: [{"v": 1}, {"v": "a"}, {"v": None}, {"v": True}],
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        b99.register_tool(ToolSpec(
+            name="mix.num", namespace="mix", summary="Return int",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY,
+            handler=lambda _a: 42,
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        r99_sort = b99.run('x = mix.rows(); return x | sort("v")')
+        iv99 = IndexedView("cid99", [{"v": 1}, {"v": "a"}, {"v": None}, {"v": True}]).sort_by("v").materialize()
+        r99_err_sort = b99.run('x = mix.num(); return x | sort("v")')
+        r99_err_gc = b99.run('x = mix.num(); return x | group_count("v")')
+        r99_err_sl = b99.run('x = mix.num(); return x | slice(0, 1)')
+        r99_err_cnt = b99.run('x = mix.num(); return x | count()')
+        r99_err_jn = b99.run('x = mix.num(); y = mix.rows(); return x | join(y, on="v")')
+        b99.close()
+        s99_ok = (
+            r99_sort["ok"]
+            and len(iv99) == 4
+            and all(
+                (not r["ok"]) and r.get("code") == "PIPE_ERROR"
+                for r in (r99_err_sort, r99_err_gc, r99_err_sl, r99_err_cnt, r99_err_jn)
+            )
+        )
+        record("S99", "Autonomous_Deep_Audit_Probes", "Total-order mixed-type sort & structured PIPE_ERROR on wrong pipe input types", s99_ok, "PIPE_SAFE" if s99_ok else "CRASHED", (time.perf_counter() - t0) * 1000)
+
+        # S100 (AUDIT-BUG-03 + AUDIT-BUG-07): Strict bool-vs-int equality in filter() & reject bool bounds in slice()/lines()
+        t0 = time.perf_counter()
+        b100 = ACTPBroker(caller_principal="agent")
+        b100.register_tool(ToolSpec(
+            name="tbl.get", namespace="tbl", summary="Rows with bool and int",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY,
+            handler=lambda _a: [{"v": 1}, {"v": True}, {"v": 0}, {"v": False}],
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        b100.register_tool(ToolSpec(
+            name="txt.get", namespace="txt", summary="Lines",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY,
+            handler=lambda _a: "a\nb\nc",
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        r100_eq = b100.run("x = tbl.get(); return x | filter(v == 1)")
+        r100_neq = b100.run("x = tbl.get(); return x | filter(v != 1)")
+        r100_sl = b100.run("x = tbl.get(); return x | slice(True, 2)")
+        r100_ln = b100.run("x = txt.get(); return x | lines(False, 1)")
+        eq_rows = b100.heap.read_value(r100_eq["cap"]) if r100_eq["ok"] else []
+        neq_rows = b100.heap.read_value(r100_neq["cap"]) if r100_neq["ok"] else []
+        b100.close()
+        s100_ok = (
+            eq_rows == [{"v": 1}]
+            and len(neq_rows) == 3
+            and (not r100_sl["ok"]) and r100_sl.get("code") == "PIPE_ERROR"
+            and (not r100_ln["ok"]) and r100_ln.get("code") == "PIPE_ERROR"
+        )
+        record("S100", "Autonomous_Deep_Audit_Probes", "Strict bool-vs-int filter equality & reject bool slice/lines bounds", s100_ok, "TYPE_STRICT" if s100_ok else "COERCED", (time.perf_counter() - t0) * 1000)
+
+        # S101 (AUDIT-BUG-04): CASHeap rejects NaN/Infinity per RFC 8259
+        t0 = time.perf_counter()
+        b101 = ACTPBroker(caller_principal="agent")
+        b101.register_tool(ToolSpec(
+            name="nan.emit", namespace="nan", summary="Emit NaN",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY,
+            handler=lambda _a: {"val": float("nan")},
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        b101.register_tool(ToolSpec(
+            name="inf.emit", namespace="inf", summary="Emit Inf",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY,
+            handler=lambda _a: {"val": float("inf")},
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        r101_nan = b101.run("return nan.emit()")
+        r101_inf = b101.run("return inf.emit()")
+        b101.close()
+        s101_ok = (
+            (not r101_nan["ok"]) and r101_nan.get("code") == "SERIALIZATION_ERROR"
+            and (not r101_inf["ok"]) and r101_inf.get("code") == "SERIALIZATION_ERROR"
+        )
+        record("S101", "Autonomous_Deep_Audit_Probes", "CASHeap rejects non-RFC-8259 NaN/Infinity floats", s101_ok, "SERIALIZATION_ERROR" if s101_ok else "ACCEPTED_NAN", (time.perf_counter() - t0) * 1000)
+
+        # S102 (AUDIT-BUG-05): MCPStatelessHTTPAdapter rejects file:// and non-http(s) URLs
+        t0 = time.perf_counter()
+        s102_bad = []
+        for bad_url in ("file:///etc/hosts", "ftp://example.com/mcp", "http:///missing-host", "javascript:alert(1)"):
+            try:
+                MCPStatelessHTTPAdapter(bad_url, namespace="ext")
+                s102_bad.append(False)
+            except ValueError:
+                s102_bad.append(True)
+        s102_ok = all(s102_bad)
+        record("S102", "Autonomous_Deep_Audit_Probes", "MCPStatelessHTTPAdapter rejects file:// and non-HTTP(S) URL schemes", s102_ok, "SCHEME_BLOCKED" if s102_ok else "SSRF_ALLOWED", (time.perf_counter() - t0) * 1000)
+
+        # S103 (AUDIT-BUG-06): Tainted control_plane_taint blocks HIGH_SINK in preflight before any LOW_WRITE runs
+        t0 = time.perf_counter()
+        b103 = ACTPBroker(caller_principal="agent")
+        s103_writes = [0]
+        b103.register_tool(ToolSpec(
+            name="web.fetch", namespace="web", summary="Untrusted web",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.READ_ONLY,
+            handler=lambda _a: "untrusted body",
+            output_integrity=IntegrityLevel.UNTRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        b103.register_tool(ToolSpec(
+            name="tickets.open", namespace="tickets", summary="Low write",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.LOW_WRITE,
+            handler=lambda _a: (s103_writes.__setitem__(0, s103_writes[0] + 1) or {"ok": True}),
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        b103.register_tool(ToolSpec(
+            name="bank.wire", namespace="bank", summary="High sink",
+            input_schema={"type": "object", "properties": {}},
+            risk_level=RiskLevel.HIGH_SINK,
+            handler=lambda _a: {"wired": True},
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        r103_taint = b103.run("return web.fetch()", allow_raw_untrusted_return=True)
+        r103_blk = b103.run("w = tickets.open(); return bank.wire()")
+        b103.close()
+        s103_ok = (
+            r103_taint["ok"]
+            and (not r103_blk["ok"])
+            and r103_blk.get("stage") == "preflight"
+            and r103_blk.get("code") == "IFC_CONTROL_PLANE_BLOCK"
+            and s103_writes[0] == 0
+        )
+        record("S103", "Autonomous_Deep_Audit_Probes", "Control-plane taint blocks HIGH_SINK in preflight with zero side effects", s103_ok, "PREFLIGHT_BLOCKED" if s103_ok else f"SIDE_EFFECTS={s103_writes[0]}", (time.perf_counter() - t0) * 1000)
+
+        # S104 (AUDIT-BUG-08 + AUDIT-BUG-09): Concurrent CASHeap spill/read & distinct-key idempotency journal stress
+        t0 = time.perf_counter()
+        b104 = ACTPBroker(caller_principal="agent", max_ram_bytes=2048)
+        b104.max_idempotency_entries = 16
+        b104.register_tool(ToolSpec(
+            name="kv.put", namespace="kv", summary="Write key",
+            input_schema={"type": "object", "properties": {"k": {"type": "string"}}},
+            risk_level=RiskLevel.LOW_WRITE,
+            handler=lambda a: {"k": a["k"], "pad": "x" * 600},
+            output_integrity=IntegrityLevel.TRUSTED, output_readers=PUBLIC_READERS,
+        ))
+        s104_errs = []
+        def _worker104(wid: int):
+            try:
+                for j in range(15):
+                    r = b104.run(f'return kv.put(k="w{wid}_{j}")')
+                    if not r["ok"]:
+                        s104_errs.append(r)
+                    else:
+                        v = b104.heap.read_value(r["cap"])
+                        if v.get("k") != f"w{wid}_{j}":
+                            s104_errs.append(("mismatch", wid, j))
+            except Exception as exc:
+                s104_errs.append(repr(exc))
+        threads104 = [threading.Thread(target=_worker104, args=(i,)) for i in range(6)]
+        for th in threads104:
+            th.start()
+        for th in threads104:
+            th.join()
+        b104.close()
+        s104_ok = len(s104_errs) == 0
+        record("S104", "Autonomous_Deep_Audit_Probes", "Concurrent CASHeap spill+read and idempotency journal stress (6x15)", s104_ok, "THREAD_SAFE" if s104_ok else f"ERRORS={len(s104_errs)}", (time.perf_counter() - t0) * 1000)
+
     finally:
         b1.close()
         b2.close()
