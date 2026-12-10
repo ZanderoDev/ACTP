@@ -391,7 +391,7 @@ class CASHeap:
                     entry = CASEntry(
                         handle=handle, cid=cid_hash, data_type=dtype, size_bytes=size,
                         label=label, source=source, created_at=time.time(),
-                        in_ram=True, data=value, spill_path=None, pinned=pin, metadata=meta,
+                        in_ram=True, data=raw, spill_path=None, pinned=pin, metadata=meta,
                     )
                     self._entries[handle] = entry
                     self._ram_used += size
@@ -437,7 +437,7 @@ class CASHeap:
     def _spill_to_disk(self, entry: CASEntry) -> None:
         if not entry.in_ram:
             return
-        raw = self._serialize(entry.data)
+        raw = entry.data if isinstance(entry.data, bytes) else self._serialize(entry.data)
         self._ensure_disk_budget(len(raw))
         if self._backend is not None:
             spill_path = self._backend.put_bytes(self.session_id, entry.cid, raw)
@@ -478,16 +478,17 @@ class CASHeap:
     def read_value(self, handle: str) -> Any:
         entry = self.get_entry(handle)
         if entry.in_ram:
-            return entry.data
-        assert entry.spill_path is not None
-        if self._backend is not None and entry.spill_path.startswith("sqlite://"):
-            raw = self._backend.get_bytes(self.session_id, entry.cid)
+            raw = entry.data if isinstance(entry.data, bytes) else self._serialize(entry.data)
         else:
-            with open(entry.spill_path, "rb") as f:
-                raw = f.read()
+            assert entry.spill_path is not None
+            if self._backend is not None and entry.spill_path.startswith("sqlite://"):
+                raw = self._backend.get_bytes(self.session_id, entry.cid)
+            else:
+                with open(entry.spill_path, "rb") as f:
+                    raw = f.read()
         actual_cid = hashlib.sha256(raw + b"||" + entry.label.canonical().encode("utf-8")).hexdigest()[:32]
         if not hmac.compare_digest(actual_cid, entry.cid):
-            raise ACTPError("CAS_TAMPER_DETECTED", f"Spilled payload hash mismatch for handle '{handle}'.")
+            raise ACTPError("CAS_TAMPER_DETECTED", f"CAS payload hash mismatch for handle '{handle}'.")
         return json.loads(raw.decode("utf-8"))
 
     def fingerprint(self, entry: CASEntry) -> Dict[str, Any]:
@@ -1005,13 +1006,15 @@ class ACTPCompiler:
             raise ACTPError("COMPILE_ERROR", "Empty ACTP plan.")
         if len(plan_src) > 16384:
             raise ACTPError("BUDGET_EXCEEDED", "Plan source exceeds 16KB safety limit.")
+        if "\x00" in plan_src:
+            raise ACTPError("COMPILE_ERROR", "Plan source must not contain null bytes.")
         indented = "\n".join("    " + ln for ln in plan_src.splitlines())
         wrapped = f"def __actp_plan__():\n{indented}\n"
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", SyntaxWarning)
                 tree = ast.parse(wrapped, mode="exec")
-        except (SyntaxError, RecursionError) as exc:
+        except (SyntaxError, RecursionError, ValueError) as exc:
             raise ACTPError("COMPILE_ERROR", f"Syntax/depth error: {exc}") from exc
         if sum(1 for _ in ast.walk(tree)) > 300:
             raise ACTPError("BUDGET_EXCEEDED", "Plan AST exceeds 300-node safety limit.")
@@ -1088,17 +1091,26 @@ class ACTPCompiler:
             if node.func.id not in self.ALLOWED_BUILTINS:
                 raise ACTPError("COMPILE_ERROR", f"Unknown builtin '{node.func.id}'.")
             if node.func.id == "template":
-                if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
-                    raise ACTPError("COMPILE_ERROR", "template() requires a literal format string as first arg.")
+                if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
+                    raise ACTPError("COMPILE_ERROR", "template() requires exactly 1 literal format string positional arg.")
                 for m in _SAFE_TEMPLATE_PLACEHOLDER.finditer(node.args[0].value):
                     if not _IDENT_RE.match(m.group(1)):
                         raise ACTPError("UNSAFE_TEMPLATE", f"Disallowed template placeholder '{{{m.group(1)}}}'.")
-            if node.func.id == "get":
-                if len(node.args) != 2 or not isinstance(node.args[1], ast.Constant) or not isinstance(node.args[1].value, str):
-                    raise ACTPError("COMPILE_ERROR", "get(obj, 'key') requires a target expression and a string literal key.")
+            elif node.func.id == "get":
+                if len(node.args) != 2 or node.keywords or not isinstance(node.args[1], ast.Constant) or not isinstance(node.args[1].value, str):
+                    raise ACTPError("COMPILE_ERROR", "get(obj, 'key') requires 2 positional args (target, string literal key) and no keywords.")
                 k_str = node.args[1].value
                 if not k_str or k_str.startswith("__"):
                     raise ACTPError("AST_SANDBOX_VIOLATION", f"Disallowed key '{k_str}' in get().")
+            elif node.func.id == "cap":
+                if len(node.args) != 1 or node.keywords:
+                    raise ACTPError("COMPILE_ERROR", "cap(handle) requires exactly 1 positional arg and no keywords.")
+            elif node.func.id == "branch":
+                if len(node.args) != 3 or node.keywords:
+                    raise ACTPError("COMPILE_ERROR", "branch(cond, then_expr, else_expr) requires exactly 3 positional args.")
+            elif node.func.id == "q_extract":
+                if len(node.args) != 1 or len(node.keywords) != 1 or node.keywords[0].arg != "schema":
+                    raise ACTPError("COMPILE_ERROR", "q_extract(src, schema={...}) requires 1 positional arg and schema={...} keyword.")
             for a in node.args:
                 self._validate_expr(a, defined)
             for kw in node.keywords:
@@ -1124,21 +1136,36 @@ class ACTPCompiler:
         op = node.func.id
         if op not in self.ALLOWED_PIPES:
             raise ACTPError("COMPILE_ERROR", f"Unknown pipe operator '{op}'.")
+        for kw in node.keywords:
+            if kw.arg is None:
+                raise ACTPError("COMPILE_ERROR", f"**kwargs unpacking is disallowed in {op}().")
         if op == "filter":
             if len(node.args) != 1 or node.keywords:
                 raise ACTPError("COMPILE_ERROR", "filter() takes exactly 1 predicate expression.")
             self._validate_predicate(node.args[0])
+            return
+        if op == "select":
+            if len(node.args) < 1 or node.keywords:
+                raise ACTPError("COMPILE_ERROR", "select() requires at least 1 field argument and no keywords.")
+        elif op == "sort":
+            if len(node.args) != 1 or any(kw.arg != "desc" for kw in node.keywords) or len(node.keywords) > 1:
+                raise ACTPError("COMPILE_ERROR", "sort(field, desc=False) requires 1 positional field arg and optional desc keyword.")
+        elif op == "group_count":
+            if len(node.args) != 1 or node.keywords:
+                raise ACTPError("COMPILE_ERROR", "group_count(field) requires exactly 1 positional field arg.")
         elif op == "join":
-            if len(node.args) != 1:
-                raise ACTPError("COMPILE_ERROR", "join(other, on='key') requires 1 positional dataset arg.")
-            self._validate_expr(node.args[0], defined)
-            for kw in node.keywords:
-                self._validate_expr(kw.value, defined)
-        else:
-            for a in node.args:
-                self._validate_expr(a, defined)
-            for kw in node.keywords:
-                self._validate_expr(kw.value, defined)
+            if len(node.args) != 1 or len(node.keywords) != 1 or node.keywords[0].arg != "on":
+                raise ACTPError("COMPILE_ERROR", "join(other, on='key') requires 1 positional dataset arg and required on= keyword.")
+        elif op in ("slice", "lines"):
+            if len(node.args) not in (1, 2) or node.keywords:
+                raise ACTPError("COMPILE_ERROR", f"{op}(start[, end]) requires 1 or 2 positional args and no keywords.")
+        elif op == "count":
+            if node.args or node.keywords:
+                raise ACTPError("COMPILE_ERROR", "count() takes no arguments.")
+        for a in node.args:
+            self._validate_expr(a, defined)
+        for kw in node.keywords:
+            self._validate_expr(kw.value, defined)
 
     def _validate_predicate(self, node: ast.AST) -> None:
         if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):

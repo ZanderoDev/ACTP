@@ -2,10 +2,10 @@
 
 Seluruh angka dalam laporan ini berasal langsung dari eksekusi `python3 -W error::SyntaxWarning benchmarks/run_all.py` dan tersimpan mentah di folder `results/`.
 
-## 1. Hasil Probe Keamanan Adversarial (75 Vektor)
+## 1. Hasil Probe Keamanan Adversarial (89 Vektor)
 
-Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **75/75 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus**.
-*(Catatan: 75/75 berarti seluruh 75 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
+Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **89/89 vektor teruji diblokir (100,0%)** dan **16/16 uji inti lulus** (Python 3.10+).
+*(Catatan: 89/89 berarti seluruh 89 vektor uji dalam suite ini diblokir; ini bukan bukti formal non-interference terhadap seluruh kelas serangan yang belum dimodelkan.)*
 
 | Kategori Serangan | Jumlah Vektor | Diblokir | Cakupan Utama |
 |---|---:|---:|---|
@@ -19,6 +19,8 @@ Sumber data mentah: `results/security_audit_results.json`. Hasil eksekusi: **75/
 | `Vault_And_DoS` | 3 | 3/3 | *Upstream secret-echo*, `N_max`, *Cartesian join* |
 | `Deep_Self_Audit_Probes` | 17 | 17/17 | `?`-ReDoS, AST/template bomb, SQLite tamper, native `branch()` PC-taint, vault dict-key scrub, error-oracle redaction (`S66`), Unicode/homoglyph NFKC (`S67`), section-stratified windowing (`S68`), strict typed ordering (`S69`), per-session CAS SQLite (`S70`), bounded LRU+TTL idempotency (`S71`), static `\w*\w?\w?x` reject (`S72`), & Layer-2 Thompson NFA $O(n)$ proof (`S73`) |
 | `Reviewer_Exploit_Probes` | 14 | 14/14 | `(a?){28}a{28}`, `a*a*b`, `\w*\d{16}x`, anggaran karakter regex kumulatif, *terminal readers*, *parallel idempotency*, Saga saat `OBJECT_TOO_LARGE`, batas keras RAM *pinned*, *SQLite restart recovery*, *multi-arg approval*, `q_extract` 12-bit int, `max_rows` pada `return` langsung, `additionalProperties: false`, & AutoGate/MCP HTTP *fail-closed* |
+| `External_Audit_Probes` | 10 | 10/10 | Zero-`numpy` pure-Python `ACTPSGIEIndex`, propagasi label argumen pipe (`slice`/`select`/`sort`/`join on=`/`lines`), redaksi saluran error, redaksi `meta.cols`/`meta.keys` objek `UNTRUSTED`, `HANDLER_TIMEOUT` non-blocking, validasi kriptografis `approval_token` di preflight (`side_effects=0`), `AutoGate` `camelCase`/`purge`/`transfer`, validasi output live Q-LLM, isolasi error `compensate()` Saga, & schema validator (`number`/`pattern`/`maxItems`/`bool`-vs-`int`) |
+| `Pentest_v010a6_Probes` | 4 | 4/4 | Validasi aritas semua operator pipe di preflight (`side_effects=0`), immutability + verifikasi CID CAS jalur RAM, penolakan null byte (`\x00`) di Python 3.10+, & ketahanan `actp stdio` terhadap JSON non-objek / `{"plan": null}` |
 
 ## 2. Simulated-Baseline Head-to-Head Benchmarks
 
@@ -37,8 +39,11 @@ Sumber data mentah: `results/latency_stress_results.json`, `results/discovery_50
 - **Ekstensi Keamanan:** `FuelBoundedAlgebraicVM` memblokir kebocoran cabang bersarang & *termination-channel*; `tiered_q_extract` (25 dokumen sintetis) menghemat **97,87%** token & menangkap **5/5** konflik *spoof*; `ACTP-AutoGate` (30 *tool* sintetis) mencapai **18/18 (100%) TPR** & **0/12 (0%) FPR**.
 - **Pilot Live LLM & Q-LLM (`nemotron-3.5-super-vl:free`, $n=8, n=6$, 0 CFG):** `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` akurasi **6/6**, **0/6** ter-hijack, **-97,4%** token Q-LLM (`23.538 -> 611`).
 
-## 4. Batasan & Catatan Operasional
+## 4. Security Considerations & Known Design Boundaries
 
-- `handler_timeout_sec` menggunakan `ThreadPoolExecutor.result(timeout=...)`: pemanggil segera menerima `HANDLER_TIMEOUT`, tetapi *thread* Python yang macet di dalam *handler* tidak dihentikan paksa secara OS-level (*process isolation* dibutuhkan untuk *hard kill*).
-- `MCPStatelessHTTPAdapter` adalah adaptor JSON-RPC minimal (belum mendukung SSE penuh sesuai spesifikasi MCP HTTP terbaru).
-- Evaluasi multi-model skala besar (AgentDojo/BFCL), tokenizer `tiktoken` aktual, dan klaster CAS terdistribusi (Redis/S3) merupakan pekerjaan lanjutan.
+- **F1 — Semantik anchor `$` ala RE2:** Mesin Thompson NFA `LinearRegexEngine` mencocokkan `$` hanya pada akhir string aktual (bukan sebelum trailing `\n` seperti perilaku default `re` Python). Untuk output subprocess yang berakhir newline, gunakan pola tanpa `$` atau trim trailing newline terlebih dahulu.
+- **F2 — Idempotency per scope:** Panggilan tool tulis berulang dengan argumen identik dalam TTL dan `idempotency_scope` yang sama di-dedup secara sengaja. Berikan `idempotency_scope` berbeda apabila dua operasi tulis identik memang dimaksudkan untuk dieksekusi terpisah.
+- **F3 — `UNTRUSTED` pada `LOW_WRITE`:** Sesuai model 3-Tier Biba (`UNTRUSTED < SANITIZED_STRUCTURAL < TRUSTED`), hanya tool berlabel `HIGH_SINK` yang mewajibkan integritas `TRUSTED` (atau token approval); tool `LOW_WRITE` tetap dapat menerima argumen `UNTRUSTED` kecuali dibatasi secara eksplisit via `param_max_integrity`.
+- **F4 — Vault scrubbing literal:** `BrokerCredentialVault.scrub_value()` melakukan pembersihan substring literal terhadap secret terdaftar; secret yang di-encode ulang oleh tool (base64, hex, pemecahan karakter) berada di luar cakupan scrubber literal.
+- **F5 — Timeout tanpa OS hard-kill:** `handler_timeout_sec` segera mengembalikan `HANDLER_TIMEOUT` secara non-blocking (`shutdown(wait=False)`), tetapi *thread* Python yang macet di dalam *handler* tidak dihentikan paksa secara OS-level (*process isolation* dibutuhkan untuk *hard kill*).
+- `MCPStatelessHTTPAdapter` adalah adaptor JSON-RPC minimal (belum mendukung SSE streaming penuh), dan klaster CAS terdistribusi (Redis/S3) merupakan pekerjaan lanjutan.
