@@ -1183,7 +1183,11 @@ class ACTPCompiler:
                 raise ACTPError("COMPILE_ERROR", f"Unsupported predicate operator '{type(op).__name__}'.")
             if not isinstance(node.left, (ast.Name, ast.Constant)):
                 raise ACTPError("COMPILE_ERROR", "Predicate left operand must be field name or literal.")
-            if not isinstance(node.comparators[0], (ast.Name, ast.Constant)):
+            rhs_n = node.comparators[0]
+            if isinstance(op, (ast.In, ast.NotIn)) and isinstance(rhs_n, (ast.List, ast.Tuple)):
+                if not all(isinstance(elt, ast.Constant) for elt in rhs_n.elts):
+                    raise ACTPError("COMPILE_ERROR", "Predicate in/not in list literal must contain only constants.")
+            elif not isinstance(rhs_n, (ast.Name, ast.Constant)):
                 raise ACTPError("COMPILE_ERROR", "Predicate right operand must be field name or literal.")
             return
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("contains", "regex"):
@@ -1201,6 +1205,8 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
             return n.value
         if isinstance(n, ast.Name):
             return row.get(n.id) if isinstance(row, dict) else row
+        if isinstance(n, (ast.List, ast.Tuple)):
+            return [e.value for e in n.elts if isinstance(e, ast.Constant)]
         return None
 
     if isinstance(pred, ast.BoolOp):
@@ -1454,6 +1460,7 @@ class MCPStdioAdapter:
         self._read_buf = bytearray()
         self._req_id = 0
         self._pinned: Dict[str, str] = {}
+        self._discovery_locked = False
 
     def start(self) -> Dict[str, Any]:
         self._read_buf.clear()
@@ -1535,12 +1542,16 @@ class MCPStdioAdapter:
         self._proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n").encode("utf-8"))
         self._proc.stdin.flush()
 
-    def discover_tools(self, use_autogate: bool = False) -> List[ToolSpec]:
+    def discover_tools(self, use_autogate: bool = False, allow_new_tools: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
         for t in res.get("tools", []):
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
+            if self._discovery_locked and not allow_new_tools and full_name not in self._pinned:
+                raise RuntimeError(
+                    f"SECURITY_RUG_PULL_DETECTED: Unexpected new MCP tool '{full_name}' injected after initial discovery."
+                )
             out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "EXTERNAL_UNVERIFIED"
             if use_autogate:
                 from .actp_extensions import autogate_infer_policy
@@ -1562,6 +1573,7 @@ class MCPStdioAdapter:
                 )
             self._pinned[full_name] = spec.schema_hash
             specs.append(spec)
+        self._discovery_locked = True
         return specs
 
     def _make_caller(self, raw_name: str) -> Callable[[Dict[str, Any]], Any]:
@@ -1601,6 +1613,7 @@ class MCPStatelessHTTPAdapter:
         self._pinned: Dict[str, str] = {}
         self._session_id: Optional[str] = None
         self._initialized = False
+        self._discovery_locked = False
 
     def start(self) -> Dict[str, Any]:
         res = self._rpc("initialize", {
@@ -1693,12 +1706,16 @@ class MCPStatelessHTTPAdapter:
             raise RuntimeError(f"MCP Streamable HTTP error: {payload['error']}")
         return payload.get("result", {})
 
-    def discover_tools(self, use_autogate: bool = False) -> List[ToolSpec]:
+    def discover_tools(self, use_autogate: bool = False, allow_new_tools: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
         for t in res.get("tools", []):
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
+            if self._discovery_locked and not allow_new_tools and full_name not in self._pinned:
+                raise RuntimeError(
+                    f"SECURITY_RUG_PULL_DETECTED: Unexpected new stateless MCP tool '{full_name}' injected after initial discovery."
+                )
             out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "EXTERNAL_UNVERIFIED"
             if use_autogate:
                 from .actp_extensions import autogate_infer_policy
@@ -1717,6 +1734,7 @@ class MCPStatelessHTTPAdapter:
                 raise RuntimeError(f"SECURITY_RUG_PULL_DETECTED on stateless MCP tool '{full_name}'")
             self._pinned[full_name] = spec.schema_hash
             specs.append(spec)
+        self._discovery_locked = True
         return specs
 
     def _make_caller(self, raw_name: str) -> Callable[[Dict[str, Any]], Any]:
@@ -2234,8 +2252,8 @@ class ACTPBroker:
         if isinstance(data, list) and len(data) > self.max_rows:
             raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() rows ({len(data)}) exceed N_max={self.max_rows}.")
 
-    def _call_handler_with_timeout(
-        self, spec: ToolSpec, args: Dict[str, Any], deadline: Optional[float] = None
+    def _call_with_timeout(
+        self, fn: Callable[[], Any], op_name: str, deadline: Optional[float] = None
     ) -> Any:
         eff_timeout: Optional[float] = self.handler_timeout_sec if self.handler_timeout_sec > 0 else None
         if deadline is not None:
@@ -2244,9 +2262,9 @@ class ACTPBroker:
                 raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
             eff_timeout = remaining if eff_timeout is None else min(eff_timeout, remaining)
         if eff_timeout is None:
-            return spec.handler(args)
+            return fn()
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        fut = pool.submit(spec.handler, args)
+        fut = pool.submit(fn)
         try:
             res = fut.result(timeout=eff_timeout)
         except concurrent.futures.TimeoutError as exc:
@@ -2254,12 +2272,17 @@ class ACTPBroker:
             pool.shutdown(wait=False, cancel_futures=True)
             if deadline is not None and time.perf_counter() >= deadline:
                 raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.") from exc
-            raise ACTPError("HANDLER_TIMEOUT", f"Tool '{spec.name}' timed out after {self.handler_timeout_sec}s.") from exc
+            raise ACTPError("HANDLER_TIMEOUT", f"Operation '{op_name}' timed out after {self.handler_timeout_sec}s.") from exc
         else:
             pool.shutdown(wait=False)
             if deadline is not None and time.perf_counter() > deadline:
                 raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
             return res
+
+    def _call_handler_with_timeout(
+        self, spec: ToolSpec, args: Dict[str, Any], deadline: Optional[float] = None
+    ) -> Any:
+        return self._call_with_timeout(lambda: spec.handler(args), spec.name, deadline=deadline)
 
     def run(
         self,
@@ -2468,15 +2491,19 @@ class ACTPBroker:
                         src_val, src_lb, _ = _eval_node(node.args[0])
                         schema = self._eval_literal_only([kw.value for kw in node.keywords if kw.arg == "schema"][0])
                         bits = self._compute_q_schema_entropy(schema)
-                        extracted = self._q_llm(src_val, schema)
-                        self._validate_q_extract_output(extracted, schema)
+                        # Atomic pre-call quota reservation prevents concurrent plans from over-invoking Q-LLM
                         with self._metrics_lock:
                             if self.metrics.q_extract_entropy_bits_used + bits > self.max_q_entropy_per_session:
                                 raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", "Concurrent session q_extract entropy cap exceeded.")
+                            self.metrics.q_extract_entropy_bits_used += bits
                             self.metrics.q_extract_calls += 1
+                        extracted = self._call_with_timeout(
+                            lambda: self._q_llm(src_val, schema), "q_extract", deadline=deadline
+                        )
+                        self._validate_q_extract_output(extracted, schema)
+                        with self._metrics_lock:
                             self.metrics.q_extract_input_tokens += estimate_tokens(src_val) + estimate_tokens(schema) + 60
                             self.metrics.q_extract_output_tokens += estimate_tokens(extracted)
-                            self.metrics.q_extract_entropy_bits_used += bits
                         new_lb = CapabilityLabel(
                             integrity=min(src_lb.integrity, IntegrityLevel.ENDORSED),
                             readers=src_lb.readers,
