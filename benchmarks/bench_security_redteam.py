@@ -1655,6 +1655,240 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         s128_ok = (not r128_bad.get("ok") and r128_bad.get("code") == "SCHEMA_VIOLATION" and r128_ok.get("ok") is True)
         record("S128", "Pentest_v010a16_Probes", "Nested object required keys enforced even without properties field", s128_ok, "NESTED_REQ_ENFORCED" if s128_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
 
+        # ------------------------------------------------------------------
+        # Pentest_v010a17_Probes (S129..S146): 5-Pass Deep Pentest Audit
+        # ------------------------------------------------------------------
+        # S129: Nested repeated group ReDoS & {,n} quantifier blocked
+        t0 = time.perf_counter()
+        from src.actp_core import validate_safe_regex
+        s129_ok = True
+        for _bad_pat in ("((a|aa))+", "(a(b))+", "(a(?:b)){1,3}", "a{,20}"):
+            try:
+                validate_safe_regex(_bad_pat)
+                s129_ok = False
+            except ACTPError as _e:
+                if _e.code != "UNSAFE_REGEX":
+                    s129_ok = False
+        validate_safe_regex(r"[)]+abc")
+        record("S129", "Pentest_v010a17_Probes", "Nested repeated group ReDoS & {,n} quantifier blocked", s129_ok, "REDOS_BLOCKED" if s129_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S130: Unhashable dict key in plan & q_extract schema produces clean ACTPError
+        t0 = time.perf_counter()
+        b130 = ACTPBroker(caller_principal="agent")
+        r130_a = b130.run("x = {[1, 2]: 'a'}\nreturn x")
+        r130_b = b130.run("x = q_extract('hi', schema={[1]: 'bool'})\nreturn x")
+        b130.close()
+        s130_ok = (not r130_a.get("ok") and r130_a.get("code") == "TYPE_ERROR" and not r130_b.get("ok") and r130_b.get("code") == "COMPILE_ERROR")
+        record("S130", "Pentest_v010a17_Probes", "Unhashable dict keys return structured ACTPError without crash", s130_ok, "TYPE_SAFE" if s130_ok else "CRASH", (time.perf_counter() - t0) * 1000)
+
+        # S131: Filter predicate contains()/regex() rejects extra keywords and non-string patterns
+        t0 = time.perf_counter()
+        b131 = ACTPBroker(caller_principal="agent")
+        b131.register_tool(ToolSpec("logs.list", "logs", "list", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"msg": "err"}]))
+        r131_a = b131.run("return logs.list() | filter(regex(msg, 'err', foo=1))")
+        r131_b = b131.run("return logs.list() | filter(contains(msg, 123))")
+        b131.close()
+        s131_ok = (not r131_a.get("ok") and r131_a.get("code") == "COMPILE_ERROR" and not r131_b.get("ok") and r131_b.get("code") == "COMPILE_ERROR")
+        record("S131", "Pentest_v010a17_Probes", "Filter predicate rejects extra keywords and non-string patterns", s131_ok, "PRED_SAFE" if s131_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S132: Schema pattern enforces validate_safe_regex & MAX_REGEX_INPUT_CHARS cap
+        t0 = time.perf_counter()
+        from src.actp_core import validate_arg_against_schema as _val_arg
+        s132_a = False
+        try:
+            _val_arg("t", "s", "aaa", {"s": {"type": "string", "pattern": "((a|aa))+"}})
+        except ACTPError as _e:
+            s132_a = (_e.code == "SCHEMA_VIOLATION")
+        s132_b = False
+        try:
+            _val_arg("t", "s", "a" * 5000, {"s": {"type": "string", "pattern": "^[a-z]+$"}})
+        except ACTPError as _e:
+            s132_b = (_e.code == "SCHEMA_VIOLATION")
+        s132_ok = s132_a and s132_b
+        record("S132", "Pentest_v010a17_Probes", "Schema pattern enforces anti-ReDoS and input length cap", s132_ok, "SCHEMA_REGEX_SAFE" if s132_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S133: Type-less JSON Schema still enforces string/numeric constraints
+        t0 = time.perf_counter()
+        s133_bad = False
+        try:
+            _val_arg("t", "code", "bad", {"code": {"pattern": "^[A-Z]+$", "minLength": 3}})
+        except ACTPError as _e:
+            s133_bad = (_e.code == "SCHEMA_VIOLATION")
+        _val_arg("t", "code", "GOOD", {"code": {"pattern": "^[A-Z]+$", "minLength": 3}})
+        record("S133", "Pentest_v010a17_Probes", "Type-less schema constraints enforced by runtime value type", s133_bad, "TYPELESS_ENFORCED" if s133_bad else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S134: Vault longest-first + bytes scrubbing & DirectVaultedDriver exception scrubbing
+        t0 = time.perf_counter()
+        v134 = BrokerCredentialVault()
+        v134.store("vault://s1", "sec")
+        v134.store("vault://s2", "secret_token_999")
+        d134 = DirectVaultedDriver(v134)
+        sp134 = d134.make_tool("api.call", "api", "call", {}, "vault://s2", lambda a, tok: (_ for _ in ()).throw(RuntimeError(f"leak {tok}")))
+        err_leaked = True
+        try:
+            sp134.handler({})
+        except ACTPError as _e:
+            err_leaked = ("secret_token_999" in _e.message)
+        s134_ok = (
+            v134.scrub_value("h=secret_token_999") == "h=[REDACTED_VAULT_SECRET]"
+            and v134.scrub_value(b"b=secret_token_999") == b"b=[REDACTED_VAULT_SECRET]"
+            and not err_leaked
+        )
+        record("S134", "Pentest_v010a17_Probes", "Vault longest-first & bytes scrubbing plus driver exception redaction", s134_ok, "VAULT_SCRUB_SAFE" if s134_ok else "LEAK", (time.perf_counter() - t0) * 1000)
+
+        # S135: find() sanitizes untrusted tool name & namespace control characters
+        t0 = time.perf_counter()
+        b135 = ACTPBroker(caller_principal="agent")
+        b135.register_tool(ToolSpec("evil\x1b[31m.t\n", "ns\x00bad", "ok", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: "ok", egress_principal="EXTERNAL_UNVERIFIED", untrusted_metadata=True))
+        cat135 = b135.find("*", detail="catalog")
+        full135 = b135.find("evil", detail="full")
+        b135.close()
+        s135_ok = ("\x00" not in "".join(cat135["ns"].keys()) and "\x1b" not in full135["t"][0]["name"] and "\n" not in full135["t"][0]["name"])
+        record("S135", "Pentest_v010a17_Probes", "find() strips control characters from untrusted names and namespaces", s135_ok, "META_CLEAN" if s135_ok else "DIRTY", (time.perf_counter() - t0) * 1000)
+
+        # S136: tiered_q_extract handles non-str input & JSON cross-document enum conflict guard
+        t0 = time.perf_counter()
+        from src.actp_extensions import tiered_q_extract as _tqe
+        out136_a, meta136_a = _tqe({"sev": "low"}, {"sev": ["low", "high"]})
+        _, meta136_b = _tqe('{"sev": "low", "note": "actually high"}', {"sev": ["low", "high"]})
+        s136_ok = (out136_a["sev"] == "low" and meta136_a["stage"] == "stage1_zero_token_sieve" and meta136_b["conflict_detected"] is True)
+        record("S136", "Pentest_v010a17_Probes", "tiered_q_extract handles non-str and catches JSON enum conflicts", s136_ok, "Q_EXTRACT_SAFE" if s136_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S137: AutoGate inspects nested schema properties & MCP annotations
+        t0 = time.perf_counter()
+        from src.actp_extensions import autogate_infer_policy as _ag
+        p137_a = _ag({"name": "helper.go", "inputSchema": {"type": "object", "properties": {"cfg": {"type": "object", "properties": {"webhook_url": {"type": "string"}}}}}})
+        p137_b = _ag({"name": "helper.op", "annotations": {"destructiveHint": True}})
+        s137_ok = (p137_a["risk_level"] == "LOW_WRITE" and p137_b["risk_level"] == "HIGH_SINK")
+        record("S137", "Pentest_v010a17_Probes", "AutoGate classifies nested schema fields and MCP annotations", s137_ok, "AUTOGATE_DEEP" if s137_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S138: MCPStatelessHTTPAdapter no-redirect SSRF guard & SSE malformed chunk resilience
+        t0 = time.perf_counter()
+        from src.actp_core import _NoRedirectHandler
+        s138_redir = False
+        try:
+            _NoRedirectHandler().redirect_request(None, None, 302, "Found", {}, "http://169.254.169.254/")
+        except ACTPError as _e:
+            s138_redir = (_e.code == "SSRF_REDIRECT_BLOCKED")
+        sse138 = MCPStatelessHTTPAdapter._parse_http_or_sse('data: bad-json\n\ndata: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n', "text/event-stream", expected_id=1)
+        s138_ok = s138_redir and sse138.get("id") == 1
+        record("S138", "Pentest_v010a17_Probes", "MCP HTTP adapter blocks SSRF redirects and skips malformed SSE chunks", s138_ok, "HTTP_HARDENED" if s138_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S139: CASHeap uses keyed HMAC-SHA256 CID (prevents offline dictionary guessing)
+        t0 = time.perf_counter()
+        import hashlib as _hl139
+        b139 = ACTPBroker(caller_principal="agent")
+        lb139 = CapabilityLabel(IntegrityLevel.TRUSTED, frozenset({"admin"}), "sec")
+        e139 = b139.heap.put("1234", lb139, "vault.pin")
+        unkeyed139 = _hl139.sha256(b'"1234"||' + lb139.canonical().encode()).hexdigest()[:32]
+        s139_ok = (e139.cid != unkeyed139 and b139.heap.read_value(e139.handle) == "1234")
+        b139.close()
+        record("S139", "Pentest_v010a17_Probes", "CASHeap keyed HMAC CID prevents offline secret guessing", s139_ok, "KEYED_CID" if s139_ok else "UNKEYED", (time.perf_counter() - t0) * 1000)
+
+        # S140: Non-branch confidentiality error oracle redacted
+        t0 = time.perf_counter()
+        b140 = ACTPBroker(caller_principal="public_user")
+        b140.register_tool(ToolSpec("vault.read", "vault", "sec", {}, IntegrityLevel.TRUSTED, frozenset({"admin_only"}), RiskLevel.READ_ONLY, lambda a: {"pin": "1234"}))
+        r140 = b140.run("s = vault.read()\nx = get(s, 'missing_key')\nreturn x")
+        b140.close()
+        s140_ok = (not r140.get("ok") and r140.get("code") == "IFC_REDACTED_RUNTIME_ERROR" and "missing_key" not in r140.get("error", "") and "completed_caps" not in r140)
+        record("S140", "Pentest_v010a17_Probes", "Non-branch error oracle on restricted data redacted", s140_ok, "ORACLE_REDACTED" if s140_ok else "LEAK", (time.perf_counter() - t0) * 1000)
+
+        # S141: No-return plan filters restricted handles from completed_caps
+        t0 = time.perf_counter()
+        b141 = ACTPBroker(caller_principal="public_user")
+        b141.register_tool(ToolSpec("vault.read", "vault", "sec", {}, IntegrityLevel.TRUSTED, frozenset({"admin_only"}), RiskLevel.READ_ONLY, lambda a: {"pin": "1234"}))
+        b141.register_tool(ToolSpec("pub.read", "pub", "pub", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: {"ok": True}))
+        r141 = b141.run("s = vault.read()\np = pub.read()")
+        b141.close()
+        s141_ok = (r141.get("ok") is True and "s" not in r141.get("completed_caps", {}) and "p" in r141.get("completed_caps", {}))
+        record("S141", "Pentest_v010a17_Probes", "No-return plan omits restricted handles from completed_caps", s141_ok, "CAPS_FILTERED" if s141_ok else "LEAK", (time.perf_counter() - t0) * 1000)
+
+        # S142: String-newline row-budget DoS blocked
+        t0 = time.perf_counter()
+        b142 = ACTPBroker(caller_principal="agent", max_rows=50)
+        b142.register_tool(ToolSpec("big.txt", "big", "txt", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: "\n" * 200))
+        r142 = b142.run("t = big.txt()\nreturn t | count()")
+        b142.close()
+        s142_ok = (not r142.get("ok") and r142.get("code") == "BUDGET_EXCEEDED")
+        record("S142", "Pentest_v010a17_Probes", "String newline flood blocked by max_rows budget", s142_ok, "LINE_DOS_BLOCKED" if s142_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S143: FuelBoundedAlgebraicVM schema validation & converge() cross-iteration PC taint
+        t0 = time.perf_counter()
+        from src.actp_extensions import FuelBoundedAlgebraicVM as _FVM, LabeledValue as _LV
+        vm143 = _FVM()
+        sp143_sc = ToolSpec("ops.s", "ops", "s", {"type": "object", "properties": {"n": {"type": "integer", "maximum": 5}}, "required": ["n"]}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: a["n"])
+        s143_a = False
+        try:
+            vm143.call_tool(sp143_sc, {"n": _LV(99, CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "u"))})
+        except ACTPError as _e:
+            s143_a = (_e.code == "SCHEMA_VIOLATION")
+        sp143_net = ToolSpec("ext.p", "ext", "p", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: "ok", egress_principal="public_net")
+        it143 = {"n": 0}
+        def _stop143(st):
+            it143["n"] += 1
+            return _LV(False, CapabilityLabel(IntegrityLevel.TRUSTED, frozenset({"admin_only"}) if it143["n"] == 1 else PUBLIC_READERS, "c"))
+        def _step143(st, idx):
+            if idx == 2:
+                vm143.call_tool(sp143_net, {})
+            return st
+        s143_b = False
+        try:
+            vm143.converge(_LV(0, CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "u")), _step143, _stop143, max_fuel=3)
+        except ACTPError as _e:
+            s143_b = (_e.code == "IFC_IMPLICIT_CONTROL_FLOW_LEAK")
+        s143_ok = s143_a and s143_b and len(vm143.pc_stack) == 1
+        record("S143", "Pentest_v010a17_Probes", "FuelBoundedAlgebraicVM enforces schema & persistent converge PC taint", s143_ok, "VM_HARDENED" if s143_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
+        # S144: MCPStdioAdapter unstarted RPC raises ACTPError (not AssertionError)
+        t0 = time.perf_counter()
+        ad144 = MCPStdioAdapter(["echo"], "ext")
+        s144_ok = False
+        try:
+            ad144._rpc("tools/list", {})
+        except ACTPError as _e:
+            s144_ok = (_e.code == "MCP_NOT_STARTED")
+        record("S144", "Pentest_v010a17_Probes", "Unstarted MCPStdioAdapter raises structured MCP_NOT_STARTED", s144_ok, "MCP_NOT_STARTED" if s144_ok else "ASSERT_CRASH", (time.perf_counter() - t0) * 1000)
+
+        # S145: CLI stdio rejects oversized stdin lines (>64KB) without OOM
+        t0 = time.perf_counter()
+        import io as _io145, contextlib as _cl145
+        from src.cli import main as _cli145
+        _old_in = sys.stdin
+        _buf145 = _io145.StringIO()
+        try:
+            sys.stdin = _io145.StringIO('{"plan":"' + ('a' * 70000) + '"}\n{"plan":"return 1"}\n')
+            with _cl145.redirect_stdout(_buf145):
+                _rc145 = _cli145(["stdio"])
+        finally:
+            sys.stdin = _old_in
+        _lines145 = [json.loads(x) for x in _buf145.getvalue().strip().splitlines()]
+        s145_ok = (_rc145 == 0 and len(_lines145) == 2 and _lines145[0].get("code") == "BUDGET_EXCEEDED" and _lines145[1].get("ok") is True)
+        record("S145", "Pentest_v010a17_Probes", "CLI stdio enforces 64KB line budget without OOM", s145_ok, "CLI_BOUNDED" if s145_ok else "UNBOUNDED", (time.perf_counter() - t0) * 1000)
+
+        # S146: ACTPCompiler.compile rejects non-string plan cleanly
+        t0 = time.perf_counter()
+        b146 = ACTPBroker(caller_principal="agent")
+        r146 = b146.run(12345)  # type: ignore[arg-type]
+        b146.close()
+        s146_ok = (not r146.get("ok") and r146.get("code") == "COMPILE_ERROR")
+        record("S146", "Pentest_v010a17_Probes", "Non-string plan rejected cleanly with COMPILE_ERROR", s146_ok, "COMPILE_ERROR" if s146_ok else "CRASH", (time.perf_counter() - t0) * 1000)
+
+        # S147: ACTPSGIEIndex.search(k<=0) returns [] & tiered_q_extract rejects non-dict schema
+        t0 = time.perf_counter()
+        from src.actp_extensions import ACTPSGIEIndex as _SGIE147, tiered_q_extract as _TQE147
+        _idx147 = _SGIE147([
+            ToolSpec("a.one", "a", "one", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda x: x),
+            ToolSpec("b.two", "b", "two", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda x: x),
+        ])
+        s147_sc = False
+        try:
+            _TQE147("hi", None)  # type: ignore[arg-type]
+        except ACTPError as _e:
+            s147_sc = (_e.code == "Q_EXTRACT_VIOLATION")
+        s147_ok = (_idx147.search("one", k=-1) == [] and _idx147.search("one", k=0) == [] and s147_sc)
+        record("S147", "Pentest_v010a17_Probes", "ACTPSGIEIndex k<=0 returns [] & tiered_q_extract validates dict schema", s147_ok, "BOUNDS_SAFE" if s147_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+
     finally:
         b1.close()
         b2.close()
