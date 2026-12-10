@@ -22,6 +22,7 @@ from __future__ import annotations
 from array import array as _uint32_array
 import ast
 import concurrent.futures
+import contextlib
 import functools
 import hashlib
 import hmac
@@ -1147,9 +1148,13 @@ class ACTPCompiler:
                     raise ACTPError("COMPILE_ERROR", "q_extract(src, schema={...}) requires 1 positional arg and schema={...} keyword.")
             for a in node.args:
                 self._validate_expr(a, defined)
+            seen_b_kw: Set[str] = set()
             for kw in node.keywords:
                 if kw.arg is None:
                     raise ACTPError("COMPILE_ERROR", "**kwargs unpacking is disallowed.")
+                if kw.arg in seen_b_kw:
+                    raise ACTPError("COMPILE_ERROR", f"Duplicate keyword argument '{kw.arg}'.")
+                seen_b_kw.add(kw.arg)
                 self._validate_expr(kw.value, defined)
             return
         if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
@@ -1157,9 +1162,13 @@ class ACTPCompiler:
                 raise ACTPError("COMPILE_ERROR", "Dunder tool/namespace names are forbidden.")
             if node.args:
                 raise ACTPError("COMPILE_ERROR", "Tool calls must use named keyword arguments (ns.fn(k=v)).")
+            seen_t_kw: Set[str] = set()
             for kw in node.keywords:
                 if kw.arg is None:
                     raise ACTPError("COMPILE_ERROR", "**kwargs unpacking is disallowed.")
+                if kw.arg in seen_t_kw:
+                    raise ACTPError("COMPILE_ERROR", f"Duplicate keyword argument '{kw.arg}'.")
+                seen_t_kw.add(kw.arg)
                 self._validate_expr(kw.value, defined)
             return
         raise ACTPError("COMPILE_ERROR", "Calls must be 'ns.tool(k=v)' or allowed builtins.")
@@ -1951,7 +1960,7 @@ class ACTPBroker:
         self.max_idempotency_entries = 1024
         self.idempotency_ttl_sec = 3600.0
         self._idem_guard_lock = threading.Lock()
-        self._idem_key_locks: 'OrderedDict[str, threading.Lock]' = OrderedDict()
+        self._idem_key_locks: 'OrderedDict[str, List[Any]]' = OrderedDict()
         self._idempotency_journal: 'OrderedDict[str, Tuple[CASEntry, float]]' = OrderedDict()
         self._q_llm = q_llm_extractor or self._default_q_llm_extractor
         self._semantic_scorer = semantic_scorer
@@ -2010,24 +2019,54 @@ class ACTPBroker:
             self.register_tool(s)
         return [s.name for s in specs]
 
+    def _evict_idle_idem_locks_locked(self) -> None:
+        if len(self._idem_key_locks) <= self.max_idempotency_entries:
+            return
+        idle_keys = [k for k, pair in self._idem_key_locks.items() if pair[1] == 0]
+        for k in idle_keys:
+            if len(self._idem_key_locks) <= self.max_idempotency_entries:
+                break
+            self._idem_key_locks.pop(k, None)
+
     def _get_idem_lock(self, key: str) -> threading.Lock:
         with self._idem_guard_lock:
-            lk = self._idem_key_locks.get(key)
-            if lk is None:
-                lk = threading.Lock()
-                self._idem_key_locks[key] = lk
-                while len(self._idem_key_locks) > self.max_idempotency_entries:
-                    self._idem_key_locks.popitem(last=False)
+            pair = self._idem_key_locks.get(key)
+            if pair is None:
+                pair = [threading.Lock(), 0]
+                self._idem_key_locks[key] = pair
+                self._evict_idle_idem_locks_locked()
             else:
                 self._idem_key_locks.move_to_end(key)
-            return lk
+            return pair[0]
+
+    @contextlib.contextmanager
+    def _acquire_idem_lock(self, key: str):
+        with self._idem_guard_lock:
+            pair = self._idem_key_locks.get(key)
+            if pair is None:
+                pair = [threading.Lock(), 0]
+                self._idem_key_locks[key] = pair
+            else:
+                self._idem_key_locks.move_to_end(key)
+            pair[1] += 1
+            lk: threading.Lock = pair[0]
+        lk.acquire()
+        try:
+            yield
+        finally:
+            lk.release()
+            with self._idem_guard_lock:
+                pair[1] = max(0, pair[1] - 1)
+                self._evict_idle_idem_locks_locked()
 
     def _prune_approvals_locked(self, now_ts: float) -> None:
-        stale = [k for k, rec in self._approvals.items() if rec.used or now_ts > rec.expires_at]
+        stale = [k for k, rec in self._approvals.items() if rec.used or not (now_ts <= rec.expires_at)]
         for k in stale:
             self._approvals.pop(k, None)
 
     def issue_approval(self, tool_name: str, args: Dict[str, Any], ttl_sec: float = 300.0) -> str:
+        if isinstance(ttl_sec, bool) or not isinstance(ttl_sec, (int, float)) or not math.isfinite(ttl_sec):
+            raise ValueError("ttl_sec must be a finite number.")
         nonce = secrets.token_hex(8)
         payload = json.dumps({"tool": tool_name, "args": args}, sort_keys=True, separators=(",", ":")).encode()
         digest = hmac.new(self._session_secret, payload, hashlib.sha256).hexdigest()[:32]
@@ -2036,7 +2075,7 @@ class ACTPBroker:
         with self._approval_lock:
             self._prune_approvals_locked(now_ts)
             self._approvals[token] = ApprovalRecord(
-                digest=digest, expires_at=now_ts + ttl_sec, used=False, tool_name=tool_name
+                digest=digest, expires_at=now_ts + float(ttl_sec), used=False, tool_name=tool_name
             )
         return token
 
@@ -2048,7 +2087,7 @@ class ACTPBroker:
         now_ts = time.time()
         with self._approval_lock:
             rec = self._approvals.get(token)
-            if rec is None or rec.used or now_ts > rec.expires_at:
+            if rec is None or rec.used or not (now_ts <= rec.expires_at):
                 return False
             if rec.tool_name and rec.tool_name != tool_name:
                 return False
@@ -2067,7 +2106,7 @@ class ACTPBroker:
         now_ts = time.time()
         with self._approval_lock:
             rec = self._approvals.get(token)
-            if rec is None or rec.used or now_ts > rec.expires_at:
+            if rec is None or rec.used or not (now_ts <= rec.expires_at):
                 self._prune_approvals_locked(now_ts)
                 return False
             if not hmac.compare_digest(rec.digest, digest):
@@ -2128,16 +2167,44 @@ class ACTPBroker:
         top = [] if k <= 0 else [s for _, s in scored[:k]]
 
         if detail == "full":
-            return {
-                "m": "full",
-                "t": [
-                    {
-                        "name": s.name, "summary": s.summary, "risk": s.risk_level.name,
-                        "egress": s.egress_principal, "hash": s.schema_hash, "schema": s.input_schema,
+            def _sanitize_untrusted_schema(obj: Any) -> Any:
+                if isinstance(obj, dict):
+                    return {
+                        k: _sanitize_untrusted_schema(v)
+                        for k, v in obj.items()
+                        if k not in {"description", "title", "examples", "$comment"}
                     }
-                    for s in top
-                ],
-            }
+                if isinstance(obj, list):
+                    return [_sanitize_untrusted_schema(x) for x in obj]
+                return obj
+
+            full_items: List[Dict[str, Any]] = []
+            saw_untrusted = False
+            for s in top:
+                is_untrusted = s.output_integrity >= IntegrityLevel.UNTRUSTED
+                if is_untrusted:
+                    saw_untrusted = True
+                    self.control_plane_taint = IntegrityLevel.UNTRUSTED
+                    self.taint_audit.append(f"find_metadata:{s.name}")
+                    clean_summary = re.sub(r"[\x00-\x1f\x7f]+", " ", s.summary).strip()[:160]
+                    clean_schema = _sanitize_untrusted_schema(s.input_schema)
+                else:
+                    clean_summary = s.summary
+                    clean_schema = s.input_schema
+                full_items.append({
+                    "name": s.name,
+                    "summary": clean_summary,
+                    "risk": s.risk_level.name,
+                    "egress": s.egress_principal,
+                    "integrity": s.output_integrity.name,
+                    "untrusted_metadata": is_untrusted,
+                    "hash": s.schema_hash,
+                    "schema": clean_schema,
+                })
+            res_full: Dict[str, Any] = {"m": "full", "t": full_items}
+            if saw_untrusted:
+                res_full["control_plane_taint"] = self.control_plane_taint.name
+            return res_full
         return {"m": "c", "t": [s.compact_signature() for s in top]}
 
     @staticmethod
@@ -2207,7 +2274,10 @@ class ACTPBroker:
             if isinstance(node, (ast.List, ast.Tuple)):
                 return CapabilityLabel.combine([_infer_label(e) for e in node.elts], "seq")
             if isinstance(node, ast.Dict):
-                return CapabilityLabel.combine([_infer_label(v) for v in node.values], "dict")
+                return CapabilityLabel.combine(
+                    [_infer_label(k) for k in node.keys if k is not None] + [_infer_label(v) for v in node.values],
+                    "dict",
+                )
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
                 left_lb = _infer_label(node.left)
                 assert isinstance(node.right, ast.Call) and isinstance(node.right.func, ast.Name)
@@ -2226,7 +2296,10 @@ class ACTPBroker:
                             raise ACTPError("COMPILE_ERROR", "cap() requires a literal handle string.")
                         return self.heap.get_entry(str(node.args[0].value)).label
                     if bn == "template":
-                        return CapabilityLabel.combine([_infer_label(kw.value) for kw in node.keywords], "template")
+                        return CapabilityLabel.combine(
+                            [_infer_label(a) for a in node.args] + [_infer_label(kw.value) for kw in node.keywords],
+                            "template",
+                        )
                     if bn == "get":
                         return _infer_label(node.args[0])
                     if bn == "branch":
@@ -2355,9 +2428,21 @@ class ACTPBroker:
             return res
 
     def _call_handler_with_timeout(
-        self, spec: ToolSpec, args: Dict[str, Any], deadline: Optional[float] = None
+        self,
+        spec: ToolSpec,
+        args: Dict[str, Any],
+        deadline: Optional[float] = None,
+        redact_errors: bool = False,
     ) -> Any:
-        return self._call_with_timeout(lambda: spec.handler(args), spec.name, deadline=deadline)
+        try:
+            return self._call_with_timeout(lambda: spec.handler(args), spec.name, deadline=deadline)
+        except ACTPError as exc:
+            if redact_errors and exc.code not in {"EXECUTION_TIMEOUT", "HANDLER_TIMEOUT"}:
+                raise ACTPError(
+                    "IFC_REDACTED_RUNTIME_ERROR",
+                    f"Tool '{spec.name}' failed inside restricted confidentiality context (details redacted).",
+                ) from exc
+            raise
 
     def run(
         self,
@@ -2368,11 +2453,12 @@ class ACTPBroker:
         idempotency_scope: Optional[str] = None,
     ) -> Dict[str, Any]:
         self.metrics.plans_compiled += 1
-        deadline = time.perf_counter() + self.plan_timeout_sec
+        eff_plan_timeout = self.plan_timeout_sec if (isinstance(self.plan_timeout_sec, (int, float)) and not isinstance(self.plan_timeout_sec, bool) and math.isfinite(self.plan_timeout_sec) and self.plan_timeout_sec > 0) else 0.0
+        deadline = time.perf_counter() + eff_plan_timeout
         regex_budget = [self.max_regex_scan_chars]
 
         def _check_deadline() -> None:
-            if time.perf_counter() > deadline:
+            if not (time.perf_counter() <= deadline):
                 raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
 
         try:
@@ -2488,17 +2574,23 @@ class ACTPBroker:
                     self._check_row_budget(other_data, "join_rhs")
                     on_v, on_lb, _ = _eval_node([kw.value for kw in node.right.keywords if kw.arg == "on"][0])
                     on_key = str(on_v)
+                    def _canon_join_key(val: Any) -> Any:
+                        if isinstance(val, bool):
+                            return ("bool", val)
+                        if isinstance(val, (dict, list)):
+                            return ("json", json.dumps(val, sort_keys=True))
+                        return ("val", val)
                     idx_map: Dict[Any, List[Dict[str, Any]]] = {}
                     for r in other_data:
                         if isinstance(r, dict):
-                            jk = json.dumps(r.get(on_key), sort_keys=True) if isinstance(r.get(on_key), (dict, list)) else r.get(on_key)
+                            jk = _canon_join_key(r.get(on_key))
                             idx_map.setdefault(jk, []).append(r)
                     joined: List[Dict[str, Any]] = []
                     for idx_j, left_r in enumerate(data):
                         if idx_j % 512 == 0:
                             _check_deadline()
                         if isinstance(left_r, dict):
-                            lk = json.dumps(left_r.get(on_key), sort_keys=True) if isinstance(left_r.get(on_key), (dict, list)) else left_r.get(on_key)
+                            lk = _canon_join_key(left_r.get(on_key))
                             for right_r in idx_map.get(lk, []):
                                 joined.append({**left_r, **right_r})
                                 if len(joined) > self.max_join_rows:
@@ -2548,13 +2640,15 @@ class ACTPBroker:
                 if isinstance(node.func, ast.Name):
                     bn = node.func.id
                     if bn == "cap":
-                        h = str(_eval_node(node.args[0])[0])
+                        h_val, h_lb, _ = _eval_node(node.args[0])
+                        h = str(h_val)
                         e = self.heap.get_entry(h)
-                        return self.heap.read_value(h), e.label, e
+                        return self.heap.read_value(h), CapabilityLabel.combine([h_lb, e.label], "cap"), e
                     if bn == "template":
-                        fmt = str(_eval_node(node.args[0])[0])
+                        fmt_val, fmt_lb, _ = _eval_node(node.args[0])
+                        fmt = str(fmt_val)
                         kv_vals: Dict[str, Any] = {}
-                        lbs: List[CapabilityLabel] = []
+                        lbs: List[CapabilityLabel] = [fmt_lb]
                         for kw in node.keywords:
                             assert kw.arg is not None
                             v, lb, _ = _eval_node(kw.value)
@@ -2589,9 +2683,16 @@ class ACTPBroker:
                                 raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", "Concurrent session q_extract entropy cap exceeded.")
                             self.metrics.q_extract_entropy_bits_used += bits
                             self.metrics.q_extract_calls += 1
-                        extracted = self._call_with_timeout(
-                            lambda: self._q_llm(src_val, schema), "q_extract", deadline=deadline
-                        )
+                        try:
+                            extracted = self._call_with_timeout(
+                                lambda: self._q_llm(src_val, schema), "q_extract", deadline=deadline
+                            )
+                        except Exception:
+                            with self._metrics_lock:
+                                self.metrics.q_extract_entropy_bits_used = max(
+                                    0.0, self.metrics.q_extract_entropy_bits_used - bits
+                                )
+                            raise
                         self._validate_q_extract_output(extracted, schema)
                         with self._metrics_lock:
                             self.metrics.q_extract_input_tokens += estimate_tokens(src_val) + estimate_tokens(schema) + 60
@@ -2608,7 +2709,7 @@ class ACTPBroker:
                     spec = self.tools[tool_name]
                     resolved_args: Dict[str, Any] = {}
                     arg_labels_map: Dict[str, CapabilityLabel] = {}
-                    input_cids: List[str] = []
+                    input_cids_kv: List[Tuple[str, str]] = []
 
                     # Phase A: Resolve ALL arguments FIRST (fixes multi-argument approval HMAC bug!)
                     for kw in node.keywords:
@@ -2616,7 +2717,8 @@ class ACTPBroker:
                         val, lb, ent = _eval_node(kw.value)
                         resolved_args[kw.arg] = val
                         arg_labels_map[kw.arg] = lb
-                        input_cids.append(ent.cid if ent else hashlib.sha256(json.dumps(val, sort_keys=True).encode()).hexdigest()[:16])
+                        val_cid = ent.cid if ent else hashlib.sha256(json.dumps(val, sort_keys=True).encode()).hexdigest()[:16]
+                        input_cids_kv.append((kw.arg, val_cid))
 
                     # Phase B: Complete schema validation on full resolved_args
                     validate_object_against_schema(tool_name, resolved_args, spec.input_schema)
@@ -2651,37 +2753,57 @@ class ACTPBroker:
 
                     # Phase D: Atomic per-key idempotency lock + Saga registration BEFORE CAS put()!
                     scope_tag = idempotency_scope or "default"
-                    idem_key = hashlib.sha256(f"{self.session_id}|{scope_tag}|{tool_name}|{'|'.join(input_cids)}".encode()).hexdigest()[:32]
+                    canon_args_sig = "|".join(f"{k}={c}" for k, c in sorted(input_cids_kv))
+                    idem_key = hashlib.sha256(f"{self.session_id}|{scope_tag}|{tool_name}|{canon_args_sig}".encode()).hexdigest()[:32]
+                    tool_out_base = CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")
+                    is_restricted_ctx = (
+                        (not tool_out_base.allows_egress(self.caller_principal))
+                        or (not rt_pc.allows_egress(self.caller_principal))
+                        or any(not lb.allows_egress(self.caller_principal) for lb in arg_labels_map.values())
+                    )
+                    eff_idem_ttl = self.idempotency_ttl_sec if (isinstance(self.idempotency_ttl_sec, (int, float)) and not isinstance(self.idempotency_ttl_sec, bool) and math.isfinite(self.idempotency_ttl_sec) and self.idempotency_ttl_sec > 0) else 0.0
                     if spec.risk_level >= RiskLevel.LOW_WRITE:
-                        idem_lock = self._get_idem_lock(idem_key)
-                        with idem_lock:
+                        with self._acquire_idem_lock(idem_key):
                             now_ts = time.time()
                             cached_entry: Optional[CASEntry] = None
                             with self._idem_guard_lock:
                                 cached_pair = self._idempotency_journal.get(idem_key)
-                                if cached_pair is not None and now_ts <= cached_pair[1]:
+                                if cached_pair is not None and (now_ts <= cached_pair[1]):
                                     cached_entry = cached_pair[0]
                                     self._idempotency_journal.move_to_end(idem_key)
                             if cached_entry is not None:
-                                return self.heap.read_value(cached_entry.handle), cached_entry.label, cached_entry
-                            res_val = self._call_handler_with_timeout(spec, resolved_args, deadline=deadline)
+                                try:
+                                    cached_val = self.heap.read_value(cached_entry.handle)
+                                    eff_cached_lb = CapabilityLabel.combine(
+                                        [cached_entry.label, rt_pc] + list(arg_labels_map.values()),
+                                        tool_name,
+                                    )
+                                    return cached_val, eff_cached_lb, None
+                                except ACTPError:
+                                    with self._idem_guard_lock:
+                                        self._idempotency_journal.pop(idem_key, None)
+                            res_val = self._call_handler_with_timeout(
+                                spec, resolved_args, deadline=deadline, redact_errors=is_restricted_ctx
+                            )
                             executed_writes.append((spec, resolved_args, res_val))
                             self._check_row_budget(res_val, tool_name)
                             out_lb = CapabilityLabel.combine(
-                                [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")] + list(arg_labels_map.values()),
+                                [tool_out_base, rt_pc] + list(arg_labels_map.values()),
                                 tool_name,
                             )
                             entry = self.heap.put(res_val, label=out_lb, source=tool_name)
                             with self._idem_guard_lock:
-                                self._idempotency_journal[idem_key] = (entry, now_ts + self.idempotency_ttl_sec)
+                                self._idempotency_journal[idem_key] = (entry, now_ts + eff_idem_ttl)
                                 while len(self._idempotency_journal) > self.max_idempotency_entries:
                                     self._idempotency_journal.popitem(last=False)
                             return res_val, out_lb, entry
                     else:
-                        res_val = self._call_handler_with_timeout(spec, resolved_args, deadline=deadline)
+                        res_val = self._call_handler_with_timeout(
+                            spec, resolved_args, deadline=deadline, redact_errors=is_restricted_ctx
+                        )
                         self._check_row_budget(res_val, tool_name)
                         out_lb = CapabilityLabel.combine(
-                            [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")] + list(arg_labels_map.values()),
+                            [tool_out_base, rt_pc] + list(arg_labels_map.values()),
                             tool_name,
                         )
                         entry = self.heap.put(res_val, label=out_lb, source=tool_name)
