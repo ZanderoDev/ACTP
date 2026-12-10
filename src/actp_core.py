@@ -1312,6 +1312,42 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
 # 5. TOOL SPECS, EXTENDED SCHEMA VALIDATOR, VAULT, & FAIL-CLOSED TRANSPORTS
 # =============================================================================
 
+def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
+    if not isinstance(raw_prop, dict) or _depth > 8:
+        return {"type": "any"}
+    out: Dict[str, Any] = {}
+    for k, v in raw_prop.items():
+        if k == "enum":
+            if isinstance(v, list):
+                out[k] = v
+        elif k in ("minimum", "maximum"):
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                out[k] = v
+        elif k in ("minLength", "maxLength", "minItems", "maxItems"):
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                out[k] = v
+        elif k == "pattern":
+            if isinstance(v, str):
+                out[k] = v
+        elif k == "items":
+            if isinstance(v, dict):
+                out[k] = _normalize_prop_schema(v, _depth + 1)
+        elif k == "properties":
+            if isinstance(v, dict):
+                out[k] = {str(pk): _normalize_prop_schema(pv, _depth + 1) for pk, pv in v.items()}
+        elif k == "required":
+            if isinstance(v, list):
+                out[k] = [str(r) for r in v if isinstance(r, str)]
+        elif k == "type":
+            if isinstance(v, str):
+                out[k] = v
+            elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+                out[k] = list(v)
+        else:
+            out[k] = v
+    return out
+
+
 def _normalize_input_schema(raw_schema: Any) -> Dict[str, Any]:
     if not isinstance(raw_schema, dict):
         return {"type": "object", "properties": {}}
@@ -1319,7 +1355,7 @@ def _normalize_input_schema(raw_schema: Any) -> Dict[str, Any]:
     raw_props = out.get("properties")
     if isinstance(raw_props, dict):
         out["properties"] = {
-            str(k): (v if isinstance(v, dict) else {"type": "any"})
+            str(k): _normalize_prop_schema(v)
             for k, v in raw_props.items()
         }
     else:
@@ -1372,8 +1408,12 @@ class ToolSpec:
         for k, v in props.items():
             if not isinstance(v, dict):
                 continue
-            t = v.get("type", "any")
-            t = {"string": "str", "integer": "int", "boolean": "bool", "array": "list", "object": "obj"}.get(t, str(t))
+            raw_t = v.get("type", "any")
+            _tmap = {"string": "str", "integer": "int", "boolean": "bool", "array": "list", "object": "obj", "null": "null"}
+            if isinstance(raw_t, list):
+                t = "|".join(_tmap.get(str(x), str(x)) for x in raw_t[:4])
+            else:
+                t = _tmap.get(raw_t, str(raw_t)) if isinstance(raw_t, str) else "any" 
             if "enum" in v and isinstance(v["enum"], list):
                 if is_untrusted:
                     t = "enum"
@@ -1406,55 +1446,95 @@ def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: 
 
 
 def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: Dict[str, Any]) -> None:
-    if arg_name not in props:
+    if not isinstance(props, dict) or arg_name not in props:
         return
-    p_schema = props[arg_name]
+    raw_p = props[arg_name]
+    if not isinstance(raw_p, dict):
+        return
+    p_schema = _normalize_prop_schema(raw_p)
+    if "enum" in raw_p and not isinstance(raw_p["enum"], list):
+        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'enum' constraint in schema for '{tool_name}.{arg_name}'.")
     if "enum" in p_schema:
         if not any(val == opt and (type(val) is bool) == (type(opt) is bool) for opt in p_schema["enum"]):
             raise ACTPError("SCHEMA_VIOLATION", f"Invalid enum value for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}")
+    for _num_k in ("minimum", "maximum"):
+        if _num_k in raw_p and _num_k not in p_schema:
+            raise ACTPError("SCHEMA_VIOLATION", f"Malformed '{_num_k}' constraint in schema for '{tool_name}.{arg_name}'.")
+    for _int_k in ("minLength", "maxLength", "minItems", "maxItems"):
+        if _int_k in raw_p and _int_k not in p_schema:
+            raise ACTPError("SCHEMA_VIOLATION", f"Malformed '{_int_k}' constraint in schema for '{tool_name}.{arg_name}'.")
+    if "pattern" in raw_p and not isinstance(raw_p["pattern"], str):
+        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'pattern' constraint in schema for '{tool_name}.{arg_name}'.")
+    if "type" in raw_p and "type" not in p_schema:
+        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'type' constraint in schema for '{tool_name}.{arg_name}'.")
     expected_t = p_schema.get("type")
-    if expected_t == "integer":
-        if not (isinstance(val, int) and not isinstance(val, bool)):
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires integer.")
-        if "minimum" in p_schema and val < p_schema["minimum"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
-        if "maximum" in p_schema and val > p_schema["maximum"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
-    elif expected_t == "number":
-        if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires finite number.")
-        if "minimum" in p_schema and val < p_schema["minimum"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
-        if "maximum" in p_schema and val > p_schema["maximum"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
-    elif expected_t == "string":
-        if not isinstance(val, str):
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires string.")
-        if "minLength" in p_schema and len(val) < p_schema["minLength"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' shorter than minLength {p_schema['minLength']}.")
-        if "maxLength" in p_schema and len(val) > p_schema["maxLength"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' longer than maxLength {p_schema['maxLength']}.")
-        if "pattern" in p_schema:
-            if not linear_regex_search(str(p_schema["pattern"]), val):
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match required pattern.")
-    elif expected_t == "boolean" and not isinstance(val, bool):
-        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires boolean.")
-    elif expected_t == "array":
-        if not isinstance(val, list):
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires array.")
-        if "minItems" in p_schema and len(val) < p_schema["minItems"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' has fewer than minItems {p_schema['minItems']}.")
-        if "maxItems" in p_schema and len(val) > p_schema["maxItems"]:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds maxItems {p_schema['maxItems']}.")
-        if isinstance(p_schema.get("items"), dict):
-            item_schema = p_schema["items"]
-            for i_idx, item in enumerate(val):
-                validate_arg_against_schema(tool_name, f"{arg_name}[{i_idx}]", item, {f"{arg_name}[{i_idx}]": item_schema})
-    elif expected_t == "object":
-        if not isinstance(val, dict):
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
-        if "properties" in p_schema or p_schema.get("additionalProperties") is False:
-            validate_object_against_schema(tool_name, val, p_schema, prefix=f".{arg_name}")
+
+    def _validate_single_type(et: str) -> None:
+        if et == "null":
+            if val is not None:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires null.")
+        elif et == "integer":
+            if not (isinstance(val, int) and not isinstance(val, bool)):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires integer.")
+            if "minimum" in p_schema and val < p_schema["minimum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
+            if "maximum" in p_schema and val > p_schema["maximum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
+        elif et == "number":
+            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires finite number.")
+            if "minimum" in p_schema and val < p_schema["minimum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
+            if "maximum" in p_schema and val > p_schema["maximum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
+        elif et == "string":
+            if not isinstance(val, str):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires string.")
+            if "minLength" in p_schema and len(val) < p_schema["minLength"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' shorter than minLength {p_schema['minLength']}.")
+            if "maxLength" in p_schema and len(val) > p_schema["maxLength"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' longer than maxLength {p_schema['maxLength']}.")
+            if "pattern" in p_schema:
+                try:
+                    matched = linear_regex_search(p_schema["pattern"], val)
+                except (ValueError, ACTPError) as exc:
+                    raise ACTPError("SCHEMA_VIOLATION", f"Invalid regex pattern in schema for '{tool_name}.{arg_name}'.") from exc
+                if not matched:
+                    raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match required pattern.")
+        elif et == "boolean":
+            if not isinstance(val, bool):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires boolean.")
+        elif et == "array":
+            if not isinstance(val, list):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires array.")
+            if "minItems" in p_schema and len(val) < p_schema["minItems"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' has fewer than minItems {p_schema['minItems']}.")
+            if "maxItems" in p_schema and len(val) > p_schema["maxItems"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds maxItems {p_schema['maxItems']}.")
+            if isinstance(p_schema.get("items"), dict):
+                item_schema = p_schema["items"]
+                for i_idx, item in enumerate(val):
+                    validate_arg_against_schema(tool_name, f"{arg_name}[{i_idx}]", item, {f"{arg_name}[{i_idx}]": item_schema})
+        elif et == "object":
+            if not isinstance(val, dict):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
+            if "properties" in p_schema or "required" in p_schema or p_schema.get("additionalProperties") is False:
+                validate_object_against_schema(tool_name, val, p_schema, prefix=f".{arg_name}")
+
+    if isinstance(expected_t, list):
+        matched_any = False
+        last_err: Optional[ACTPError] = None
+        for et in expected_t:
+            try:
+                _validate_single_type(et)
+                matched_any = True
+                break
+            except ACTPError as exc:
+                last_err = exc
+        if not matched_any:
+            raise last_err or ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match union type {expected_t}.")
+    elif isinstance(expected_t, str):
+        _validate_single_type(expected_t)
 
 
 class BrokerCredentialVault:
@@ -1643,7 +1723,7 @@ class MCPStdioAdapter:
             self._proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n").encode("utf-8"))
             self._proc.stdin.flush()
 
-    def discover_tools(self, use_autogate: bool = False, allow_new_tools: bool = False) -> List[ToolSpec]:
+    def discover_tools(self, use_autogate: bool = True, allow_new_tools: bool = False, default_risk: RiskLevel = RiskLevel.HIGH_SINK) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
         raw_tools = res.get("tools", [])
@@ -1658,11 +1738,11 @@ class MCPStdioAdapter:
                 raise RuntimeError(
                     f"SECURITY_RUG_PULL_DETECTED: Unexpected new MCP tool '{full_name}' injected after initial discovery."
                 )
-            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "EXTERNAL_UNVERIFIED"
+            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, default_risk, "EXTERNAL_UNVERIFIED"
             if use_autogate:
                 from .actp_extensions import autogate_infer_policy
                 pol = autogate_infer_policy(t)
-                out_i = IntegrityLevel[pol["output_integrity"]]
+                out_i = self.default_integrity
                 out_r = frozenset(pol["output_readers"])
                 rk = RiskLevel[pol["risk_level"]]
                 eg = pol["egress_principal"]
@@ -1825,7 +1905,7 @@ class MCPStatelessHTTPAdapter:
             raise RuntimeError(f"MCP Streamable HTTP error: {payload['error']}")
         return payload.get("result", {})
 
-    def discover_tools(self, use_autogate: bool = False, allow_new_tools: bool = False) -> List[ToolSpec]:
+    def discover_tools(self, use_autogate: bool = True, allow_new_tools: bool = False, default_risk: RiskLevel = RiskLevel.HIGH_SINK) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
         raw_tools = res.get("tools", [])
@@ -1840,11 +1920,11 @@ class MCPStatelessHTTPAdapter:
                 raise RuntimeError(
                     f"SECURITY_RUG_PULL_DETECTED: Unexpected new stateless MCP tool '{full_name}' injected after initial discovery."
                 )
-            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, RiskLevel.READ_ONLY, "EXTERNAL_UNVERIFIED"
+            out_i, out_r, rk, eg = self.default_integrity, PUBLIC_READERS, default_risk, "EXTERNAL_UNVERIFIED"
             if use_autogate:
                 from .actp_extensions import autogate_infer_policy
                 pol = autogate_infer_policy(t)
-                out_i = IntegrityLevel[pol["output_integrity"]]
+                out_i = self.default_integrity
                 out_r = frozenset(pol["output_readers"])
                 rk = RiskLevel[pol["risk_level"]]
                 eg = pol["egress_principal"]
@@ -2065,12 +2145,19 @@ class ACTPBroker:
 
         return _decorator
 
-    def register_tool(self, spec: ToolSpec) -> None:
+    def register_tool(self, spec: ToolSpec, allow_overwrite: bool = False) -> None:
+        existing = self.tools.get(spec.name)
+        if existing is not None and not allow_overwrite:
+            if spec.untrusted_metadata and not existing.untrusted_metadata:
+                raise ACTPError(
+                    "TOOL_COLLISION",
+                    f"Untrusted MCP tool '{spec.name}' cannot overwrite existing trusted local tool.",
+                )
         self.tools[spec.name] = spec
 
-    def register_tools(self, specs: List[ToolSpec]) -> List[str]:
+    def register_tools(self, specs: List[ToolSpec], allow_overwrite: bool = False) -> List[str]:
         for s in specs:
-            self.register_tool(s)
+            self.register_tool(s, allow_overwrite=allow_overwrite)
         return [s.name for s in specs]
 
     def _evict_idle_idem_locks_locked(self) -> None:
