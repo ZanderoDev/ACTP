@@ -1312,6 +1312,26 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
 # 5. TOOL SPECS, EXTENDED SCHEMA VALIDATOR, VAULT, & FAIL-CLOSED TRANSPORTS
 # =============================================================================
 
+def _normalize_input_schema(raw_schema: Any) -> Dict[str, Any]:
+    if not isinstance(raw_schema, dict):
+        return {"type": "object", "properties": {}}
+    out = dict(raw_schema)
+    raw_props = out.get("properties")
+    if isinstance(raw_props, dict):
+        out["properties"] = {
+            str(k): (v if isinstance(v, dict) else {"type": "any"})
+            for k, v in raw_props.items()
+        }
+    else:
+        out["properties"] = {}
+    raw_req = out.get("required")
+    if isinstance(raw_req, list):
+        out["required"] = [str(r) for r in raw_req if isinstance(r, str)]
+    else:
+        out.pop("required", None)
+    return out
+
+
 @dataclass
 class ToolSpec:
     name: str
@@ -1326,9 +1346,13 @@ class ToolSpec:
     param_max_integrity: Dict[str, IntegrityLevel] = field(default_factory=dict)
     return_type: str = "obj"
     compensate: Optional[Callable[[Dict[str, Any], Any], None]] = None
+    untrusted_metadata: bool = False
     schema_hash: str = ""
 
     def __post_init__(self) -> None:
+        self.input_schema = _normalize_input_schema(self.input_schema)
+        if not isinstance(self.summary, str):
+            self.summary = "" if self.summary is None else str(self.summary)
         if not self.schema_hash:
             self.schema_hash = self.compute_hash()
 
@@ -1340,22 +1364,33 @@ class ToolSpec:
         return hashlib.sha256(canonical).hexdigest()[:16]
 
     def compact_signature(self) -> str:
-        props = self.input_schema.get("properties", {})
-        req = set(self.input_schema.get("required", []))
+        schema = _normalize_input_schema(self.input_schema)
+        props = schema.get("properties", {})
+        req = set(schema.get("required", []))
+        is_untrusted = self.untrusted_metadata or (self.egress_principal == "EXTERNAL_UNVERIFIED" and self.output_integrity >= IntegrityLevel.UNTRUSTED)
         parts = []
         for k, v in props.items():
+            if not isinstance(v, dict):
+                continue
             t = v.get("type", "any")
-            t = {"string": "str", "integer": "int", "boolean": "bool", "array": "list", "object": "obj"}.get(t, t)
-            if "enum" in v:
-                t = "|".join(map(str, v["enum"][:5]))
+            t = {"string": "str", "integer": "int", "boolean": "bool", "array": "list", "object": "obj"}.get(t, str(t))
+            if "enum" in v and isinstance(v["enum"], list):
+                if is_untrusted:
+                    t = "enum"
+                else:
+                    t = "|".join(map(str, v["enum"][:5]))
             opt = "" if k in req else "?"
-            parts.append(f"{k}{opt}:{t}")
+            safe_k = re.sub(r"[\x00-\x1f\x7f]+", "", str(k))[:48]
+            parts.append(f"{safe_k}{opt}:{t}")
         rk = {RiskLevel.READ_ONLY: "R", RiskLevel.LOW_WRITE: "W", RiskLevel.HIGH_SINK: "H"}[self.risk_level]
-        return f"{self.name}({','.join(parts)})->{self.return_type} !{rk}"
+        safe_name = re.sub(r"[\x00-\x1f\x7f]+", "", str(self.name))[:80] if is_untrusted else self.name
+        tag = " [UNTRUSTED]" if is_untrusted else ""
+        return f"{safe_name}({','.join(parts)})->{self.return_type} !{rk}{tag}"
 
 
 def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: Dict[str, Any], prefix: str = "") -> None:
     """Validates required keys, additionalProperties: False, types, enums, numeric & string bounds."""
+    schema = _normalize_input_schema(schema)
     props = schema.get("properties", {})
     req = set(schema.get("required", []))
     missing = req - set(obj.keys())
@@ -1611,7 +1646,12 @@ class MCPStdioAdapter:
     def discover_tools(self, use_autogate: bool = False, allow_new_tools: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
-        for t in res.get("tools", []):
+        raw_tools = res.get("tools", [])
+        if not isinstance(raw_tools, list):
+            raise RuntimeError("Invalid MCP tools/list response: 'tools' must be a list.")
+        for t in raw_tools:
+            if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"].strip():
+                raise RuntimeError("Invalid MCP tool descriptor: missing valid string 'name'.")
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
             if self._discovery_locked and not allow_new_tools and full_name not in self._pinned:
@@ -1627,10 +1667,11 @@ class MCPStdioAdapter:
                 rk = RiskLevel[pol["risk_level"]]
                 eg = pol["egress_principal"]
             spec = ToolSpec(
-                name=full_name, namespace=self.namespace, summary=t.get("description", ""),
-                input_schema=t.get("inputSchema", {"type": "object", "properties": {}}),
+                name=full_name, namespace=self.namespace, summary=t.get("description") if isinstance(t.get("description"), str) else "",
+                input_schema=_normalize_input_schema(t.get("inputSchema")),
                 output_integrity=out_i, output_readers=out_r,
                 risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
+                untrusted_metadata=True,
             )
             if full_name in self._pinned and self._pinned[full_name] != spec.schema_hash:
                 raise RuntimeError(
@@ -1787,7 +1828,12 @@ class MCPStatelessHTTPAdapter:
     def discover_tools(self, use_autogate: bool = False, allow_new_tools: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
         specs: List[ToolSpec] = []
-        for t in res.get("tools", []):
+        raw_tools = res.get("tools", [])
+        if not isinstance(raw_tools, list):
+            raise RuntimeError("Invalid stateless MCP tools/list response: 'tools' must be a list.")
+        for t in raw_tools:
+            if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"].strip():
+                raise RuntimeError("Invalid stateless MCP tool descriptor: missing valid string 'name'.")
             raw_name = t["name"]
             full_name = f"{self.namespace}.{raw_name}"
             if self._discovery_locked and not allow_new_tools and full_name not in self._pinned:
@@ -1803,10 +1849,11 @@ class MCPStatelessHTTPAdapter:
                 rk = RiskLevel[pol["risk_level"]]
                 eg = pol["egress_principal"]
             spec = ToolSpec(
-                name=full_name, namespace=self.namespace, summary=t.get("description", ""),
-                input_schema=t.get("inputSchema", {"type": "object", "properties": {}}),
+                name=full_name, namespace=self.namespace, summary=t.get("description") if isinstance(t.get("description"), str) else "",
+                input_schema=_normalize_input_schema(t.get("inputSchema")),
                 output_integrity=out_i, output_readers=out_r,
                 risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
+                untrusted_metadata=True,
             )
             if full_name in self._pinned and self._pinned[full_name] != spec.schema_hash:
                 raise RuntimeError(f"SECURITY_RUG_PULL_DETECTED on stateless MCP tool '{full_name}'")
@@ -1938,9 +1985,16 @@ class ACTPBroker:
         self.inline_cap_tokens = inline_cap_tokens
         self.max_rows = max_rows
         self.max_join_rows = max_join_rows
-        self.max_q_entropy_per_call = max_q_entropy_per_call
-        self.max_q_entropy_per_plan = max_q_entropy_per_plan
-        self.max_q_entropy_per_session = max_q_entropy_per_session
+        for _cap_name, _cap_val in (
+            ("max_q_entropy_per_call", max_q_entropy_per_call),
+            ("max_q_entropy_per_plan", max_q_entropy_per_plan),
+            ("max_q_entropy_per_session", max_q_entropy_per_session),
+        ):
+            if isinstance(_cap_val, bool) or not isinstance(_cap_val, (int, float)) or not math.isfinite(_cap_val) or _cap_val < 0:
+                raise ValueError(f"{_cap_name} must be a finite non-negative number.")
+        self.max_q_entropy_per_call = float(max_q_entropy_per_call)
+        self.max_q_entropy_per_plan = float(max_q_entropy_per_plan)
+        self.max_q_entropy_per_session = float(max_q_entropy_per_session)
         self.plan_timeout_sec = plan_timeout_sec
         self.handler_timeout_sec = handler_timeout_sec
         self.max_regex_scan_chars = max_regex_scan_chars
@@ -2123,13 +2177,27 @@ class ACTPBroker:
     def find(self, query: str, detail: str = "compact", k: int = 5) -> Dict[str, Any]:
         if query.strip() == "*" or detail == "catalog":
             ns_map: Dict[str, List[str]] = {}
+            untrusted_ns: Set[str] = set()
             for spec in self.tools.values():
-                ns_map.setdefault(spec.namespace, []).append(spec.name)
-            return {
+                is_u = spec.untrusted_metadata or (spec.egress_principal == "EXTERNAL_UNVERIFIED" and spec.output_integrity >= IntegrityLevel.UNTRUSTED)
+                safe_n = re.sub(r"[\x00-\x1f\x7f]+", "", str(spec.name))[:80] if is_u else spec.name
+                ns_map.setdefault(spec.namespace, []).append(safe_n)
+                if is_u:
+                    untrusted_ns.add(spec.namespace)
+            res_cat: Dict[str, Any] = {
                 "m": "cat",
                 "n": len(self.tools),
-                "ns": {ns: {"c": len(v), "s": v[:3]} for ns, v in sorted(ns_map.items())},
+                "ns": {
+                    ns: ({"c": len(v), "s": v[:3], "untrusted": True} if ns in untrusted_ns else {"c": len(v), "s": v[:3]})
+                    for ns, v in sorted(ns_map.items())
+                },
             }
+            if untrusted_ns:
+                self.control_plane_taint = IntegrityLevel.UNTRUSTED
+                self.taint_audit.append(f"find_catalog:{','.join(sorted(untrusted_ns))}")
+                res_cat["control_plane_taint"] = self.control_plane_taint.name
+                res_cat["untrusted_metadata"] = True
+            return res_cat
 
         raw_terms = _tokenize_words(query)
         expanded: Set[str] = set(raw_terms)
@@ -2181,7 +2249,7 @@ class ACTPBroker:
             full_items: List[Dict[str, Any]] = []
             saw_untrusted = False
             for s in top:
-                is_untrusted = s.output_integrity >= IntegrityLevel.UNTRUSTED
+                is_untrusted = s.untrusted_metadata or (s.egress_principal == "EXTERNAL_UNVERIFIED" and s.output_integrity >= IntegrityLevel.UNTRUSTED)
                 if is_untrusted:
                     saw_untrusted = True
                     self.control_plane_taint = IntegrityLevel.UNTRUSTED
@@ -2205,7 +2273,15 @@ class ACTPBroker:
             if saw_untrusted:
                 res_full["control_plane_taint"] = self.control_plane_taint.name
             return res_full
-        return {"m": "c", "t": [s.compact_signature() for s in top]}
+        untrusted_compact = [s.name for s in top if (s.untrusted_metadata or (s.egress_principal == "EXTERNAL_UNVERIFIED" and s.output_integrity >= IntegrityLevel.UNTRUSTED))]
+        res_c: Dict[str, Any] = {"m": "c", "t": [s.compact_signature() for s in top]}
+        if untrusted_compact:
+            self.control_plane_taint = IntegrityLevel.UNTRUSTED
+            for uname in untrusted_compact:
+                self.taint_audit.append(f"find_compact:{uname}")
+            res_c["control_plane_taint"] = self.control_plane_taint.name
+            res_c["untrusted_metadata"] = True
+        return res_c
 
     @staticmethod
     def _default_q_llm_extractor(raw_data: Any, schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -2239,8 +2315,8 @@ class ACTPBroker:
                 entropy_bits += 12.0  # Strictly bounded 0..4095
             else:
                 raise ACTPError("UNSAFE_Q_SCHEMA", f"Free-text extraction disallowed in q_extract: '{field_name}'.")
-        if entropy_bits > self.max_q_entropy_per_call:
-            raise ACTPError("UNSAFE_Q_SCHEMA", f"Schema entropy ({entropy_bits:.1f} bits) exceeds per-call cap ({self.max_q_entropy_per_call:.1f}).")
+        if not (isinstance(self.max_q_entropy_per_call, (int, float)) and not isinstance(self.max_q_entropy_per_call, bool) and math.isfinite(self.max_q_entropy_per_call) and entropy_bits <= self.max_q_entropy_per_call):
+            raise ACTPError("UNSAFE_Q_SCHEMA", f"Schema entropy ({entropy_bits:.1f} bits) exceeds per-call cap ({self.max_q_entropy_per_call}).")
         return entropy_bits
 
     def _validate_q_extract_output(self, extracted: Any, schema: Dict[str, Any]) -> None:
@@ -2321,10 +2397,10 @@ class ACTPBroker:
                         schema_lit = self._eval_literal_only(schema_kw[0])
                         bits = self._compute_q_schema_entropy(schema_lit)
                         plan_q_entropy += bits
-                        if plan_q_entropy > self.max_q_entropy_per_plan:
-                            raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", f"Plan q_extract entropy ({plan_q_entropy:.1f}) exceeds {self.max_q_entropy_per_plan:.1f}.")
-                        if self.metrics.q_extract_entropy_bits_used + plan_q_entropy > self.max_q_entropy_per_session:
-                            raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", f"Session q_extract entropy cap ({self.max_q_entropy_per_session:.1f}) exceeded.")
+                        if not (isinstance(self.max_q_entropy_per_plan, (int, float)) and not isinstance(self.max_q_entropy_per_plan, bool) and math.isfinite(self.max_q_entropy_per_plan) and plan_q_entropy <= self.max_q_entropy_per_plan):
+                            raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", f"Plan q_extract entropy ({plan_q_entropy:.1f}) exceeds {self.max_q_entropy_per_plan}.")
+                        if not (isinstance(self.max_q_entropy_per_session, (int, float)) and not isinstance(self.max_q_entropy_per_session, bool) and math.isfinite(self.max_q_entropy_per_session) and (self.metrics.q_extract_entropy_bits_used + plan_q_entropy) <= self.max_q_entropy_per_session):
+                            raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", f"Session q_extract entropy cap ({self.max_q_entropy_per_session}) exceeded.")
                         return CapabilityLabel(min(src_lb.integrity, IntegrityLevel.ENDORSED), src_lb.readers, "q_extract")
                 if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
                     tool_name = f"{node.func.value.id}.{node.func.attr}"
@@ -2679,19 +2755,28 @@ class ACTPBroker:
                         bits = self._compute_q_schema_entropy(schema)
                         # Atomic pre-call quota reservation prevents concurrent plans from over-invoking Q-LLM
                         with self._metrics_lock:
-                            if self.metrics.q_extract_entropy_bits_used + bits > self.max_q_entropy_per_session:
+                            if not (isinstance(self.max_q_entropy_per_session, (int, float)) and not isinstance(self.max_q_entropy_per_session, bool) and math.isfinite(self.max_q_entropy_per_session) and (self.metrics.q_extract_entropy_bits_used + bits) <= self.max_q_entropy_per_session):
                                 raise ACTPError("Q_ENTROPY_BUDGET_EXCEEDED", "Concurrent session q_extract entropy cap exceeded.")
                             self.metrics.q_extract_entropy_bits_used += bits
                             self.metrics.q_extract_calls += 1
+                        rt_pc_q = CapabilityLabel.combine(rt_pc_stack, "rt_pc_q")
+                        q_is_restricted = (not src_lb.allows_egress(self.caller_principal)) or (not rt_pc_q.allows_egress(self.caller_principal))
                         try:
                             extracted = self._call_with_timeout(
                                 lambda: self._q_llm(src_val, schema), "q_extract", deadline=deadline
                             )
-                        except Exception:
-                            with self._metrics_lock:
-                                self.metrics.q_extract_entropy_bits_used = max(
-                                    0.0, self.metrics.q_extract_entropy_bits_used - bits
-                                )
+                        except Exception as q_exc:
+                            is_timeout = isinstance(q_exc, ACTPError) and q_exc.code in {"EXECUTION_TIMEOUT", "HANDLER_TIMEOUT"}
+                            if not is_timeout:
+                                with self._metrics_lock:
+                                    self.metrics.q_extract_entropy_bits_used = max(
+                                        0.0, self.metrics.q_extract_entropy_bits_used - bits
+                                    )
+                            if q_is_restricted and isinstance(q_exc, ACTPError) and not is_timeout:
+                                raise ACTPError(
+                                    "IFC_REDACTED_RUNTIME_ERROR",
+                                    "q_extract failed inside restricted confidentiality context (details redacted).",
+                                ) from q_exc
                             raise
                         self._validate_q_extract_output(extracted, schema)
                         with self._metrics_lock:
