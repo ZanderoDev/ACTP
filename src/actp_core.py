@@ -459,6 +459,8 @@ class CASHeap:
             return
         raw = entry.data if isinstance(entry.data, bytes) else self._serialize(entry.data)
         self._ensure_disk_budget(len(raw))
+        if self._disk_used + len(raw) > self.max_disk_bytes:
+            raise ACTPError("DISK_BUDGET_EXCEEDED", f"Disk budget ({self.max_disk_bytes} bytes) exhausted during spill.")
         if self._backend is not None:
             spill_path = self._backend.put_bytes(self.session_id, entry.cid, raw)
         else:
@@ -499,7 +501,8 @@ class CASHeap:
         self._verify_handle(handle)
         with self._lock:
             if handle not in self._entries:
-                raise ACTPError("UNKNOWN_HANDLE", f"Capability handle '{handle}' not found in session heap.")
+                raise ACTPError("HANDLE_NOT_FOUND", f"Handle '{handle}' not found or evicted.")
+            self._entries.move_to_end(handle)
             entry = self._entries[handle]
             expected_cid = entry.cid
             label_canon = entry.label.canonical()
@@ -702,12 +705,12 @@ class LinearRegexEngine:
                 self.states[frag_e].eps.append(e)
                 frag_s, frag_e = s, e
             elif ch == "{":
-                m = re.match(r"\{(\d+)(?:,(\d*))?\}", self.pattern[self._pos:])
-                if m:
+                m = re.match(r"\{(\d*)(?:,(\d*))?\}", self.pattern[self._pos:])
+                if m and (m.group(1) != "" or (m.group(2) is not None and m.group(2) != "")):
                     self._pos += m.end()
                     if self._peek() == "?":
                         self._next()
-                    lo = int(m.group(1))
+                    lo = int(m.group(1)) if m.group(1) != "" else 0
                     hi_str = m.group(2)
                     if hi_str is None:
                         hi = lo
@@ -1085,6 +1088,11 @@ class ACTPCompiler:
 
     def _validate_expr(self, node: ast.AST, defined: Set[str]) -> None:
         if isinstance(node, ast.Constant):
+            v = node.value
+            if not isinstance(v, (str, int, float, bool, type(None))):
+                raise ACTPError("COMPILE_ERROR", f"Non-JSON constant literal '{type(v).__name__}' is disallowed.")
+            if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                raise ACTPError("COMPILE_ERROR", "Non-finite float constant (NaN/Infinity) is disallowed.")
             return
         if isinstance(node, ast.Name):
             if node.id.startswith("__"):
@@ -1408,23 +1416,30 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
 class BrokerCredentialVault:
     def __init__(self) -> None:
         self._secrets: Dict[str, str] = {}
+        self._lock = threading.RLock()
 
     def store(self, vault_uri: str, secret_value: str) -> None:
-        if not vault_uri.startswith("vault://"):
+        if not isinstance(vault_uri, str) or not vault_uri.startswith("vault://"):
             raise ValueError("Vault URI must start with 'vault://'")
-        self._secrets[vault_uri] = secret_value
+        if not isinstance(secret_value, str) or not secret_value:
+            raise ValueError("Vault secret value must be a non-empty string.")
+        with self._lock:
+            self._secrets[vault_uri] = secret_value
 
     def resolve_header(self, vault_uri: str) -> str:
-        if vault_uri not in self._secrets:
-            raise ACTPError("VAULT_SECRET_MISSING", f"Secret '{vault_uri}' not found in broker vault.")
-        return self._secrets[vault_uri]
+        with self._lock:
+            if vault_uri not in self._secrets:
+                raise ACTPError("VAULT_SECRET_MISSING", f"Secret '{vault_uri}' not found in broker vault.")
+            return self._secrets[vault_uri]
 
     def scrub_value(self, value: Any) -> Any:
-        if not self._secrets:
+        with self._lock:
+            secrets_snapshot = list(self._secrets.values())
+        if not secrets_snapshot:
             return value
         if isinstance(value, str):
             out = value
-            for sec in self._secrets.values():
+            for sec in secrets_snapshot:
                 if sec and sec in out:
                     out = out.replace(sec, "[REDACTED_VAULT_SECRET]")
             return out
@@ -1456,7 +1471,10 @@ class DirectVaultedDriver:
     ) -> ToolSpec:
         def _handler(args: Dict[str, Any]) -> Any:
             auth_token = self.vault.resolve_header(vault_uri)
-            raw_res = endpoint_fn(args, auth_token)
+            try:
+                raw_res = endpoint_fn(args, auth_token)
+            except ACTPError as exc:
+                raise ACTPError(exc.code, str(self.vault.scrub_value(exc.message)), suggestions=exc.suggestions) from exc
             return self.vault.scrub_value(raw_res)
 
         return ToolSpec(
@@ -1485,20 +1503,28 @@ class MCPStdioAdapter:
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._read_buf = bytearray()
         self._req_id = 0
+        self._io_lock = threading.RLock()
         self._pinned: Dict[str, str] = {}
         self._discovery_locked = False
 
     def start(self) -> Dict[str, Any]:
-        self._read_buf.clear()
-        self._proc = subprocess.Popen(
-            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
-        )
-        res = self._rpc("initialize", {
-            "protocolVersion": "2025-03-26", "capabilities": {},
-            "clientInfo": {"name": "actp-bridge", "version": "1.0.0"},
-        })
-        self._notify("notifications/initialized", {})
-        return res
+        with self._io_lock:
+            if self._proc is not None:
+                self.close()
+            self._read_buf.clear()
+            self._proc = subprocess.Popen(
+                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
+            )
+            try:
+                res = self._rpc("initialize", {
+                    "protocolVersion": "2025-03-26", "capabilities": {},
+                    "clientInfo": {"name": "actp-bridge", "version": "1.0.0"},
+                })
+                self._notify("notifications/initialized", {})
+                return res
+            except Exception:
+                self.close()
+                raise
 
     def close(self) -> None:
         if self._proc is not None:
@@ -1541,32 +1567,37 @@ class MCPStdioAdapter:
             self._read_buf.extend(chunk)
 
     def _rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
-        assert self._proc is not None and self._proc.stdin and self._proc.stdout
-        self._req_id += 1
-        expected_id = self._req_id
-        req = {"jsonrpc": "2.0", "id": expected_id, "method": method, "params": params}
-        self._proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
-        self._proc.stdin.flush()
-        deadline = time.perf_counter() + self.rpc_timeout_sec
-        while True:
-            raw_line = self._read_line_with_deadline(deadline, method)
-            line_s = raw_line.decode("utf-8", errors="replace").strip()
-            if not line_s:
-                continue
-            resp = json.loads(line_s)
-            if not isinstance(resp, dict):
-                continue
-            resp_id = resp.get("id")
-            if "id" not in resp or isinstance(resp_id, bool) or resp_id != expected_id:
-                continue
-            if "error" in resp:
-                raise RuntimeError(f"MCP RPC error: {resp['error']}")
-            return resp["result"]
+        with self._io_lock:
+            assert self._proc is not None and self._proc.stdin and self._proc.stdout
+            self._req_id += 1
+            expected_id = self._req_id
+            req = {"jsonrpc": "2.0", "id": expected_id, "method": method, "params": params}
+            self._proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+            self._proc.stdin.flush()
+            deadline = time.perf_counter() + self.rpc_timeout_sec
+            while True:
+                raw_line = self._read_line_with_deadline(deadline, method)
+                line_s = raw_line.decode("utf-8", errors="replace").strip()
+                if not line_s:
+                    continue
+                try:
+                    resp = json.loads(line_s)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(resp, dict):
+                    continue
+                resp_id = resp.get("id")
+                if "id" not in resp or isinstance(resp_id, bool) or resp_id != expected_id:
+                    continue
+                if "error" in resp:
+                    raise RuntimeError(f"MCP RPC error: {resp['error']}")
+                return resp.get("result", {})
 
     def _notify(self, method: str, params: Dict[str, Any]) -> None:
-        assert self._proc is not None and self._proc.stdin
-        self._proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n").encode("utf-8"))
-        self._proc.stdin.flush()
+        with self._io_lock:
+            assert self._proc is not None and self._proc.stdin
+            self._proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n").encode("utf-8"))
+            self._proc.stdin.flush()
 
     def discover_tools(self, use_autogate: bool = False, allow_new_tools: bool = False) -> List[ToolSpec]:
         res = self._rpc("tools/list", {})
@@ -1609,7 +1640,7 @@ class MCPStdioAdapter:
             if res.get("isError"):
                 err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
-            if len(content) == 1 and content[0].get("type") == "text":
+            if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
                 try:
                     return json.loads(txt)
@@ -1639,6 +1670,7 @@ class MCPStatelessHTTPAdapter:
         self.rpc_timeout_sec = rpc_timeout_sec
         self.max_response_bytes = max_response_bytes
         self._req_id = 0
+        self._id_lock = threading.Lock()
         self._pinned: Dict[str, str] = {}
         self._session_id: Optional[str] = None
         self._initialized = False
@@ -1676,25 +1708,33 @@ class MCPStatelessHTTPAdapter:
                 raise
 
     @staticmethod
-    def _parse_http_or_sse(raw_text: str, content_type: str) -> Dict[str, Any]:
+    def _parse_http_or_sse(raw_text: str, content_type: str, expected_id: Optional[int] = None) -> Dict[str, Any]:
         if "text/event-stream" in content_type.lower() or raw_text.lstrip().startswith("event:") or raw_text.lstrip().startswith("data:"):
+            matched_obj: Optional[Dict[str, Any]] = None
             last_obj: Optional[Dict[str, Any]] = None
             for line in raw_text.splitlines():
                 if line.startswith("data:"):
                     chunk = line[5:].strip()
                     if chunk and chunk != "[DONE]":
-                        last_obj = json.loads(chunk)
-            if last_obj is None:
+                        obj = json.loads(chunk)
+                        if isinstance(obj, dict):
+                            last_obj = obj
+                            if expected_id is not None and not isinstance(obj.get("id"), bool) and obj.get("id") == expected_id:
+                                matched_obj = obj
+            chosen = matched_obj if matched_obj is not None else last_obj
+            if chosen is None:
                 raise RuntimeError("Empty SSE response from MCP HTTP server.")
-            return last_obj
+            return chosen
         return json.loads(raw_text)
 
     def _rpc(self, method: str, params: Dict[str, Any], _retry_init: bool = True) -> Dict[str, Any]:
-        self._req_id += 1
+        with self._id_lock:
+            self._req_id += 1
+            expected_id = self._req_id
         req_params = {**params, "_meta": {"stateless": True, "client": "actp-http-adapter"}}
         body = {
             "jsonrpc": "2.0",
-            "id": self._req_id,
+            "id": expected_id,
             "method": method,
             "params": req_params,
         }
@@ -1725,12 +1765,12 @@ class MCPStatelessHTTPAdapter:
             raw_bytes = resp.read(self.max_response_bytes + 1)
             if len(raw_bytes) > self.max_response_bytes:
                 raise ACTPError("OBJECT_TOO_LARGE", "MCP HTTP response exceeded max_response_bytes.")
-            payload = self._parse_http_or_sse(raw_bytes.decode("utf-8"), ctype)
+            payload = self._parse_http_or_sse(raw_bytes.decode("utf-8"), ctype, expected_id=expected_id)
         if not isinstance(payload, dict):
             raise RuntimeError("Invalid MCP HTTP JSON-RPC response (expected object).")
         resp_id = payload.get("id")
-        if "id" not in payload or isinstance(resp_id, bool) or resp_id != self._req_id:
-            raise RuntimeError(f"MCP HTTP JSON-RPC response id mismatch (expected {self._req_id}).")
+        if "id" not in payload or isinstance(resp_id, bool) or resp_id != expected_id:
+            raise RuntimeError(f"MCP HTTP JSON-RPC response id mismatch (expected {expected_id}).")
         if "error" in payload:
             raise RuntimeError(f"MCP Streamable HTTP error: {payload['error']}")
         return payload.get("result", {})
@@ -1773,7 +1813,7 @@ class MCPStatelessHTTPAdapter:
             if res.get("isError"):
                 err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
-            if len(content) == 1 and content[0].get("type") == "text":
+            if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
                 try:
                     return json.loads(txt)
@@ -2085,7 +2125,7 @@ class ACTPBroker:
             if score > 0.15:
                 scored.append((score, spec))
         scored.sort(key=lambda x: (-x[0], x[1].name))
-        top = [s for _, s in scored[:k]]
+        top = [] if k <= 0 else [s for _, s in scored[:k]]
 
         if detail == "full":
             return {

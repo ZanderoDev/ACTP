@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "actp"
-version = "0.1.0a10"
+version = "0.1.0a11"
 description = "Research prototype: Algebraic Capability Transport Protocol — total-functional tool broker with 3-tier dual-lattice IFC for LLM agents."
 readme = "README_PYPI.md"
 license = "Apache-2.0"
