@@ -9,6 +9,7 @@ import time
 import subprocess
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..actp_core import (
@@ -41,6 +42,38 @@ def _validate_namespace(name: str) -> str:
     return clean
 
 
+UPSTREAM_TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+def _validate_upstream_url(url: str) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise ACTPError("INVALID_URL", "Upstream URL must be a non-empty string.")
+    raw = url.strip()
+    if any(ch in raw for ch in ("\r", "\n", "\x00")):
+        raise ACTPError("INVALID_URL", "Upstream URL contains illegal control characters.")
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ACTPError("INVALID_URL", f"Only http/https upstream URLs are allowed, got {parsed.scheme!r}.")
+    if not parsed.hostname:
+        raise ACTPError("INVALID_URL", "Upstream URL must include a valid hostname.")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ACTPError("INVALID_URL", f"Invalid port in upstream URL: {exc}") from exc
+    if port is not None and (port < 1 or port > 65535):
+        raise ACTPError("INVALID_URL", f"Port out of range in upstream URL: {port}")
+    return raw
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_upstream_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_HTTP_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+
+
 def _http_post_jsonrpc(
     url: str,
     payload: Dict[str, Any],
@@ -49,6 +82,7 @@ def _http_post_jsonrpc(
     timeout_sec: float = 10.0,
     extra_headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
+    url = _validate_upstream_url(url)
     body = json.dumps(payload).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
@@ -64,7 +98,7 @@ def _http_post_jsonrpc(
         headers.update(extra_headers)
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+        with _SAFE_HTTP_OPENER.open(req, timeout=timeout_sec) as resp:
             raw = resp.read(MAX_UPSTREAM_BYTES + 1)
             if len(raw) > MAX_UPSTREAM_BYTES:
                 raise ACTPError("BUDGET_EXCEEDED", "Upstream HTTP response exceeded 10MB limit.")
@@ -156,6 +190,11 @@ def _classify_tools(
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
             raise ACTPError("SCHEMA_VIOLATION", "Upstream MCP tool entry missing valid 'name'.")
         raw_name = item["name"].strip()
+        if not UPSTREAM_TOOL_NAME_RE.match(raw_name):
+            raise ACTPError(
+                "INVALID_TOOL_NAME",
+                f"Invalid upstream tool name {raw_name!r}: must match ^[A-Za-z_][A-Za-z0-9_]{{0,63}}$.",
+            )
         full_name = f"{namespace}.{raw_name}"
         raw_desc = str(item.get("description", ""))[:500]
         raw_schema = item.get("inputSchema")
@@ -266,6 +305,7 @@ class UpstreamBinder:
 
     def bind_http(self, url: str, name: str, *, timeout_sec: float = 10.0) -> Dict[str, Any]:
         ns = _validate_namespace(name)
+        url = _validate_upstream_url(url)
         raw_tools = self._discover_http(url, timeout_sec=timeout_sec)
         classified = _classify_tools(ns, raw_tools, self.policy)
         source_id, rev, diff = self.registry.upsert_source_and_tools(

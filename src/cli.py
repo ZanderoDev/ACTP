@@ -453,15 +453,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "install":
         tm = TokenManager(home_dir)
-        res = install_client(
-            args.client,
-            tm,
-            gateway_url=args.gateway_url,
-            mode=args.mode,
-            principal_id=args.principal,
-            output_path=Path(args.output) if args.output else None,
-            apply=args.apply,
-        )
+        try:
+            res = install_client(
+                args.client,
+                tm,
+                gateway_url=args.gateway_url,
+                mode=args.mode,
+                principal_id=args.principal,
+                output_path=Path(args.output) if args.output else None,
+                apply=args.apply,
+            )
+        except (ValueError, OSError) as exc:
+            _print_json({"ok": False, "code": "INSTALL_FAILED", "error": str(exc)}, no_color=no_color)
+            return 1
         _print_json(res, no_color=no_color)
         return 0
 

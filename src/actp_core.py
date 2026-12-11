@@ -2189,6 +2189,11 @@ class ACTPBroker:
                 "INVALID_TOOL_NAME",
                 f"Invalid tool name {name!r}: must match 'namespace.tool' using valid identifiers.",
             )
+        if name.split(".", 1)[0].lower() == "actp":
+            raise ACTPError(
+                "RESERVED_NAMESPACE",
+                f"Invalid tool name {name!r}: namespace 'actp' is reserved for Native ACTP primitives.",
+            )
         return name
 
     def tool(
