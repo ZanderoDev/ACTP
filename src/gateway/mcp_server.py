@@ -1,0 +1,849 @@
+"""Dual-Era ACTP MCP Server (2026-07-28 + Legacy) over Streamable HTTP, UDS, and Stdio."""
+
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import socket
+import socketserver
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from .. import __version__ as ACTP_VERSION
+from ..actp_core import (
+    ACTPBroker,
+    ACTPError,
+    IntegrityLevel,
+    PUBLIC_READERS,
+    RiskLevel,
+    SQLiteCASBackend,
+    ToolSpec,
+    validate_object_against_schema,
+)
+from .auth import (
+    LOOPBACK_HOSTS,
+    PrincipalContext,
+    TokenManager,
+    redact_sensitive,
+    validate_host_header,
+    validate_origin_header,
+)
+from .binding import (
+    LEGACY_MCP_VERSION,
+    MODERN_MCP_VERSION,
+    UpstreamBinder,
+    UpstreamTransportUncertainError,
+)
+from .crypto import KeyRing
+from .policies import PolicyConfig, load_policies
+from .registry import GatewayRegistry
+
+
+SUPPORTED_MCP_VERSIONS: Tuple[str, ...] = (
+    MODERN_MCP_VERSION,
+    LEGACY_MCP_VERSION,
+    "2025-06-18",
+    "2025-03-26",
+)
+MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB per JSON-RPC request
+
+
+NATIVE_TOOLS_SCHEMA: List[Dict[str, Any]] = [
+    {
+        "name": "actp.find",
+        "description": (
+            "Discover tools or incremental registry changes since a revision. "
+            "Supports query search (detail='compact'|'full'|'catalog') and delta sync via since_rev."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query or '*' for all tools"},
+                "detail": {"type": "string", "enum": ["compact", "full", "catalog"]},
+                "k": {"type": "integer", "minimum": 1, "maximum": 100},
+                "since_rev": {"type": "integer", "minimum": 0},
+                "namespace": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                "offset": {"type": "integer", "minimum": 0},
+            },
+        },
+    },
+    {
+        "name": "actp.run",
+        "description": (
+            "Execute an ACTP-IR plan inside the broker with Dual-Lattice IFC, "
+            "Capability CAS handles, and Approval Queue enforcement."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plan": {"type": "string", "description": "ACTP-IR program string"},
+                "session_handle": {"type": "string", "description": "Optional principal-scoped session handle"},
+                "approval_id": {"type": "string", "description": "Optional approved apr_* ID for retry-match"},
+            },
+            "required": ["plan"],
+        },
+    },
+]
+
+
+def _jsonrpc_ok(req_id: Any, result: Any, protocol_version: str = MODERN_MCP_VERSION) -> Dict[str, Any]:
+    if isinstance(result, dict):
+        meta = dict(result.get("_meta", {}))
+        meta["io.modelcontextprotocol/serverInfo"] = {
+            "name": "actp-gateway",
+            "version": ACTP_VERSION,
+        }
+        meta["io.modelcontextprotocol/protocolVersion"] = protocol_version
+        result = {**result, "_meta": meta}
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _jsonrpc_err(req_id: Any, code: int, message: str, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    err: Dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = data
+    return {"jsonrpc": "2.0", "id": req_id, "error": err}
+
+
+class ACTPGatewayEngine:
+    """Core execution engine shared by `/mcp` (Native), `/mcp/compat` (Compat), and Stdio."""
+
+    def __init__(
+        self,
+        *,
+        home_dir: Optional[Path] = None,
+        gateway_id: str = "local",
+        upstream_invoker: Optional[Callable[[Dict[str, Any], str, Dict[str, Any]], Any]] = None,
+    ) -> None:
+        self.home_dir = Path(home_dir) if home_dir else None
+        self.gateway_id = gateway_id
+        self.keyring = KeyRing(self.home_dir)
+        self.tokens = TokenManager(self.home_dir)
+        self.policy: PolicyConfig = load_policies(self.home_dir)
+        self.registry = GatewayRegistry(self.home_dir)
+        self.binder = UpstreamBinder(self.registry, self.policy)
+        self._custom_invoker = upstream_invoker
+        self._lock = threading.RLock()
+        self._brokers: Dict[Tuple[str, str], Tuple[ACTPBroker, int]] = {}
+        self._cas_backend: Optional[SQLiteCASBackend] = None
+        if self.policy.cas_mode == "persistent":
+            cas_path = self.keyring.home_dir / "cas.db"
+            self._cas_backend = SQLiteCASBackend(str(cas_path))
+            if os.name == "posix" and cas_path.exists():
+                os.chmod(cas_path, 0o600)
+
+    def close(self) -> None:
+        with self._lock:
+            for broker, _ in self._brokers.values():
+                try:
+                    broker.close()
+                except Exception:
+                    pass
+            self._brokers.clear()
+        self.registry.close()
+
+    def reload_policy(self) -> PolicyConfig:
+        with self._lock:
+            self.policy = load_policies(self.home_dir)
+            self.binder.policy = self.policy
+            return self.policy
+
+    def _resolve_session_id(self, principal: PrincipalContext, session_handle: Optional[str]) -> str:
+        """Bind session_id strictly under principal_id so harnesses cannot cross-contaminate."""
+        if session_handle and isinstance(session_handle, str) and session_handle.strip():
+            clean = session_handle.strip()[:64]
+            return f"{principal.principal_id}:{clean}"
+        return f"{principal.principal_id}:default"
+
+    def _invoke_source(self, source: Dict[str, Any], raw_name: str, args: Dict[str, Any]) -> Any:
+        if self._custom_invoker is not None:
+            return self._custom_invoker(source, raw_name, args)
+        return self.binder.invoke_upstream_tool(source, raw_name, args)
+
+    def _get_or_build_broker(self, principal: PrincipalContext, session_id: str) -> ACTPBroker:
+        cur_rev = self.registry.current_revision()
+        key = (principal.principal_id, session_id)
+        with self._lock:
+            cached = self._brokers.get(key)
+            if cached is not None and cached[1] == cur_rev:
+                return cached[0]
+
+            _, session_secret = self.keyring.derive_secret(
+                gateway_id=self.gateway_id,
+                principal_id=principal.principal_id,
+                session_id=session_id,
+                purpose="cas-session",
+            )
+            broker = ACTPBroker(
+                caller_principal=principal.principal_id,
+                session_id=session_id,
+                session_secret=session_secret,
+                storage_backend=self._cas_backend,
+            )
+
+            # Register all active registry tools authorized for this principal
+            sources_cache: Dict[str, Dict[str, Any]] = {}
+            for t in self.registry.list_tools(include_deleted=False):
+                tname = str(t["tool_name"])
+                if not self.policy.is_principal_allowed(principal.principal_id, tname):
+                    continue
+                sid = str(t["source_id"])
+                if sid not in sources_cache:
+                    src = self.registry.get_source_by_id(sid)
+                    if src:
+                        sources_cache[sid] = src
+                source = sources_cache.get(sid)
+                if not source:
+                    continue
+
+                risk_enum = RiskLevel[str(t["risk_level"])]
+                integ_enum = IntegrityLevel[str(t["integrity_level"])]
+                raw_name = str(t["raw_name"])
+                schema_fp = str(t["schema_fingerprint"])
+
+                def _make_handler(
+                    _src: Dict[str, Any],
+                    _raw: str,
+                    _tname: str,
+                    _sid: str,
+                    _fp: str,
+                    _risk: RiskLevel,
+                ) -> Callable[[Dict[str, Any]], Any]:
+                    def _handler(call_args: Dict[str, Any]) -> Any:
+                        if _risk == RiskLevel.HIGH_SINK:
+                            # Durable journal + atomic approval consumption
+                            claimed = self.registry.claim_approved_for_execution(
+                                principal_id=principal.principal_id,
+                                session_id=session_id,
+                                source_id=_sid,
+                                tool_name=_tname,
+                                canonical_args=call_args,
+                                schema_fingerprint=_fp,
+                                policy_revision=self.policy.policy_revision,
+                            )
+                            if not claimed:
+                                apr_id = self.registry.create_approval(
+                                    principal_id=principal.principal_id,
+                                    session_id=session_id,
+                                    source_id=_sid,
+                                    tool_name=_tname,
+                                    canonical_args=call_args,
+                                    schema_fingerprint=_fp,
+                                    policy_revision=self.policy.policy_revision,
+                                    ttl_sec=float(self.policy.approval_ttl_sec),
+                                )
+                                raise ACTPError(
+                                    "APPROVAL_REQUIRED",
+                                    f"Approval required: {apr_id} (run `actp approve {apr_id}` then retry).",
+                                )
+                            aid, jid = claimed
+                            try:
+                                out = self._invoke_source(_src, _raw, call_args)
+                                self.registry.complete_execution(aid, jid, "CONSUMED", result=out)
+                                return out
+                            except UpstreamTransportUncertainError as exc:
+                                self.registry.complete_execution(aid, jid, "UNKNOWN", error_text=str(exc))
+                                raise ACTPError(
+                                    "EXECUTION_OUTCOME_UNKNOWN",
+                                    f"Approval {aid} marked UNKNOWN after transport drop; manual reconciliation required.",
+                                ) from exc
+                            except Exception as exc:
+                                self.registry.complete_execution(aid, jid, "FAILED", error_text=str(exc))
+                                raise
+                        return self._invoke_source(_src, _raw, call_args)
+
+                    return _handler
+
+                spec = ToolSpec(
+                    name=tname,
+                    namespace=str(t["namespace"]),
+                    summary=str(t["summary"]),
+                    input_schema=dict(t["input_schema"]),
+                    output_integrity=integ_enum,
+                    output_readers=PUBLIC_READERS,
+                    risk_level=risk_enum,
+                    handler=_make_handler(source, raw_name, tname, sid, schema_fp, risk_enum),
+                    egress_principal=self.policy.egress_principal,
+                    untrusted_metadata=bool(t["untrusted_metadata"]),
+                    schema_hash=schema_fp,
+                )
+                broker.register_tool(spec, allow_overwrite=True)
+
+            self._brokers[key] = (broker, cur_rev)
+            return broker
+
+    def _call_native_tool(
+        self,
+        principal: PrincipalContext,
+        tool_name: str,
+        arguments: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        session_id = self._resolve_session_id(principal, arguments.get("session_handle"))
+        broker = self._get_or_build_broker(principal, session_id)
+
+        if tool_name == "actp.find":
+            if "since_rev" in arguments and arguments["since_rev"] is not None:
+                delta = self.registry.get_changes_since(
+                    int(arguments["since_rev"]),
+                    namespace=arguments.get("namespace"),
+                    limit=int(arguments.get("limit", 50)),
+                    offset=int(arguments.get("offset", 0)),
+                )
+                return {
+                    "content": [{"type": "text", "text": json.dumps(delta, ensure_ascii=False)}],
+                    "structuredContent": delta,
+                    "isError": False,
+                }
+            query = str(arguments.get("query", "*"))
+            detail = str(arguments.get("detail", "compact"))
+            k = int(arguments.get("k", 10))
+            found = broker.find(query, detail=detail, k=k)
+            found["registry_rev"] = self.registry.current_revision()
+            return {
+                "content": [{"type": "text", "text": json.dumps(found, ensure_ascii=False)}],
+                "structuredContent": found,
+                "isError": False,
+            }
+
+        if tool_name == "actp.run":
+            plan = arguments.get("plan")
+            if not isinstance(plan, str) or not plan.strip():
+                return {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "code": "INVALID_PARAMS", "error": "'plan' must be a non-empty string."})}],
+                    "isError": True,
+                }
+            # Pre-seed ACTP core approval token if there is an approved gateway approval matching this principal/session
+            approved_list = self.registry.list_approvals(status="APPROVED")
+            for apr in approved_list:
+                if apr["principal_id"] == principal.principal_id and apr["session_id"] == session_id:
+                    if apr["policy_revision"] == self.policy.policy_revision:
+                        try:
+                            broker.issue_approval(apr["tool_name"], apr["canonical_args"], ttl_sec=60.0)
+                        except Exception:
+                            pass
+            res = broker.run(plan)
+            # If ACTP core blocked on HIGH_SINK APPROVAL_REQUIRED before hitting handler,
+            # create a pending gateway approval if tool + args are resolvable, or return structured error.
+            if not res.get("ok") and res.get("code") == "APPROVAL_REQUIRED":
+                res["hint"] = "Use `actp approvals list` and `actp approve <id>` to authorize HIGH_SINK actions."
+            res["session_handle"] = session_id.split(":", 1)[1]
+            return {
+                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
+                "structuredContent": res,
+                "isError": not bool(res.get("ok")),
+            }
+
+        raise ACTPError("UNKNOWN_TOOL", f"Unknown Native ACTP primitive: {tool_name}")
+
+    def _call_compat_tool(
+        self,
+        principal: PrincipalContext,
+        tool_name: str,
+        arguments: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Compatibility Mode: per-call policy, schema validation, and Approval Queue.
+
+        Security note: Compatibility Mode enforces per-call authorization, schema pinning,
+        and HIGH_SINK approval, but does NOT provide full end-to-end pipeline IFC because
+        raw upstream tool outputs are returned directly to the calling model.
+        """
+        t = self.registry.get_tool(tool_name)
+        if not t:
+            raise ACTPError("UNKNOWN_TOOL", f"Tool '{tool_name}' is not registered.")
+        if not self.policy.is_principal_allowed(principal.principal_id, tool_name):
+            raise ACTPError("FORBIDDEN", f"Principal '{principal.principal_id}' is not authorized for '{tool_name}'.")
+
+        source = self.registry.get_source_by_id(str(t["source_id"]))
+        if not source or source.get("status") != "active":
+            raise ACTPError("UPSTREAM_UNAVAILABLE", f"Upstream source for '{tool_name}' is inactive.")
+
+        # Validate arguments against pinned input_schema
+        validate_object_against_schema(arguments, t["input_schema"], tool_name)
+
+        session_id = self._resolve_session_id(principal, None)
+        risk = str(t["risk_level"])
+        schema_fp = str(t["schema_fingerprint"])
+        source_id = str(t["source_id"])
+
+        if risk == "HIGH_SINK":
+            claimed = self.registry.claim_approved_for_execution(
+                principal_id=principal.principal_id,
+                session_id=session_id,
+                source_id=source_id,
+                tool_name=tool_name,
+                canonical_args=arguments,
+                schema_fingerprint=schema_fp,
+                policy_revision=self.policy.policy_revision,
+            )
+            if not claimed:
+                apr_id = self.registry.create_approval(
+                    principal_id=principal.principal_id,
+                    session_id=session_id,
+                    source_id=source_id,
+                    tool_name=tool_name,
+                    canonical_args=arguments,
+                    schema_fingerprint=schema_fp,
+                    policy_revision=self.policy.policy_revision,
+                    ttl_sec=float(self.policy.approval_ttl_sec),
+                )
+                payload = {
+                    "ok": False,
+                    "code": "APPROVAL_REQUIRED",
+                    "approval_id": apr_id,
+                    "tool": tool_name,
+                    "message": f"Action requires user approval. Run `actp approve {apr_id}` and retry identical call.",
+                }
+                return {
+                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                    "structuredContent": payload,
+                    "isError": True,
+                }
+            aid, jid = claimed
+            try:
+                out = self._invoke_source(source, str(t["raw_name"]), arguments)
+                self.registry.complete_execution(aid, jid, "CONSUMED", result=out)
+                return {
+                    "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+                    "structuredContent": out if isinstance(out, dict) else {"result": out},
+                    "isError": False,
+                }
+            except UpstreamTransportUncertainError as exc:
+                self.registry.complete_execution(aid, jid, "UNKNOWN", error_text=str(exc))
+                payload = {
+                    "ok": False,
+                    "code": "EXECUTION_OUTCOME_UNKNOWN",
+                    "approval_id": aid,
+                    "message": "Upstream connection dropped during execution; outcome UNKNOWN. Do not auto-retry; reconcile manually.",
+                }
+                return {
+                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                    "structuredContent": payload,
+                    "isError": True,
+                }
+            except Exception as exc:
+                self.registry.complete_execution(aid, jid, "FAILED", error_text=str(exc))
+                raise
+
+        # READ_ONLY / LOW_WRITE
+        out = self._invoke_source(source, str(t["raw_name"]), arguments)
+        return {
+            "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+            "structuredContent": out if isinstance(out, dict) else {"result": out},
+            "isError": False,
+        }
+
+    def handle_jsonrpc(
+        self,
+        *,
+        mode: str,
+        principal: PrincipalContext,
+        req: Dict[str, Any],
+        header_protocol_version: Optional[str] = None,
+        header_method: Optional[str] = None,
+        header_name: Optional[str] = None,
+    ) -> Tuple[int, Optional[Dict[str, Any]]]:
+        """Process a single JSON-RPC 2.0 request/notification. Returns `(http_status, response_dict_or_None)`."""
+        if not isinstance(req, dict) or req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
+            return 400, _jsonrpc_err(None, -32600, "Invalid JSON-RPC 2.0 request.")
+
+        req_id = req.get("id")
+        method = str(req["method"])
+        params = req.get("params") if isinstance(req.get("params"), dict) else {}
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+
+        # Header consistency checks (MCP 2026-07-28)
+        meta_ver = meta.get("io.modelcontextprotocol/protocolVersion")
+        if header_protocol_version is not None:
+            if header_protocol_version not in SUPPORTED_MCP_VERSIONS:
+                return 400, _jsonrpc_err(
+                    req_id,
+                    -32022,
+                    "Unsupported protocol version",
+                    {"supported": list(SUPPORTED_MCP_VERSIONS), "requested": header_protocol_version},
+                )
+            if meta_ver is not None and str(meta_ver) != header_protocol_version:
+                return 400, _jsonrpc_err(
+                    req_id,
+                    -32023,
+                    "HeaderMismatch: MCP-Protocol-Version header does not match _meta protocolVersion.",
+                )
+        if meta_ver is not None and str(meta_ver) not in SUPPORTED_MCP_VERSIONS:
+            return 400, _jsonrpc_err(
+                req_id,
+                -32022,
+                "Unsupported protocol version",
+                {"supported": list(SUPPORTED_MCP_VERSIONS), "requested": str(meta_ver)},
+            )
+        if header_method is not None and header_method != method:
+            return 400, _jsonrpc_err(req_id, -32023, "HeaderMismatch: Mcp-Method does not match JSON-RPC method.")
+        if header_name is not None and method == "tools/call":
+            if str(params.get("name", "")) != header_name:
+                return 400, _jsonrpc_err(req_id, -32023, "HeaderMismatch: Mcp-Name does not match params.name.")
+
+        proto_ver = str(meta_ver or header_protocol_version or MODERN_MCP_VERSION)
+
+        # Notifications (no id)
+        if req_id is None:
+            if method in ("notifications/initialized", "notifications/cancelled"):
+                return 202, None
+            return 202, None
+
+        # 1. Modern 2026-07-28 mandatory discovery RPC
+        if method == "server/discover":
+            return 200, _jsonrpc_ok(
+                req_id,
+                {
+                    "supportedVersions": list(SUPPORTED_MCP_VERSIONS),
+                    "protocolVersion": MODERN_MCP_VERSION,
+                    "serverInfo": {"name": "actp-gateway", "version": ACTP_VERSION},
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                    },
+                    "mode": mode,
+                },
+                protocol_version=proto_ver,
+            )
+
+        # 2. Legacy 2025-11-25 (and earlier) initialize handshake
+        if method == "initialize":
+            req_ver = str(params.get("protocolVersion", LEGACY_MCP_VERSION))
+            negotiated = req_ver if req_ver in SUPPORTED_MCP_VERSIONS else LEGACY_MCP_VERSION
+            return 200, _jsonrpc_ok(
+                req_id,
+                {
+                    "protocolVersion": negotiated,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "actp-gateway", "version": ACTP_VERSION},
+                },
+                protocol_version=negotiated,
+            )
+
+        # 3. tools/list
+        if method == "tools/list":
+            if mode == "native":
+                if "mcp:native" not in principal.scopes:
+                    return 403, _jsonrpc_err(req_id, -32001, "Token lacks 'mcp:native' scope.")
+                return 200, _jsonrpc_ok(req_id, {"tools": NATIVE_TOOLS_SCHEMA}, protocol_version=proto_ver)
+            else:
+                if "mcp:compat" not in principal.scopes:
+                    return 403, _jsonrpc_err(req_id, -32001, "Token lacks 'mcp:compat' scope.")
+                tools_out: List[Dict[str, Any]] = []
+                for t in self.registry.list_tools(include_deleted=False):
+                    tname = str(t["tool_name"])
+                    if not self.policy.is_principal_allowed(principal.principal_id, tname):
+                        continue
+                    prefix = "[UNTRUSTED] " if t["untrusted_metadata"] else ""
+                    tools_out.append(
+                        {
+                            "name": tname,
+                            "description": f"{prefix}{t['summary']} (risk={t['risk_level']}, compat per-call enforcement)",
+                            "inputSchema": t["input_schema"],
+                        }
+                    )
+                return 200, _jsonrpc_ok(req_id, {"tools": tools_out}, protocol_version=proto_ver)
+
+        # 4. tools/call
+        if method == "tools/call":
+            tname = params.get("name")
+            targs = params.get("arguments", {})
+            if not isinstance(tname, str) or not tname.strip():
+                return 400, _jsonrpc_err(req_id, -32602, "Invalid params: 'name' must be a non-empty string.")
+            if not isinstance(targs, dict):
+                return 400, _jsonrpc_err(req_id, -32602, "Invalid params: 'arguments' must be an object.")
+            try:
+                if mode == "native":
+                    if "mcp:native" not in principal.scopes:
+                        return 403, _jsonrpc_err(req_id, -32001, "Token lacks 'mcp:native' scope.")
+                    result = self._call_native_tool(principal, tname, targs)
+                else:
+                    if "mcp:compat" not in principal.scopes:
+                        return 403, _jsonrpc_err(req_id, -32001, "Token lacks 'mcp:compat' scope.")
+                    result = self._call_compat_tool(principal, tname, targs)
+                return 200, _jsonrpc_ok(req_id, result, protocol_version=proto_ver)
+            except ACTPError as exc:
+                return 200, _jsonrpc_ok(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": json.dumps({"ok": False, "code": exc.code, "error": exc.message})}],
+                        "isError": True,
+                    },
+                    protocol_version=proto_ver,
+                )
+
+        # Unknown RPC method -> HTTP 404 + JSON-RPC -32601 per MCP 2026-07-28
+        return 404, _jsonrpc_err(req_id, -32601, f"Method not found: {method}")
+
+
+class _UnixThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    address_family = socket.AF_UNIX
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        self.socket.bind(self.server_address)
+        self.server_name = "localhost"
+        self.server_port = 0
+
+
+class _TCPThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class ACTPHTTPGateway:
+    """Loopback Streamable HTTP (or Unix Domain Socket) ACTP Gateway hosting `/mcp` and `/mcp/compat`."""
+
+    def __init__(
+        self,
+        engine: ACTPGatewayEngine,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 1400,
+        uds_path: Optional[str] = None,
+        allowed_hosts: Optional[Set[str]] = None,
+        allowed_origins: Optional[Set[str]] = None,
+        require_protocol_version_header: bool = True,
+    ) -> None:
+        self.engine = engine
+        self.host = host
+        self.port = port
+        self.uds_path = uds_path
+        self.allowed_hosts = allowed_hosts if allowed_hosts is not None else set(LOOPBACK_HOSTS)
+        self.allowed_origins = allowed_origins
+        self.require_protocol_version_header = require_protocol_version_header
+        self._server: Optional[http.server.HTTPServer] = None
+
+    def _build_handler(self) -> type[http.server.BaseHTTPRequestHandler]:
+        gateway = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:
+                # Safe redacted stderr logging (never leaks tokens/secrets)
+                msg = format % args
+                safe = redact_sensitive(msg)
+                sys.stderr.write(f"[actp-gateway] {safe}\n")
+
+            def _send_json(self, status: int, body: Optional[Dict[str, Any]], as_sse: bool = False) -> None:
+                if status >= 400:
+                    self.close_connection = True
+                if body is None:
+                    self.send_response(status)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                if as_sse:
+                    sse_bytes = b"event: message\ndata: " + raw + b"\n\n"
+                    self.send_response(status)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Content-Length", str(len(sse_bytes)))
+                    self.end_headers()
+                    self.wfile.write(sse_bytes)
+                else:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+
+            def _security_preflight(self) -> bool:
+                if not gateway.uds_path:
+                    if not validate_host_header(self.headers.get("Host"), gateway.allowed_hosts):
+                        self._send_json(403, _jsonrpc_err(None, -32000, "Forbidden: invalid Host header."))
+                        return False
+                if not validate_origin_header(self.headers.get("Origin"), gateway.allowed_origins):
+                    self._send_json(403, _jsonrpc_err(None, -32000, "Forbidden: invalid Origin header."))
+                    return False
+                return True
+
+            def do_GET(self) -> None:
+                if not self._security_preflight():
+                    return
+                if self.path == "/health":
+                    self._send_json(
+                        200,
+                        {
+                            "status": "ok",
+                            "service": "actp-gateway",
+                            "version": ACTP_VERSION,
+                            "mcp_version": MODERN_MCP_VERSION,
+                            "endpoints": ["/mcp", "/mcp/compat"],
+                        },
+                    )
+                    return
+                if self.path in ("/mcp", "/mcp/compat"):
+                    # MCP 2026-07-28 removes standalone GET SSE stream -> 405 Method Not Allowed
+                    self.send_response(405)
+                    self.send_header("Allow", "POST")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self._send_json(404, {"error": "Not found"})
+
+            def do_DELETE(self) -> None:
+                if not self._security_preflight():
+                    return
+                if self.path in ("/mcp", "/mcp/compat"):
+                    self.send_response(405)
+                    self.send_header("Allow", "POST")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self._send_json(404, {"error": "Not found"})
+
+            def do_OPTIONS(self) -> None:
+                # Never emit wildcard CORS
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                if not self._security_preflight():
+                    return
+                if self.path == "/mcp":
+                    mode = "native"
+                elif self.path == "/mcp/compat":
+                    mode = "compat"
+                else:
+                    self._send_json(404, {"error": "Not found"})
+                    return
+
+                principal = gateway.engine.tokens.authenticate_bearer(self.headers.get("Authorization"))
+                if principal is None:
+                    self.close_connection = True
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Bearer realm="actp-gateway"')
+                    body = json.dumps(_jsonrpc_err(None, -32001, "Unauthorized: valid Bearer token required.")).encode("utf-8")
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                proto_hdr = self.headers.get("MCP-Protocol-Version")
+                if gateway.require_protocol_version_header and not proto_hdr:
+                    self._send_json(
+                        400,
+                        _jsonrpc_err(
+                            None,
+                            -32600,
+                            "Missing required MCP-Protocol-Version header.",
+                            {"supported": list(SUPPORTED_MCP_VERSIONS)},
+                        ),
+                    )
+                    return
+
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    self._send_json(400, _jsonrpc_err(None, -32700, "Invalid Content-Length."))
+                    return
+                if length <= 0 or length > MAX_HTTP_BODY_BYTES:
+                    self._send_json(413 if length > MAX_HTTP_BODY_BYTES else 400, _jsonrpc_err(None, -32700, "Invalid body size."))
+                    return
+
+                raw = self.rfile.read(length)
+                try:
+                    req = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    self._send_json(400, _jsonrpc_err(None, -32700, "Parse error: invalid JSON."))
+                    return
+
+                status, resp = gateway.engine.handle_jsonrpc(
+                    mode=mode,
+                    principal=principal,
+                    req=req,
+                    header_protocol_version=proto_hdr,
+                    header_method=self.headers.get("Mcp-Method"),
+                    header_name=self.headers.get("Mcp-Name"),
+                )
+                accept = (self.headers.get("Accept") or "").lower()
+                as_sse = ("text/event-stream" in accept) and ("application/json" not in accept)
+                self._send_json(status, resp, as_sse=as_sse)
+
+        return _Handler
+
+    def start(self) -> Tuple[str, int]:
+        handler = self._build_handler()
+        if self.uds_path:
+            sock_path = Path(self.uds_path)
+            if sock_path.exists():
+                sock_path.unlink()
+            self._server = _UnixThreadingHTTPServer(str(sock_path), handler)
+            if os.name == "posix":
+                os.chmod(sock_path, 0o600)
+            return str(sock_path), 0
+        self._server = _TCPThreadingHTTPServer((self.host, self.port), handler)
+        addr, actual_port = self._server.server_address[:2]
+        return str(addr), int(actual_port)
+
+    def serve_forever(self) -> None:
+        if self._server is None:
+            self.start()
+        assert self._server is not None
+        self._server.serve_forever()
+
+    def shutdown(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+            if self.uds_path:
+                try:
+                    Path(self.uds_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
+def serve_stdio_mcp(
+    engine: ACTPGatewayEngine,
+    *,
+    principal_id: str = "stdio_local",
+    mode: str = "native",
+    stdin: Any = None,
+    stdout: Any = None,
+) -> int:
+    """Serve Dual-Era MCP JSON-RPC 2.0 over newline-delimited stdin/stdout."""
+    in_stream = stdin if stdin is not None else sys.stdin
+    out_stream = stdout if stdout is not None else sys.stdout
+    principal = PrincipalContext(
+        token_id="stdio",
+        harness_name="stdio",
+        principal_id=principal_id,
+        scopes=("mcp:native", "mcp:compat"),
+    )
+    max_line = 2 * 1024 * 1024
+    while True:
+        line = in_stream.readline(max_line + 1)
+        if not line:
+            break
+        if len(line) > max_line and not line.endswith("\n"):
+            while True:
+                rest = in_stream.readline(max_line)
+                if not rest or rest.endswith("\n"):
+                    break
+            out_stream.write(json.dumps(_jsonrpc_err(None, -32600, "Line exceeds 2MB limit.")) + "\n")
+            out_stream.flush()
+            continue
+        s = line.strip()
+        if not s:
+            continue
+        try:
+            req = json.loads(s)
+        except json.JSONDecodeError:
+            out_stream.write(json.dumps(_jsonrpc_err(None, -32700, "Parse error.")) + "\n")
+            out_stream.flush()
+            continue
+        _, resp = engine.handle_jsonrpc(mode=mode, principal=principal, req=req)
+        if resp is not None:
+            out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            out_stream.flush()
+    return 0

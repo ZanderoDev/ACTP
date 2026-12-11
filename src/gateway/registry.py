@@ -1,0 +1,719 @@
+"""Persistent SQLite Registry, Revision Engine, Atomic Approval Queue, and Execution Journal."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from .crypto import DEFAULT_HOME_DIR, ensure_secure_dir
+
+
+APPROVAL_TERMINAL_STATES = {"REJECTED", "CONSUMED", "FAILED", "UNKNOWN", "EXPIRED"}
+
+
+def canonical_json(obj: Any) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def hash_canonical(obj: Any) -> str:
+    return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+class GatewayRegistry:
+    """Thread-safe SQLite store for bindings, tools, revisions, approvals, and skill state."""
+
+    def __init__(self, home_dir: Optional[Path] = None) -> None:
+        self.home_dir = ensure_secure_dir(Path(home_dir) if home_dir else DEFAULT_HOME_DIR)
+        self.db_path = self.home_dir / "registry.db"
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        if os.name == "posix" and self.db_path.exists():
+            os.chmod(self.db_path, 0o600)
+        self._init_schema()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA foreign_keys=ON;")
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sources (
+                    source_id TEXT PRIMARY KEY,
+                    name TEXT UNIQUE NOT NULL,
+                    transport TEXT NOT NULL,
+                    endpoint_url TEXT,
+                    command_json TEXT,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    last_sync_rev INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS tools (
+                    tool_name TEXT PRIMARY KEY,
+                    source_id TEXT NOT NULL,
+                    namespace TEXT NOT NULL,
+                    raw_name TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    input_schema_json TEXT NOT NULL,
+                    schema_fingerprint TEXT NOT NULL,
+                    risk_level TEXT NOT NULL,
+                    integrity_level TEXT NOT NULL,
+                    untrusted_metadata INTEGER NOT NULL DEFAULT 1,
+                    added_rev INTEGER NOT NULL,
+                    updated_rev INTEGER NOT NULL,
+                    deleted INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY (source_id) REFERENCES sources(source_id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS revisions (
+                    rev INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp REAL NOT NULL,
+                    change_type TEXT NOT NULL,
+                    summary_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS approvals (
+                    approval_id TEXT PRIMARY KEY,
+                    principal_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    canonical_args_hash TEXT NOT NULL,
+                    canonical_args_json TEXT NOT NULL,
+                    schema_fingerprint TEXT NOT NULL,
+                    policy_revision TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL,
+                    decided_at REAL,
+                    decided_by TEXT,
+                    result_json TEXT,
+                    error_text TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_approvals_lookup
+                ON approvals(principal_id, session_id, source_id, tool_name, canonical_args_hash, status);
+
+                CREATE TABLE IF NOT EXISTS execution_journal (
+                    journal_id TEXT PRIMARY KEY,
+                    approval_id TEXT,
+                    principal_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    canonical_args_hash TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    started_at REAL NOT NULL,
+                    finished_at REAL,
+                    note TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS skill_sync_state (
+                    namespace TEXT PRIMARY KEY,
+                    last_synced_rev INTEGER NOT NULL,
+                    skill_path TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    approved_at REAL NOT NULL
+                );
+                """
+            )
+
+    def current_revision(self) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT COALESCE(MAX(rev), 0) AS r FROM revisions").fetchone()
+            return int(row["r"]) if row else 0
+
+    def _bump_revision_locked(self, change_type: str, summary: Dict[str, Any]) -> int:
+        cur = self._conn.execute(
+            "INSERT INTO revisions(timestamp, change_type, summary_json) VALUES (?, ?, ?)",
+            (time.time(), change_type, canonical_json(summary)),
+        )
+        return int(cur.lastrowid)
+
+    def upsert_source_and_tools(
+        self,
+        *,
+        name: str,
+        transport: str,
+        endpoint_url: Optional[str],
+        command: Optional[List[str]],
+        tools: List[Dict[str, Any]],
+        change_type: str = "bind",
+    ) -> Tuple[str, int, Dict[str, int]]:
+        """Atomically persist/update a bound MCP source and its discovered tools."""
+        now = time.time()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._conn.execute(
+                    "SELECT source_id FROM sources WHERE name = ?", (name,)
+                ).fetchone()
+                if existing:
+                    source_id = str(existing["source_id"])
+                    self._conn.execute(
+                        """UPDATE sources
+                           SET transport=?, endpoint_url=?, command_json=?, status='active', updated_at=?
+                           WHERE source_id=?""",
+                        (transport, endpoint_url, json.dumps(command) if command is not None else None, now, source_id),
+                    )
+                else:
+                    source_id = f"src_{secrets.token_hex(6)}"
+                    self._conn.execute(
+                        """INSERT INTO sources(source_id, name, transport, endpoint_url, command_json, status, created_at, updated_at, last_sync_rev)
+                           VALUES (?, ?, ?, ?, ?, 'active', ?, ?, 0)""",
+                        (source_id, name, transport, endpoint_url, json.dumps(command) if command is not None else None, now, now),
+                    )
+
+                prev_rows = self._conn.execute(
+                    "SELECT tool_name, schema_fingerprint, risk_level, summary, deleted FROM tools WHERE source_id = ?",
+                    (source_id,),
+                ).fetchall()
+                prev_map = {str(r["tool_name"]): dict(r) for r in prev_rows}
+
+                # Reserve next revision
+                rev = self._bump_revision_locked(change_type, {"namespace": name, "source_id": source_id})
+
+                seen_names = set()
+                added = 0
+                updated = 0
+                removed = 0
+
+                for t in tools:
+                    tname = str(t["tool_name"])
+                    seen_names.add(tname)
+                    prev = prev_map.get(tname)
+                    schema_json = canonical_json(t["input_schema"])
+                    fp = str(t["schema_fingerprint"])
+                    if prev is None:
+                        added += 1
+                        self._conn.execute(
+                            """INSERT INTO tools(
+                                tool_name, source_id, namespace, raw_name, summary,
+                                input_schema_json, schema_fingerprint, risk_level,
+                                integrity_level, untrusted_metadata, added_rev, updated_rev, deleted
+                               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                            (
+                                tname,
+                                source_id,
+                                name,
+                                str(t["raw_name"]),
+                                str(t["summary"]),
+                                schema_json,
+                                fp,
+                                str(t["risk_level"]),
+                                str(t["integrity_level"]),
+                                1 if t.get("untrusted_metadata", True) else 0,
+                                rev,
+                                rev,
+                            ),
+                        )
+                    else:
+                        changed = (
+                            prev["deleted"] == 1
+                            or prev["schema_fingerprint"] != fp
+                            or prev["risk_level"] != str(t["risk_level"])
+                            or prev["summary"] != str(t["summary"])
+                        )
+                        if changed:
+                            updated += 1
+                            self._conn.execute(
+                                """UPDATE tools
+                                   SET raw_name=?, summary=?, input_schema_json=?, schema_fingerprint=?,
+                                       risk_level=?, integrity_level=?, untrusted_metadata=?,
+                                       updated_rev=?, deleted=0
+                                   WHERE tool_name=?""",
+                                (
+                                    str(t["raw_name"]),
+                                    str(t["summary"]),
+                                    schema_json,
+                                    fp,
+                                    str(t["risk_level"]),
+                                    str(t["integrity_level"]),
+                                    1 if t.get("untrusted_metadata", True) else 0,
+                                    rev,
+                                    tname,
+                                ),
+                            )
+
+                for old_name, prev in prev_map.items():
+                    if old_name not in seen_names and prev["deleted"] == 0:
+                        removed += 1
+                        self._conn.execute(
+                            "UPDATE tools SET deleted=1, updated_rev=? WHERE tool_name=?",
+                            (rev, old_name),
+                        )
+
+                self._conn.execute(
+                    "UPDATE sources SET last_sync_rev=?, updated_at=? WHERE source_id=?",
+                    (rev, now, source_id),
+                )
+                self._conn.execute(
+                    "UPDATE revisions SET summary_json=? WHERE rev=?",
+                    (
+                        canonical_json(
+                            {
+                                "namespace": name,
+                                "source_id": source_id,
+                                "added": added,
+                                "updated": updated,
+                                "removed": removed,
+                            }
+                        ),
+                        rev,
+                    ),
+                )
+                self._conn.execute("COMMIT")
+                return source_id, rev, {"added": added, "updated": updated, "removed": removed}
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def remove_source(self, name: str) -> Tuple[bool, int]:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute("SELECT source_id FROM sources WHERE name = ?", (name,)).fetchone()
+                if not row:
+                    self._conn.execute("ROLLBACK")
+                    return False, self.current_revision()
+                source_id = str(row["source_id"])
+                rev = self._bump_revision_locked("unbind", {"namespace": name, "source_id": source_id})
+                self._conn.execute(
+                    "UPDATE tools SET deleted=1, updated_rev=? WHERE source_id=?",
+                    (rev, source_id),
+                )
+                self._conn.execute(
+                    "UPDATE sources SET status='unbound', updated_at=?, last_sync_rev=? WHERE source_id=?",
+                    (time.time(), rev, source_id),
+                )
+                self._conn.execute("COMMIT")
+                return True, rev
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def list_sources(self, include_unbound: bool = False) -> List[Dict[str, Any]]:
+        with self._lock:
+            if include_unbound:
+                rows = self._conn.execute("SELECT * FROM sources ORDER BY name").fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM sources WHERE status='active' ORDER BY name"
+                ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["command"] = json.loads(d["command_json"]) if d["command_json"] else None
+                out.append(d)
+            return out
+
+    def get_source_by_id(self, source_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM sources WHERE source_id = ?", (source_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["command"] = json.loads(d["command_json"]) if d["command_json"] else None
+            return d
+
+    def get_source_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM sources WHERE name = ? AND status='active'", (name,)
+            ).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["command"] = json.loads(d["command_json"]) if d["command_json"] else None
+            return d
+
+    def list_tools(
+        self,
+        *,
+        namespace: Optional[str] = None,
+        include_deleted: bool = False,
+    ) -> List[Dict[str, Any]]:
+        with self._lock:
+            clauses = []
+            params: List[Any] = []
+            if namespace:
+                clauses.append("namespace = ?")
+                params.append(namespace)
+            if not include_deleted:
+                clauses.append("deleted = 0")
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = self._conn.execute(f"SELECT * FROM tools {where} ORDER BY tool_name", params).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["input_schema"] = json.loads(d["input_schema_json"])
+                d["untrusted_metadata"] = bool(d["untrusted_metadata"])
+                d["deleted"] = bool(d["deleted"])
+                out.append(d)
+            return out
+
+    def get_tool(self, tool_name: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM tools WHERE tool_name = ? AND deleted = 0", (tool_name,)
+            ).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["input_schema"] = json.loads(d["input_schema_json"])
+            d["untrusted_metadata"] = bool(d["untrusted_metadata"])
+            d["deleted"] = bool(d["deleted"])
+            return d
+
+    def get_changes_since(
+        self,
+        since_rev: int,
+        *,
+        namespace: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """Incremental delta discovery for Revision Engine."""
+        with self._lock:
+            cur_rev = self.current_revision()
+            clauses = ["updated_rev > ?"]
+            params: List[Any] = [int(since_rev)]
+            if namespace:
+                clauses.append("namespace = ?")
+                params.append(namespace)
+            where = " AND ".join(clauses)
+            rows = self._conn.execute(
+                f"SELECT * FROM tools WHERE {where} ORDER BY updated_rev ASC, tool_name ASC LIMIT ? OFFSET ?",
+                params + [int(limit) + 1, int(offset)],
+            ).fetchall()
+            has_more = len(rows) > limit
+            rows = rows[:limit]
+
+            added: List[Dict[str, Any]] = []
+            updated: List[Dict[str, Any]] = []
+            removed: List[str] = []
+            for r in rows:
+                if r["deleted"]:
+                    removed.append(str(r["tool_name"]))
+                else:
+                    entry = {
+                        "tool_name": str(r["tool_name"]),
+                        "namespace": str(r["namespace"]),
+                        "risk_level": str(r["risk_level"]),
+                        "schema_fingerprint": str(r["schema_fingerprint"]),
+                        "untrusted_metadata": bool(r["untrusted_metadata"]),
+                        "updated_rev": int(r["updated_rev"]),
+                    }
+                    if int(r["added_rev"]) > since_rev:
+                        added.append(entry)
+                    else:
+                        updated.append(entry)
+            return {
+                "since_rev": int(since_rev),
+                "current_rev": cur_rev,
+                "added": added,
+                "updated": updated,
+                "removed": removed,
+                "has_more": has_more,
+            }
+
+    # --- Approval Queue & Durable Execution Journal ---
+
+    def _expire_stale_locked(self, now: float) -> None:
+        self._conn.execute(
+            "UPDATE approvals SET status='EXPIRED' WHERE status IN ('PENDING', 'APPROVED') AND expires_at <= ?",
+            (now,),
+        )
+
+    def create_approval(
+        self,
+        *,
+        principal_id: str,
+        session_id: str,
+        source_id: str,
+        tool_name: str,
+        canonical_args: Dict[str, Any],
+        schema_fingerprint: str,
+        policy_revision: str,
+        ttl_sec: float = 300.0,
+    ) -> str:
+        now = time.time()
+        args_hash = hash_canonical(canonical_args)
+        args_json = canonical_json(canonical_args)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._expire_stale_locked(now)
+                # Reuse existing active PENDING approval for identical request to avoid spam
+                existing = self._conn.execute(
+                    """SELECT approval_id FROM approvals
+                       WHERE principal_id=? AND session_id=? AND source_id=? AND tool_name=?
+                         AND canonical_args_hash=? AND schema_fingerprint=? AND policy_revision=?
+                         AND status='PENDING' AND expires_at > ?""",
+                    (principal_id, session_id, source_id, tool_name, args_hash, schema_fingerprint, policy_revision, now),
+                ).fetchone()
+                if existing:
+                    self._conn.execute("COMMIT")
+                    return str(existing["approval_id"])
+
+                approval_id = f"apr_{secrets.token_hex(6)}"
+                self._conn.execute(
+                    """INSERT INTO approvals(
+                        approval_id, principal_id, session_id, source_id, tool_name,
+                        canonical_args_hash, canonical_args_json, schema_fingerprint,
+                        policy_revision, status, created_at, expires_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)""",
+                    (
+                        approval_id,
+                        principal_id,
+                        session_id,
+                        source_id,
+                        tool_name,
+                        args_hash,
+                        args_json,
+                        schema_fingerprint,
+                        policy_revision,
+                        now,
+                        now + float(ttl_sec),
+                    ),
+                )
+                self._conn.execute("COMMIT")
+                return approval_id
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def list_approvals(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        now = time.time()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._expire_stale_locked(now)
+            self._conn.execute("COMMIT")
+            if status:
+                rows = self._conn.execute(
+                    "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC",
+                    (status.upper(),),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM approvals ORDER BY created_at DESC"
+                ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["canonical_args"] = json.loads(d["canonical_args_json"])
+                out.append(d)
+            return out
+
+    def get_approval(self, approval_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM approvals WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["canonical_args"] = json.loads(d["canonical_args_json"])
+            return d
+
+    def approve(self, approval_id: str, decided_by: str = "local_user") -> Tuple[bool, str]:
+        now = time.time()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._expire_stale_locked(now)
+                row = self._conn.execute(
+                    "SELECT status FROM approvals WHERE approval_id = ?", (approval_id,)
+                ).fetchone()
+                if not row:
+                    self._conn.execute("ROLLBACK")
+                    return False, f"Approval {approval_id} not found."
+                if row["status"] != "PENDING":
+                    self._conn.execute("ROLLBACK")
+                    return False, f"Approval {approval_id} is in state {row['status']}, cannot approve."
+                self._conn.execute(
+                    "UPDATE approvals SET status='APPROVED', decided_at=?, decided_by=? WHERE approval_id=?",
+                    (now, decided_by, approval_id),
+                )
+                self._conn.execute("COMMIT")
+                return True, f"Approval {approval_id} approved."
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def reject(self, approval_id: str, decided_by: str = "local_user") -> Tuple[bool, str]:
+        now = time.time()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._expire_stale_locked(now)
+                row = self._conn.execute(
+                    "SELECT status FROM approvals WHERE approval_id = ?", (approval_id,)
+                ).fetchone()
+                if not row:
+                    self._conn.execute("ROLLBACK")
+                    return False, f"Approval {approval_id} not found."
+                if row["status"] != "PENDING":
+                    self._conn.execute("ROLLBACK")
+                    return False, f"Approval {approval_id} is in state {row['status']}, cannot reject."
+                self._conn.execute(
+                    "UPDATE approvals SET status='REJECTED', decided_at=?, decided_by=? WHERE approval_id=?",
+                    (now, decided_by, approval_id),
+                )
+                self._conn.execute("COMMIT")
+                return True, f"Approval {approval_id} rejected."
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def claim_approved_for_execution(
+        self,
+        *,
+        principal_id: str,
+        session_id: str,
+        source_id: str,
+        tool_name: str,
+        canonical_args: Dict[str, Any],
+        schema_fingerprint: str,
+        policy_revision: str,
+        approval_id: Optional[str] = None,
+    ) -> Optional[Tuple[str, str]]:
+        """Atomically transition matching APPROVED record to EXECUTING + create journal entry.
+
+        Returns `(approval_id, journal_id)` if claimed, else `None`.
+        """
+        now = time.time()
+        args_hash = hash_canonical(canonical_args)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._expire_stale_locked(now)
+                if approval_id:
+                    row = self._conn.execute(
+                        """SELECT approval_id FROM approvals
+                           WHERE approval_id=? AND principal_id=? AND session_id=? AND source_id=?
+                             AND tool_name=? AND canonical_args_hash=? AND schema_fingerprint=?
+                             AND policy_revision=? AND status='APPROVED' AND expires_at > ?""",
+                        (
+                            approval_id,
+                            principal_id,
+                            session_id,
+                            source_id,
+                            tool_name,
+                            args_hash,
+                            schema_fingerprint,
+                            policy_revision,
+                            now,
+                        ),
+                    ).fetchone()
+                else:
+                    row = self._conn.execute(
+                        """SELECT approval_id FROM approvals
+                           WHERE principal_id=? AND session_id=? AND source_id=?
+                             AND tool_name=? AND canonical_args_hash=? AND schema_fingerprint=?
+                             AND policy_revision=? AND status='APPROVED' AND expires_at > ?
+                           ORDER BY decided_at ASC LIMIT 1""",
+                        (
+                            principal_id,
+                            session_id,
+                            source_id,
+                            tool_name,
+                            args_hash,
+                            schema_fingerprint,
+                            policy_revision,
+                            now,
+                        ),
+                    ).fetchone()
+                if not row:
+                    self._conn.execute("ROLLBACK")
+                    return None
+                aid = str(row["approval_id"])
+                jid = f"jrn_{secrets.token_hex(6)}"
+                self._conn.execute(
+                    "UPDATE approvals SET status='EXECUTING' WHERE approval_id=? AND status='APPROVED'",
+                    (aid,),
+                )
+                self._conn.execute(
+                    """INSERT INTO execution_journal(
+                        journal_id, approval_id, principal_id, session_id, tool_name,
+                        canonical_args_hash, state, started_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, 'EXECUTING', ?)""",
+                    (jid, aid, principal_id, session_id, tool_name, args_hash, now),
+                )
+                self._conn.execute("COMMIT")
+                return aid, jid
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def complete_execution(
+        self,
+        approval_id: str,
+        journal_id: str,
+        final_status: str,
+        *,
+        result: Any = None,
+        error_text: Optional[str] = None,
+    ) -> None:
+        if final_status not in ("CONSUMED", "FAILED", "UNKNOWN"):
+            raise ValueError(f"Invalid final approval state: {final_status}")
+        now = time.time()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute(
+                    "UPDATE approvals SET status=?, result_json=?, error_text=? WHERE approval_id=?",
+                    (
+                        final_status,
+                        canonical_json(result) if result is not None else None,
+                        error_text,
+                        approval_id,
+                    ),
+                )
+                self._conn.execute(
+                    "UPDATE execution_journal SET state=?, finished_at=?, note=? WHERE journal_id=?",
+                    (final_status, now, error_text, journal_id),
+                )
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    # --- Skill Sync State ---
+
+    def get_skill_state(self, namespace: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM skill_sync_state WHERE namespace = ?", (namespace,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_skill_state(self, namespace: str, rev: int, skill_path: str, content_hash: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO skill_sync_state(namespace, last_synced_rev, skill_path, content_hash, approved_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(namespace) DO UPDATE SET
+                     last_synced_rev=excluded.last_synced_rev,
+                     skill_path=excluded.skill_path,
+                     content_hash=excluded.content_hash,
+                     approved_at=excluded.approved_at""",
+                (namespace, int(rev), skill_path, content_hash, time.time()),
+            )
+
+    def integrity_check(self) -> str:
+        with self._lock:
+            row = self._conn.execute("PRAGMA integrity_check").fetchone()
+            return str(row[0]) if row else "unknown"
