@@ -68,7 +68,7 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v0.2.0a6` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v0.2.0a7` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
 

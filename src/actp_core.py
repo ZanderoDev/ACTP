@@ -1153,7 +1153,7 @@ class ACTPCompiler:
     def _validate_call(self, node: ast.Call, defined: Set[str]) -> None:
         if isinstance(node.func, ast.Name):
             if node.func.id not in self.ALLOWED_BUILTINS:
-                raise ACTPError("COMPILE_ERROR", f"Unknown builtin '{node.func.id}'.")
+                raise ACTPError("COMPILE_ERROR", f"Unknown builtin '{node.func.id}'. Tool calls must use 'namespace.tool(...)' syntax.")
             if node.func.id == "template":
                 if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
                     raise ACTPError("COMPILE_ERROR", "template() requires exactly 1 literal format string positional arg.")
@@ -2180,6 +2180,17 @@ class ACTPBroker:
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         self.close()
 
+    _VALID_TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
+
+    @classmethod
+    def _validate_tool_name(cls, name: Any) -> str:
+        if not isinstance(name, str) or not cls._VALID_TOOL_NAME_RE.match(name):
+            raise ACTPError(
+                "INVALID_TOOL_NAME",
+                f"Invalid tool name {name!r}: must match 'namespace.tool' using valid identifiers.",
+            )
+        return name
+
     def tool(
         self,
         name: str,
@@ -2191,9 +2202,11 @@ class ACTPBroker:
         risk: RiskLevel = RiskLevel.READ_ONLY,
         egress_principal: str = "internal_ops",
         compensate: Optional[Callable[[Dict[str, Any], Any], Any]] = None,
+        allow_overwrite: bool = False,
     ) -> Callable[[Callable[[Dict[str, Any]], Any]], Callable[[Dict[str, Any]], Any]]:
         """Decorator for concise tool registration on ACTPBroker."""
-        ns = name.split(".", 1)[0] if "." in name else "default"
+        self._validate_tool_name(name)
+        ns = name.split(".", 1)[0]
 
         def _decorator(fn: Callable[[Dict[str, Any]], Any]) -> Callable[[Dict[str, Any]], Any]:
             desc = summary or (fn.__doc__.strip().splitlines()[0] if fn.__doc__ else name)
@@ -2209,13 +2222,18 @@ class ACTPBroker:
                     handler=fn,
                     egress_principal=egress_principal,
                     compensate=compensate,
-                )
+                ),
+                allow_overwrite=allow_overwrite,
             )
             return fn
 
         return _decorator
 
     def register_tool(self, spec: ToolSpec, allow_overwrite: bool = False) -> None:
+        if not spec.untrusted_metadata:
+            self._validate_tool_name(spec.name)
+        elif not isinstance(spec.name, str) or not spec.name.strip():
+            raise ACTPError("INVALID_TOOL_NAME", "Tool name must be a non-empty string.")
         existing = self.tools.get(spec.name)
         if existing is not None and not allow_overwrite:
             if spec.untrusted_metadata and not existing.untrusted_metadata:
@@ -2223,6 +2241,10 @@ class ACTPBroker:
                     "TOOL_COLLISION",
                     f"Untrusted MCP tool '{spec.name}' cannot overwrite existing trusted local tool.",
                 )
+            raise ACTPError(
+                "TOOL_COLLISION",
+                f"Tool '{spec.name}' is already registered. Pass allow_overwrite=True to replace it.",
+            )
         self.tools[spec.name] = spec
 
     def register_tools(self, specs: List[ToolSpec], allow_overwrite: bool = False) -> List[str]:
