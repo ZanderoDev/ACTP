@@ -89,7 +89,7 @@ def _http_post_jsonrpc(
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": protocol_version,
         "Mcp-Method": str(payload.get("method", "")),
-        "User-Agent": "ACTP-Gateway/0.1",
+        "User-Agent": "ACTP-Gateway/1.0",
     }
     params = payload.get("params")
     if isinstance(params, dict) and "name" in params:
