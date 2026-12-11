@@ -67,6 +67,47 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
     print(broker.run('m = mail.read(); return bank.send_money(amount=m)')["code"])               # IFC_INTEGRITY_BLOCK
 ```
 
+
+## ACTP Gateway vNext (`v0.2.0a1` — Universal Binding, Dual-Era MCP & SkillForge)
+
+Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
+
+```bash
+# 1. Cek keamanan & inisialisasi ~/.actp/ (dir 0700, master.key & policies.toml 0600)
+actp doctor
+
+# 2. Bind MCP server HTTP maupun Stdio (otomatis discovery, schema pinning SHA-256, klasifikasi risiko)
+actp bind http://127.0.0.1:1800 --name computer
+actp bind --name localfs -- npx -y @modelcontextprotocol/server-filesystem ~/Documents
+actp list
+actp sync
+
+# 3. Buat Bearer token & konfigurasi khusus per harness (hermes | claude | codex | vscode)
+actp install hermes --mode native       # pratinjau config (tambahkan --apply untuk menulis)
+actp install claude --mode compat       # Compatibility Mode (/mcp/compat)
+
+# 4. Jalankan Gateway Dual-Endpoint (Native /mcp + Compatibility /mcp/compat)
+actp serve --port 1400
+# Opsional Unix Domain Socket atau Stdio MCP server:
+# actp serve --uds ~/.actp/actp.sock
+# actp serve --stdio --mode native
+
+# 5. Setujui atau tolak aksi HIGH_SINK (atomic retry-match)
+actp approvals list
+actp approve apr_1234567890ab
+actp reject  apr_1234567890ab
+
+# 6. Buat SKILL.md per namespace secara aman (sanitasi metadata UNTRUSTED + diff gate)
+actp skillforge bootstrap --output ACTP.md
+actp skillforge generate --output ./skills          # pratinjau diff
+actp skillforge generate --output ./skills --yes    # setujui & simpan
+```
+
+| Endpoint | Mode | Tool yang Terekspos | Jaminan Keamanan |
+|---|---|---|---|
+| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handle, delta sync (`since_rev`), Approval Queue |
+| `POST /mcp/compat` | **Compatibility** | Tool upstream asli (`ns.tool`) | Auth per-panggilan, schema pinning, policy & Approval Queue *(bukan full pipeline IFC)* |
+
 ## Arsitektur ACTP
 
 <p align="center">
