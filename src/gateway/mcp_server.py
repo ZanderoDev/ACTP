@@ -286,12 +286,19 @@ class ACTPGatewayEngine:
         broker = self._get_or_build_broker(principal, session_id)
 
         if tool_name == "actp.find":
+            def _strict_int(val: Any, name: str, lo: int, hi: int) -> int:
+                if isinstance(val, bool) or not isinstance(val, int):
+                    raise ACTPError("INVALID_PARAMS", f"Parameter '{name}' must be an integer.")
+                if val < lo or val > hi:
+                    raise ACTPError("INVALID_PARAMS", f"Parameter '{name}' out of range [{lo}, {hi}].")
+                return val
+
             if "since_rev" in arguments and arguments["since_rev"] is not None:
                 delta = self.registry.get_changes_since(
-                    int(arguments["since_rev"]),
-                    namespace=arguments.get("namespace"),
-                    limit=int(arguments.get("limit", 50)),
-                    offset=int(arguments.get("offset", 0)),
+                    _strict_int(arguments["since_rev"], "since_rev", 0, 10**9),
+                    namespace=str(arguments["namespace"]) if arguments.get("namespace") is not None else None,
+                    limit=_strict_int(arguments.get("limit", 50), "limit", 1, 200),
+                    offset=_strict_int(arguments.get("offset", 0), "offset", 0, 10**7),
                 )
                 return {
                     "content": [{"type": "text", "text": json.dumps(delta, ensure_ascii=False)}],
@@ -300,7 +307,7 @@ class ACTPGatewayEngine:
                 }
             query = str(arguments.get("query", "*"))
             detail = str(arguments.get("detail", "compact"))
-            k = int(arguments.get("k", 10))
+            k = _strict_int(arguments.get("k", 10), "k", 1, 100)
             found = broker.find(query, detail=detail, k=k)
             found["registry_rev"] = self.registry.current_revision()
             return {
@@ -621,6 +628,7 @@ class ACTPHTTPGateway:
 
         class _Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 15.0
 
             def log_message(self, format: str, *args: Any) -> None:
                 # Safe redacted stderr logging (never leaks tokens/secrets)

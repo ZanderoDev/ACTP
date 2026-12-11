@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -449,6 +450,8 @@ class GatewayRegistry:
         policy_revision: str,
         ttl_sec: float = 300.0,
     ) -> str:
+        if isinstance(ttl_sec, bool) or not isinstance(ttl_sec, (int, float)) or not math.isfinite(ttl_sec) or ttl_sec <= 0:
+            raise ValueError(f"Invalid approval ttl_sec: {ttl_sec}")
         now = time.time()
         args_hash = hash_canonical(canonical_args)
         args_json = canonical_json(canonical_args)

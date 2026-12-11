@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import select
+import time
 import subprocess
 import urllib.error
 import urllib.request
@@ -115,6 +117,10 @@ def _stdio_rpc_exchange(
             proc.stdin.flush()
             if "id" not in req:
                 continue  # Notification
+            if hasattr(select, "select"):
+                ready, _, _ = select.select([proc.stdout], [], [], timeout_sec)
+                if not ready:
+                    raise TimeoutError(f"Stdio MCP server timed out after {timeout_sec}s.")
             line = proc.stdout.readline(MAX_UPSTREAM_BYTES + 1)
             if not line:
                 raise ACTPError("UPSTREAM_EOF", "Stdio MCP server closed stdout unexpectedly.")
@@ -125,11 +131,12 @@ def _stdio_rpc_exchange(
                 raise ACTPError("UPSTREAM_PROTOCOL_ERROR", f"JSON-RPC id mismatch: expected {req['id']}, got {parsed.get('id')}")
             responses.append(parsed)
     finally:
-        try:
-            if proc.stdin:
-                proc.stdin.close()
-        except Exception:
-            pass
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream:
+                    stream.close()
+            except Exception:
+                pass
         try:
             proc.wait(timeout=2.0)
         except subprocess.TimeoutExpired:
