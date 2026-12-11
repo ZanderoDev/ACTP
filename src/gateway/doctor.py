@@ -1,4 +1,4 @@
-"""`actp doctor` — security posture, file permissions, storage integrity, and binding diagnostics."""
+"""`actp doctor` - security posture, file permissions, storage integrity, and binding diagnostics."""
 
 from __future__ import annotations
 

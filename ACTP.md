@@ -1,4 +1,4 @@
-# ACTP — Universal Agent Execution Layer (`ACTP.md`)
+# ACTP - Universal Agent Execution Layer (`ACTP.md`)
 
 You are connected to **ACTP Gateway** (`http://127.0.0.1:1400`).
 

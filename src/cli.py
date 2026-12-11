@@ -57,7 +57,7 @@ def _print_json(obj: Any) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="actp",
-        description="ACTP — Universal Agent Execution Layer & Gateway CLI",
+        description="ACTP - Universal Agent Execution Layer & Gateway CLI",
     )
     parser.add_argument("--version", action="version", version=f"actp {__version__}")
     parser.add_argument("--home", default=None, help="Override ACTP state directory (default: ~/.actp)")

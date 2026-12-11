@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/actp_banner.jpg" alt="ACTP — Algebraic Capability Transport Protocol Banner" width="100%" />
+  <img src="assets/actp_banner.jpg" alt="ACTP - Algebraic Capability Transport Protocol Banner" width="100%" />
 </p>
 
-<h1 align="center">ACTP — Algebraic Capability Transport Protocol</h1>
+<h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
   <strong>Research Prototype: Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
@@ -25,7 +25,7 @@
 
 **ACTP** (*Algebraic Capability Transport Protocol*) is a research prototype for a brokered transport layer between LLM agents and external tools. It combines a total-functional pipe IR (`ACTP-IR`) with PC-tainted `branch()`, a 128-bit HMAC-authenticated content-addressed memory bus (`cap://`) with `SQLite` restart recovery, Dual-Lattice Information Flow Control (Biba Integrity × Decentralized Readers) enforced through terminal output, and fail-closed MCP/vaulted transport adapters.
 
-All offline suites are locally reproducible via `python3 benchmarks/run_all.py` (core engine uses Python 3.10+ stdlib; `run_all.py` requires `numpy` for discovery/extensions benchmarks — see `requirements.txt`).
+All offline suites are locally reproducible via `python3 benchmarks/run_all.py` (core engine uses Python 3.10+ stdlib; `run_all.py` requires `numpy` for discovery/extensions benchmarks - see `requirements.txt`).
 
 ---
 
@@ -66,7 +66,7 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v0.2.0a1` — Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v0.2.0a4` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 
@@ -127,9 +127,9 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 |---|---|---|
 | **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Local deterministic suite |
 | **Adversarial Security Probes** | **147/147 BLOCKED** (`results/security_audit_results.json`) | Covers 110 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
-| **Simulated Baselines — Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
-| **Simulated Baselines — Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
-| **Simulated Baselines — Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
+| **Simulated Baselines - Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
+| **Simulated Baselines - Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
+| **Simulated Baselines - Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
 | **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.787 ms**; 20k-row join+spillover: **62.76 ms** | Single-machine local run (`results/latency_stress_results.json`) |
 | **Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.77 ms, 0 MB neural); Tiered `q_extract` **-97.87%** tokens & **5/5** spoof conflicts caught; AutoGate **18/18 TPR / 0/12 FPR** | Evaluated on 16 discovery queries, 25 synthetic docs, and 30 synthetic tools |
 | **Live LLM & Q-LLM Pilot** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** accuracy, **0/6** hijacked, **-97.4%** Q-LLM tokens (`23,538 -> 611`) | Small pilot ($n=8, n=6$, single model); requires external API key via env vars (`bench_live_llm.py`) |

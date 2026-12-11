@@ -1,4 +1,4 @@
-"""ACTP Gateway vNext — Universal Binding, Dual-Era MCP Server, Auth, Registry, and SkillForge."""
+"""ACTP Gateway vNext - Universal Binding, Dual-Era MCP Server, Auth, Registry, and SkillForge."""
 
 from .crypto import KeyRing, hkdf_sha256
 from .auth import PrincipalContext, TokenManager, validate_host_header, validate_origin_header, redact_sensitive
