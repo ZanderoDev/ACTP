@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TextIO
 
 from . import __version__
 from .actp_core import ACTPBroker, RiskLevel
@@ -24,6 +26,109 @@ from .gateway import (
     sync_skills,
 )
 from .gateway.installers import SUPPORTED_CLIENTS
+
+_RESET = "\033[0m"
+_BOLD = "\033[1m"
+_DIM = "\033[2m"
+_RED = "\033[31m"
+_GREEN = "\033[32m"
+_YELLOW = "\033[33m"
+_CYAN = "\033[36m"
+_BRIGHT_GREEN = "\033[92m"
+_BRIGHT_CYAN = "\033[96m"
+
+_JSON_TOKEN_RE = re.compile(
+    r'(?P<key>"(?:\\.|[^"\\])*"(?=\s*:))'
+    r'|(?P<str>"(?:\\.|[^"\\])*")'
+    r'|(?P<true>\btrue\b)'
+    r'|(?P<false>\bfalse\b)'
+    r'|(?P<null>\bnull\b)'
+    r'|(?P<num>-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)'
+)
+
+
+def _color_enabled(stream: TextIO = sys.stdout, no_color_flag: bool = False) -> bool:
+    if no_color_flag:
+        return False
+    if os.environ.get("NO_COLOR") is not None and os.environ.get("NO_COLOR") != "":
+        return False
+    if os.environ.get("FORCE_COLOR") not in (None, "", "0"):
+        return True
+    term = os.environ.get("TERM", "")
+    if term.lower() == "dumb":
+        return False
+    try:
+        return bool(stream.isatty())
+    except Exception:
+        return False
+
+
+def _paint(text: str, code: str, enabled: bool) -> str:
+    if not enabled:
+        return text
+    return f"{code}{text}{_RESET}"
+
+
+def _colorize_json_text(raw: str) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        kind = match.lastgroup
+        val = match.group(0)
+        if kind == "key":
+            return f"{_CYAN}{val}{_RESET}"
+        if kind == "str":
+            return f"{_GREEN}{val}{_RESET}"
+        if kind == "true":
+            return f"{_BRIGHT_GREEN}{val}{_RESET}"
+        if kind == "false":
+            return f"{_RED}{val}{_RESET}"
+        if kind == "null":
+            return f"{_DIM}{val}{_RESET}"
+        if kind == "num":
+            return f"{_YELLOW}{val}{_RESET}"
+        return val
+
+    return _JSON_TOKEN_RE.sub(_sub, raw)
+
+
+def _colorize_help_text(text: str) -> str:
+    out_lines: List[str] = []
+    for line in text.splitlines():
+        if line.startswith("usage: "):
+            rest = line[len("usage: "):]
+            out_lines.append(f"{_BOLD}{_YELLOW}usage:{_RESET} {_BOLD}{_BRIGHT_CYAN}{rest}{_RESET}")
+        elif line.startswith("ACTP ") or line.startswith("ACTP -"):
+            out_lines.append(f"{_BOLD}{_CYAN}{line}{_RESET}")
+        elif re.match(r"^[a-zA-Z][a-zA-Z0-9 _-]*:$", line):
+            out_lines.append(f"{_BOLD}{_YELLOW}{line}{_RESET}")
+        elif re.match(r"^  (-[a-zA-Z0-9].*?)(\s{2,})(.*)$", line):
+            m = re.match(r"^(  )(-[a-zA-Z0-9].*?)(\s{2,})(.*)$", line)
+            if m:
+                out_lines.append(f"{m.group(1)}{_GREEN}{m.group(2)}{_RESET}{m.group(3)}{m.group(4)}")
+            else:
+                out_lines.append(line)
+        elif re.match(r"^    ([a-z][a-z0-9_-]*)(\s{2,})(.*)$", line):
+            m = re.match(r"^(    )([a-z][a-z0-9_-]*)(\s{2,})(.*)$", line)
+            if m:
+                out_lines.append(f"{m.group(1)}{_BOLD}{_CYAN}{m.group(2)}{_RESET}{m.group(3)}{m.group(4)}")
+            else:
+                out_lines.append(line)
+        elif re.match(r"^  \{.*\}$", line):
+            out_lines.append(f"{_DIM}{line}{_RESET}")
+        else:
+            out_lines.append(line)
+    return "\n".join(out_lines) + ("\n" if text.endswith("\n") else "")
+
+
+class _ColorArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *args: Any, no_color: bool = False, **kwargs: Any) -> None:
+        self._no_color = no_color
+        super().__init__(*args, **kwargs)
+
+    def format_help(self) -> str:
+        raw = super().format_help()
+        if _color_enabled(sys.stdout, self._no_color):
+            return _colorize_help_text(raw)
+        return raw
 
 
 def _build_demo_broker(caller: str) -> ACTPBroker:
@@ -50,17 +155,26 @@ def _build_demo_broker(caller: str) -> ACTPBroker:
     return broker
 
 
-def _print_json(obj: Any) -> None:
-    print(json.dumps(obj, indent=2, ensure_ascii=False))
+def _print_json(obj: Any, *, no_color: bool = False) -> None:
+    raw = json.dumps(obj, indent=2, ensure_ascii=False)
+    if _color_enabled(sys.stdout, no_color):
+        print(_colorize_json_text(raw))
+    else:
+        print(raw)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    pre_no_color = "--no-color" in raw_argv
+
+    parser = _ColorArgumentParser(
         prog="actp",
-        description="ACTP - Universal Agent Execution Layer & Gateway CLI",
+        description=f"ACTP v{__version__} - Universal Agent Execution Layer & Gateway CLI",
+        no_color=pre_no_color,
     )
     parser.add_argument("--version", action="version", version=f"actp {__version__}")
     parser.add_argument("--home", default=None, help="Override ACTP state directory (default: ~/.actp)")
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors in terminal output")
     sub = parser.add_subparsers(dest="cmd")
 
     # Legacy core commands
@@ -140,13 +254,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Doctor
     sub.add_parser("doctor", help="Run ACTP Gateway security and storage diagnostics")
 
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     home_dir = Path(args.home) if args.home else None
+    no_color = bool(args.no_color)
 
     if args.cmd == "run":
         with _build_demo_broker(args.caller) as broker:
             res = broker.run(args.plan)
-        _print_json(res)
+        _print_json(res, no_color=no_color)
         return 0 if res.get("ok") else 1
 
     if args.cmd == "stdio":
@@ -193,9 +308,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             elif stdio_cmd:
                 res = binder.bind_stdio(stdio_cmd, args.name)
             else:
-                print("Error: Provide an http(s):// URL or `-- <stdio command>`.", file=sys.stderr)
+                err_msg = _paint("Error:", f"{_BOLD}{_RED}", _color_enabled(sys.stderr, no_color))
+                print(f"{err_msg} Provide an http(s):// URL or `-- <stdio command>`.", file=sys.stderr)
                 return 2
-            _print_json(res)
+            _print_json(res, no_color=no_color)
             return 0
         finally:
             reg.close()
@@ -205,7 +321,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             pol = load_policies(home_dir)
             res = UpstreamBinder(reg, pol).unbind(args.name)
-            _print_json(res)
+            _print_json(res, no_color=no_color)
             return 0 if res.get("ok") else 1
         finally:
             reg.close()
@@ -218,7 +334,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "revision": reg.current_revision(),
                     "sources": reg.list_sources(include_unbound=False),
                     "tools": reg.list_tools(namespace=args.namespace, include_deleted=False),
-                }
+                },
+                no_color=no_color,
             )
             return 0
         finally:
@@ -229,7 +346,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             pol = load_policies(home_dir)
             res = UpstreamBinder(reg, pol).sync(name=args.name)
-            _print_json({"revision": reg.current_revision(), "synced": res})
+            _print_json({"revision": reg.current_revision(), "synced": res}, no_color=no_color)
             return 0
         finally:
             reg.close()
@@ -243,10 +360,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             port = args.port if args.port is not None else engine.policy.port
             gw = ACTPHTTPGateway(engine, host=host, port=port, uds_path=args.uds)
             bound_addr, bound_port = gw.start()
+            err_color = _color_enabled(sys.stderr, no_color)
+            tag = _paint("[actp-gateway]", f"{_BOLD}{_CYAN}", err_color)
             if args.uds:
-                sys.stderr.write(f"[actp-gateway] Listening on unix://{bound_addr} (/mcp, /mcp/compat)\n")
+                addr = _paint(f"unix://{bound_addr}", _BRIGHT_GREEN, err_color)
             else:
-                sys.stderr.write(f"[actp-gateway] Listening on http://{bound_addr}:{bound_port} (/mcp, /mcp/compat)\n")
+                addr = _paint(f"http://{bound_addr}:{bound_port}", _BRIGHT_GREEN, err_color)
+            sys.stderr.write(f"{tag} Listening on {addr} (/mcp, /mcp/compat)\n")
             try:
                 gw.serve_forever()
             except KeyboardInterrupt:
@@ -259,14 +379,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         tm = TokenManager(home_dir)
         if args.tok_cmd == "create":
             tid, raw = tm.create_token(args.harness, args.principal, scopes=args.scopes)
-            _print_json({"token_id": tid, "harness": args.harness, "principal": args.principal, "bearer_token": raw})
+            _print_json({"token_id": tid, "harness": args.harness, "principal": args.principal, "bearer_token": raw}, no_color=no_color)
             return 0
         if args.tok_cmd == "list":
-            _print_json({"tokens": tm.list_tokens()})
+            _print_json({"tokens": tm.list_tokens()}, no_color=no_color)
             return 0
         if args.tok_cmd == "revoke":
             ok = tm.revoke_token(args.token_id)
-            _print_json({"ok": ok, "token_id": args.token_id})
+            _print_json({"ok": ok, "token_id": args.token_id}, no_color=no_color)
             return 0 if ok else 1
         p_tok.print_help()
         return 0
@@ -275,7 +395,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         reg = GatewayRegistry(home_dir)
         try:
             if args.aprs_cmd == "list":
-                _print_json({"approvals": reg.list_approvals(status=args.status)})
+                _print_json({"approvals": reg.list_approvals(status=args.status)}, no_color=no_color)
                 return 0
             p_aprs.print_help()
             return 0
@@ -286,7 +406,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         reg = GatewayRegistry(home_dir)
         try:
             ok, msg = reg.approve(args.approval_id)
-            _print_json({"ok": ok, "message": msg})
+            _print_json({"ok": ok, "message": msg}, no_color=no_color)
             return 0 if ok else 1
         finally:
             reg.close()
@@ -295,7 +415,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         reg = GatewayRegistry(home_dir)
         try:
             ok, msg = reg.reject(args.approval_id)
-            _print_json({"ok": ok, "message": msg})
+            _print_json({"ok": ok, "message": msg}, no_color=no_color)
             return 0 if ok else 1
         finally:
             reg.close()
@@ -305,7 +425,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             text = generate_actp_md()
             if args.output:
                 Path(args.output).write_text(text, encoding="utf-8")
-                _print_json({"ok": True, "path": args.output})
+                _print_json({"ok": True, "path": args.output}, no_color=no_color)
             else:
                 print(text)
             return 0
@@ -313,7 +433,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             reg = GatewayRegistry(home_dir)
             try:
                 res = sync_skills(reg, Path(args.output), namespace=args.namespace, auto_approve=args.yes)
-                _print_json({"skills": res})
+                _print_json({"skills": res}, no_color=no_color)
                 return 0
             finally:
                 reg.close()
@@ -331,12 +451,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             output_path=Path(args.output) if args.output else None,
             apply=args.apply,
         )
-        _print_json(res)
+        _print_json(res, no_color=no_color)
         return 0
 
     if args.cmd == "doctor":
         res = run_doctor(home_dir)
-        _print_json(res)
+        _print_json(res, no_color=no_color)
         return 0 if res.get("ok") else 1
 
     parser.print_help()
