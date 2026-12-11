@@ -1,5 +1,5 @@
 """
-ACTP (Algebraic Capability Transport Protocol) — Core Engine
+ACTP (Algebraic Capability Transport Protocol) - Core Engine
 Pure Python 3.11+ Standard Library (zero mandatory external dependencies).
 
 Security & Reliability Invariants Enforced:
@@ -46,9 +46,7 @@ from enum import IntEnum
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 
-# =============================================================================
 # 1. DUAL TOKEN ESTIMATOR (_TOKEN_RE exact parity + BPE calibration estimate)
-# =============================================================================
 
 _TOKEN_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 
@@ -71,9 +69,7 @@ def estimate_bpe_approx(obj: Any) -> int:
     return max(1, (len(text) + 3) // 4) if text else 0
 
 
-# =============================================================================
 # 2. DUAL-LATTICE CAPABILITY IFC (BIBA INTEGRITY x DECENTRALIZED READERS)
-# =============================================================================
 
 PUBLIC_READERS: FrozenSet[str] = frozenset({"*"})
 
@@ -192,9 +188,7 @@ class CapabilityLabel:
         return f"i={int(self.integrity)};r={','.join(sorted(self.readers))};p={self.provenance}"
 
 
-# =============================================================================
 # 3. CONTENT-ADDRESSED MEMORY BUS (128-BIT CID + 128-BIT HMAC + SQLITE RECOVERY)
-# =============================================================================
 
 class ACTPError(Exception):
     def __init__(self, code: str, message: str, suggestions: Optional[List[str]] = None):
@@ -546,9 +540,7 @@ class CASHeap:
         return fp
 
 
-# =============================================================================
 # 4. TOTAL-FUNCTIONAL PIPE-AST COMPILER (STRICT ANTI-ReDoS + SAFE TEMPLATE)
-# =============================================================================
 
 _REDOS_BACKREF = re.compile(r"\\[1-9]")
 _REDOS_LOOKAROUND = re.compile(r"\(\?[=!<]")
@@ -1351,9 +1343,7 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
     return False
 
 
-# =============================================================================
 # 5. TOOL SPECS, EXTENDED SCHEMA VALIDATOR, VAULT, & FAIL-CLOSED TRANSPORTS
-# =============================================================================
 
 def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
     if not isinstance(raw_prop, dict) or _depth > 8:
@@ -2043,9 +2033,7 @@ class MCPStatelessHTTPAdapter:
         return _call
 
 
-# =============================================================================
 # 6. HYBRID DISCOVERY ENGINE (BM25 + TRIGRAMS + SYNONYMS + SEMANTIC HOOK)
-# =============================================================================
 
 _SYNONYMS: Dict[str, List[str]] = {
     "bug": ["ticket", "issue", "incident"],
@@ -2072,9 +2060,7 @@ def _tokenize_words(text: str) -> List[str]:
     return [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", text)]
 
 
-# =============================================================================
 # 7. ACTP BROKER (ATOMIC IDEMPOTENCY, TERMINAL READERS CHECK, HANDLER TIMEOUTS)
-# =============================================================================
 
 @dataclass
 class ApprovalRecord:

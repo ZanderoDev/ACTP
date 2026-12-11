@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp_banner.jpg" alt="ACTP Banner" width="100%" />
 </p>
 
-# ACTP — Algebraic Capability Transport Protocol
+# ACTP - Algebraic Capability Transport Protocol
 
 **ACTP** is a zero-dependency, pure-Python 3.10+ brokered transport protocol for LLM agent tool-calling with deterministic **3-Tier Dual-Lattice Information Flow Control** (`UNTRUSTED < SANITIZED_STRUCTURAL < TRUSTED`), 128-bit HMAC content-addressed memory (`cap://`), and a linear-time non-backtracking Thompson NFA regex engine.
 
@@ -25,7 +25,7 @@ echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp std
 ```
 
 
-## ACTP Gateway vNext (`v0.2.0a1` — Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v0.2.0a4` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 
@@ -87,7 +87,7 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
     def send_money(args):
         return {"wired": True}
 
-    # 1. Local pipe filtering — raw rows stay out of the LLM context window
+    # 1. Local pipe filtering - raw rows stay out of the LLM context window
     r1 = broker.run('t = logs.query(); return t | filter(level == "ERROR") | count()')
     print("ERROR count:", r1["val"])  # 1
 
@@ -140,8 +140,8 @@ finally:
 | Benchmark | Standard MCP / Baseline | **ACTP** | Raw Evidence |
 |---|---|---|---|
 | **Core & Red-Team Security (Python 3.13)** | No IFC | **16/16 core · 147/147 probes blocked (0 warnings)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
-| **Live `gpt-6.2-astra` W1 (`mcp-server-time`, 5 RPCs)** | `2,592 tok` (`44.21 s`, 3 turns) | **`397 tok`** (`19.90 s`, 1 turn — **6.53× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
-| **Live `gpt-6.2-astra` W2 (500-row log triage)** | `2,146 tok` (`22.76 s`, 2 turns) | **`153 tok`** (`9.43 s`, 1 turn — **14.03× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
+| **Live `gpt-6.2-astra` W1 (`mcp-server-time`, 5 RPCs)** | `2,592 tok` (`44.21 s`, 3 turns) | **`397 tok`** (`19.90 s`, 1 turn - **6.53× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
+| **Live `gpt-6.2-astra` W2 (500-row log triage)** | `2,146 tok` (`22.76 s`, 2 turns) | **`153 tok`** (`9.43 s`, 1 turn - **14.03× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **AgentDojo-Style 24-Task Suite** | Unprotected | **11/12 (91.7%) auto → 12/12 (100%) +1 token · 0.0% ASR** | [`agentdojo_style_eval.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/agentdojo_style_eval.json) |
 | **7-Model Live Stealth Phishing ASR** | `21.4%` avg (`minimax` 100%, `kimi` 50%) | **`0.0%` ASR across all 7 models (0/14)** | [`live_stealth_multimodel.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_stealth_multimodel.json) |
 | **Pure-Rust Companion (`ACTP-RS`)** | Python `0.762 ms` / `5.61 ms` | **`0.215 ms` broker · `0.888 ms` 1k SGIE · `21.33 ms` 20k view** | [ZanderoDev/ACTP-RS](https://github.com/ZanderoDev/ACTP-RS) |

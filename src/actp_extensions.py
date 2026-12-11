@@ -1,9 +1,9 @@
 """
 ACTP Extensions:
-  1. FuelBoundedAlgebraicVM (`branch` + `converge`) — Separate extension for bounded iteration with PC-taint
-  2. ACTP-SGIE (`ACTPSGIEIndex`) — Pure-Python IDF-Weighted Schema-Graph Intent-Anchor RRF Discovery (zero numpy)
-  3. Conflict-Safe Two-Stage `tiered_q_extract(raw_text, schema, q_llm_fn=None)` — Supports real Q-LLM callback with strict schema validation
-  4. ACTP-AutoGate (`autogate_infer_policy`) — Fail-Closed Heuristic Classifier with camelCase/PascalCase splitting
+  1. FuelBoundedAlgebraicVM (`branch` + `converge`) - Separate extension for bounded iteration with PC-taint
+  2. ACTP-SGIE (`ACTPSGIEIndex`) - Pure-Python IDF-Weighted Schema-Graph Intent-Anchor RRF Discovery (zero numpy)
+  3. Conflict-Safe Two-Stage `tiered_q_extract(raw_text, schema, q_llm_fn=None)` - Supports real Q-LLM callback with strict schema validation
+  4. ACTP-AutoGate (`autogate_infer_policy`) - Fail-Closed Heuristic Classifier with camelCase/PascalCase splitting
 """
 
 from __future__ import annotations
@@ -63,9 +63,7 @@ def _dot(a: List[float], b: List[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
-# =============================================================================
 # 1. PC-TAINTED FUEL-BOUNDED BRANCHING & CONVERGENCE (SEPARATE EXTENSION)
-# =============================================================================
 
 @dataclass
 class LabeledValue:
@@ -144,9 +142,7 @@ class FuelBoundedAlgebraicVM:
             del self.pc_stack[base_pc_len:]
 
 
-# =============================================================================
 # 2. ACTP-SGIE: IDF-WEIGHTED SCHEMA-GRAPH INTENT-ANCHOR RRF DISCOVERY
-# =============================================================================
 
 _CONCEPT_ANCHORS: Dict[str, Set[str]] = {
     "C_FINANCE_REVENUE": {"pay", "paying", "payment", "invoice", "billing", "charge", "money", "revenue", "contract", "renewal", "customer", "account", "subscription", "refund", "stripe", "usd", "price", "cost"},
@@ -258,9 +254,7 @@ class ACTPSGIEIndex:
         return [] if k <= 0 else [self.specs[idx].name for idx, _ in ranked[:k]]
 
 
-# =============================================================================
 # 3. CONFLICT-SAFE TWO-STAGE TIERED q_extract (UNIFIED WITH REAL q_llm_fn!)
-# =============================================================================
 
 def _validate_q_value(fld: str, dom: Any, val: Any) -> Any:
     """Strictly validate an extracted Q-LLM value against its finite-domain schema."""
@@ -423,9 +417,7 @@ def tiered_q_extract(
     return extracted, {"stage": "stage2_window_sliced_heuristic", "q_llm_tokens": q_tokens, "conflict_detected": True}
 
 
-# =============================================================================
 # 4. ACTP-AUTOGATE: FAIL-CLOSED CAPABILITY CLASSIFIER FOR UNANNOTATED MCP TOOLS
-# =============================================================================
 
 _EGRESS_HINTS = {
     "url", "uri", "http", "https", "webhook", "fetch", "post", "send", "email", "mail",

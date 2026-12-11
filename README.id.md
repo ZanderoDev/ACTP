@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/actp_banner.jpg" alt="ACTP — Algebraic Capability Transport Protocol Banner" width="100%" />
+  <img src="assets/actp_banner.jpg" alt="ACTP - Algebraic Capability Transport Protocol Banner" width="100%" />
 </p>
 
-<h1 align="center">ACTP — Algebraic Capability Transport Protocol</h1>
+<h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
   <strong>Prototipe Riset: Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
@@ -25,7 +25,7 @@
 
 **ACTP** (*Algebraic Capability Transport Protocol*) adalah prototipe riset lapisan *broker* transport antara LLM agen dan *tools*. ACTP menyatukan bahasa pipa *total-functional* (`ACTP-IR`) dengan `branch()` ber-PC-taint, bus memori *content-addressed* bertanda tangan HMAC 128-bit (`cap://`) dengan pemulihan `SQLite` lintas *restart*, kontrol aliran informasi *Dual-Lattice* yang ditegakkan hingga batas output akhir (`caller_principal`), serta adaptor transport MCP/vault *fail-closed*.
 
-Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run_all.py` (inti `src/actp_core.py` memakai Python 3.10+ *stdlib*; `run_all.py` memerlukan `numpy` untuk benchmark *discovery*/ekstensi — lihat `requirements.txt`).
+Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run_all.py` (inti `src/actp_core.py` memakai Python 3.10+ *stdlib*; `run_all.py` memerlukan `numpy` untuk benchmark *discovery*/ekstensi - lihat `requirements.txt`).
 
 ---
 
@@ -68,7 +68,7 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v0.2.0a1` — Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v0.2.0a4` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
 
@@ -122,9 +122,9 @@ actp skillforge generate --output ./skills --yes    # setujui & simpan
 |---|---|---|
 | **Uji Inti Fungsional & Protokol** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Suite deterministik lokal |
 | **Probe Keamanan Adversarial** | **147/147 BLOCKED** (`results/security_audit_results.json`) | Mencakup 110 vektor uji (termasuk `(a?){28}a{28}`, `a*a*b`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
-| **Simulated Baselines — Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($\alpha=0.1, \beta=5.0$) |
-| **Simulated Baselines — Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
-| **Simulated Baselines — Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
+| **Simulated Baselines - Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($\alpha=0.1, \beta=5.0$) |
+| **Simulated Baselines - Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
+| **Simulated Baselines - Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
 | **Latensi & Spillover** | 500 rencana (200 baris): **p50 0.787 ms**; 20k baris `join+spillover`: **62.76 ms** | Eksekusi lokal 1 mesin (`results/latency_stress_results.json`) |
 | **Uji Ekstensi** *(SGIE 1.000 tool, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87,5%** (5.77 ms, 0 MB neural); Tiered `q_extract` **-97,87%** token & **5/5** konflik *spoof*; AutoGate **18/18 TPR / 0/12 FPR** | Diuji pada 16 kueri, 25 dokumen sintetis, & 30 *tool* sintetis |
 | **Pilot LLM & Q-LLM Nyata** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** akurat, **0/6** ter-hijack, **-97,4%** token Q-LLM (`23.538 -> 611`) | Uji pilot kecil ($n=8, n=6$, 1 model); butuh env var API (`bench_live_llm.py`) |
