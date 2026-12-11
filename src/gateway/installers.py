@@ -99,14 +99,29 @@ def install_client(
         mode=mode,
         bearer_token=raw_token,
     )
-    target = Path(output_path) if output_path else Path(default_path)
+    if output_path is not None:
+        raw_out = Path(output_path)
+        if ".." in raw_out.parts:
+            raise ValueError(f"Refusing path traversal in output_path: {output_path}")
+        resolved = raw_out.expanduser().resolve()
+        allowed_roots = (Path.home().resolve(), Path.cwd().resolve())
+        if not any(resolved == r or r in resolved.parents for r in allowed_roots):
+            raise ValueError(
+                f"Refusing to write outside home/working directory: {resolved}"
+            )
+        target = resolved
+    else:
+        target = Path(default_path)
     written = False
+    preview = content
     if apply:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         if os.name == "posix":
             os.chmod(target, 0o600)
         written = True
+        masked = f"{raw_token[:8]}...{raw_token[-4:]}"
+        preview = content.replace(raw_token, masked)
     return {
         "client": c,
         "principal_id": pid,
@@ -114,5 +129,5 @@ def install_client(
         "mode": mode,
         "target_path": str(target),
         "written": written,
-        "config_preview": content,
+        "config_preview": preview,
     }

@@ -25,7 +25,7 @@ echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp std
 ```
 
 
-## ACTP Gateway vNext (`v0.2.0a7` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v0.2.0a8` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 
