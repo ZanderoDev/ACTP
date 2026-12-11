@@ -1,0 +1,104 @@
+"""`actp doctor` — security posture, file permissions, storage integrity, and binding diagnostics."""
+
+from __future__ import annotations
+
+import os
+import stat
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from .auth import LOOPBACK_HOSTS, TokenManager
+from .crypto import DEFAULT_HOME_DIR, KeyRing
+from .policies import load_policies
+from .registry import GatewayRegistry
+
+
+def _check_mode(path: Path, expected_mask: int, label: str) -> Dict[str, Any]:
+    if not path.exists():
+        return {"check": label, "ok": False, "detail": f"Missing: {path}"}
+    if os.name != "posix":
+        return {"check": label, "ok": True, "detail": "Non-POSIX platform (skipped chmod check)"}
+    mode = stat.S_IMODE(path.stat().st_mode)
+    ok = (mode & 0o077) == 0 and mode == expected_mask
+    return {
+        "check": label,
+        "ok": ok,
+        "detail": f"mode={oct(mode)} (expected {oct(expected_mask)})",
+    }
+
+
+def run_doctor(home_dir: Optional[Path] = None) -> Dict[str, Any]:
+    base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
+    checks: List[Dict[str, Any]] = []
+
+    # 1. Directory & key permissions
+    try:
+        kr = KeyRing(base)
+        checks.append(_check_mode(kr.home_dir, 0o700, "home_dir_permissions"))
+        checks.append(_check_mode(kr.key_path, 0o600, "master_key_permissions"))
+        checks.append(
+            {
+                "check": "keyring_loaded",
+                "ok": True,
+                "detail": f"active_key_id={kr.active_key_id}, total_keys={len(kr.key_ids)}",
+            }
+        )
+    except Exception as exc:
+        checks.append({"check": "keyring_loaded", "ok": False, "detail": str(exc)})
+
+    # 2. Tokens store
+    try:
+        tm = TokenManager(base)
+        checks.append(_check_mode(tm.token_path, 0o600, "tokens_store_permissions"))
+        active_tokens = [t for t in tm.list_tokens() if not t["revoked"]]
+        checks.append(
+            {
+                "check": "tokens_configured",
+                "ok": True,
+                "detail": f"active_tokens={len(active_tokens)}",
+            }
+        )
+    except Exception as exc:
+        checks.append({"check": "tokens_configured", "ok": False, "detail": str(exc)})
+
+    # 3. Policy config & loopback binding
+    try:
+        pol = load_policies(base)
+        is_loopback = pol.host in LOOPBACK_HOSTS
+        checks.append(
+            {
+                "check": "policies_toml_valid",
+                "ok": True,
+                "detail": f"policy_revision={pol.policy_revision}, cas_mode={pol.cas_mode}",
+            }
+        )
+        checks.append(
+            {
+                "check": "loopback_bind_default",
+                "ok": is_loopback,
+                "detail": f"host={pol.host} ({'loopback' if is_loopback else 'NON-LOOPBACK WARNING'})",
+            }
+        )
+    except Exception as exc:
+        checks.append({"check": "policies_toml_valid", "ok": False, "detail": str(exc)})
+
+    # 4. Registry DB integrity
+    try:
+        reg = GatewayRegistry(base)
+        integ = reg.integrity_check()
+        sources = reg.list_sources(include_unbound=False)
+        pending = reg.list_approvals(status="PENDING")
+        unknowns = reg.list_approvals(status="UNKNOWN")
+        reg.close()
+        checks.append(
+            {
+                "check": "registry_db_integrity",
+                "ok": integ.lower() == "ok",
+                "detail": f"integrity={integ}, active_sources={len(sources)}, pending_approvals={len(pending)}, unknown_executions={len(unknowns)}",
+            }
+        )
+    except Exception as exc:
+        checks.append({"check": "registry_db_integrity", "ok": False, "detail": str(exc)})
+
+    all_ok = all(c["ok"] for c in checks)
+    return {"ok": all_ok, "home_dir": str(base), "checks": checks}

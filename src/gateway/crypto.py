@@ -1,0 +1,183 @@
+"""RFC 5869 HKDF-SHA256 key derivation and atomic 0600 master key storage.
+
+Security boundary:
+    HKDF provides deterministic, domain-separated secret derivation for
+    capability handle HMACs, session tokens, and approval MACs with key
+    versioning (`key_id`). It does NOT encrypt CAS payloads at rest;
+    at-rest encryption is a separate security layer.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import stat
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+
+DEFAULT_HOME_DIR = Path.home() / ".actp"
+
+
+def ensure_secure_dir(path: Path) -> Path:
+    """Create directory if missing and enforce 0700 permissions on POSIX."""
+    path.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        os.chmod(path, 0o700)
+    return path
+
+
+def atomic_write_secret(path: Path, data: bytes) -> None:
+    """Atomically write secret bytes with 0600 permissions (never world-readable)."""
+    ensure_secure_dir(path.parent)
+    tmp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(str(tmp_path), flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.name == "posix":
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def hkdf_extract(salt: bytes, ikm: bytes) -> bytes:
+    """RFC 5869 HKDF-Extract using HMAC-SHA256."""
+    if not salt:
+        salt = b"\x00" * hashlib.sha256().digest_size
+    return hmac.new(salt, ikm, hashlib.sha256).digest()
+
+
+def hkdf_expand(prk: bytes, info: bytes, length: int = 32) -> bytes:
+    """RFC 5869 HKDF-Expand using HMAC-SHA256."""
+    hash_len = hashlib.sha256().digest_size
+    if length <= 0 or length > 255 * hash_len:
+        raise ValueError(f"Invalid HKDF output length: {length}")
+    okm = bytearray()
+    t = b""
+    counter = 1
+    while len(okm) < length:
+        t = hmac.new(prk, t + info + bytes([counter]), hashlib.sha256).digest()
+        okm.extend(t)
+        counter += 1
+    return bytes(okm[:length])
+
+
+def hkdf_sha256(ikm: bytes, *, salt: bytes, info: bytes, length: int = 32) -> bytes:
+    """Full RFC 5869 HKDF-SHA256 (Extract + Expand)."""
+    prk = hkdf_extract(salt, ikm)
+    return hkdf_expand(prk, info, length)
+
+
+class KeyRing:
+    """Versioned master key ring stored atomically at `<home>/master.key` (0600).
+
+    Supports key rotation (`key_id`) while preserving historical keys for
+    validating existing persistent CAS handles during migration.
+    """
+
+    def __init__(self, home_dir: Optional[Path] = None) -> None:
+        self.home_dir = ensure_secure_dir(Path(home_dir) if home_dir else DEFAULT_HOME_DIR)
+        self.key_path = self.home_dir / "master.key"
+        self._active_key_id: str = ""
+        self._keys: Dict[str, bytes] = {}
+        self._load_or_init()
+
+    def _load_or_init(self) -> None:
+        if not self.key_path.exists():
+            key_id = "k1"
+            raw = secrets.token_bytes(32)
+            payload = {"active_key_id": key_id, "keys": {key_id: raw.hex()}}
+            atomic_write_secret(self.key_path, json.dumps(payload, indent=2).encode("utf-8"))
+            self._active_key_id = key_id
+            self._keys = {key_id: raw}
+            return
+
+        if os.name == "posix":
+            mode = stat.S_IMODE(self.key_path.stat().st_mode)
+            if mode & 0o077:
+                raise PermissionError(
+                    f"Refusing to load master key {self.key_path}: insecure mode {oct(mode)} (expected 0600)."
+                )
+        raw_text = self.key_path.read_text(encoding="utf-8")
+        data = json.loads(raw_text)
+        active = str(data.get("active_key_id", ""))
+        keys_raw = data.get("keys", {})
+        if not active or active not in keys_raw:
+            raise ValueError("Corrupted master.key: missing active_key_id.")
+        self._active_key_id = active
+        self._keys = {str(k): bytes.fromhex(str(v)) for k, v in keys_raw.items()}
+
+    @property
+    def active_key_id(self) -> str:
+        return self._active_key_id
+
+    @property
+    def key_ids(self) -> Tuple[str, ...]:
+        return tuple(self._keys.keys())
+
+    def rotate_key(self) -> str:
+        """Generate a new active master key while keeping older keys for migration."""
+        idx = len(self._keys) + 1
+        while f"k{idx}" in self._keys:
+            idx += 1
+        new_id = f"k{idx}"
+        self._keys[new_id] = secrets.token_bytes(32)
+        self._active_key_id = new_id
+        payload = {
+            "active_key_id": self._active_key_id,
+            "keys": {k: v.hex() for k, v in self._keys.items()},
+        }
+        atomic_write_secret(self.key_path, json.dumps(payload, indent=2).encode("utf-8"))
+        return new_id
+
+    def derive_secret(
+        self,
+        *,
+        gateway_id: str,
+        principal_id: str,
+        session_id: str,
+        purpose: str = "cas-session",
+        key_id: Optional[str] = None,
+        length: int = 32,
+    ) -> Tuple[str, bytes]:
+        """Derive a domain-separated secret using RFC 5869 HKDF-SHA256."""
+        kid = key_id or self._active_key_id
+        if kid not in self._keys:
+            raise KeyError(f"Unknown master key_id: {kid}")
+        ikm = self._keys[kid]
+        salt = hashlib.sha256(f"actp-salt-v1|{kid}|{gateway_id}".encode("utf-8")).digest()
+        info = f"actp-hkdf-v1|{purpose}|{gateway_id}|{principal_id}|{session_id}".encode("utf-8")
+        return kid, hkdf_sha256(ikm, salt=salt, info=info, length=length)
+
+    def sign_record(self, domain: str, canonical_payload: str, key_id: Optional[str] = None) -> Tuple[str, str]:
+        """Compute an HMAC-SHA256 tag bound to a specific domain and key_id."""
+        kid, subkey = self.derive_secret(
+            gateway_id="local",
+            principal_id="system",
+            session_id=domain,
+            purpose=f"mac-{domain}",
+            key_id=key_id,
+        )
+        sig = hmac.new(subkey, canonical_payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return kid, sig
+
+    def verify_record(self, domain: str, canonical_payload: str, key_id: str, expected_sig: str) -> bool:
+        """Constant-time verification of a domain-separated record MAC."""
+        if key_id not in self._keys:
+            return False
+        _, actual = self.sign_record(domain, canonical_payload, key_id=key_id)
+        return hmac.compare_digest(actual, expected_sig)

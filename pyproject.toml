@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "actp"
-version = "0.1.0a17"
-description = "Research prototype: Algebraic Capability Transport Protocol — total-functional tool broker with 3-tier dual-lattice IFC for LLM agents."
+version = "0.2.0a1"
+description = "Algebraic Capability Transport Protocol — Universal Agent Execution Layer, Dual-Era MCP Gateway, and 3-tier dual-lattice IFC broker."
 readme = "README_PYPI.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -13,7 +13,7 @@ requires-python = ">=3.10"
 authors = [
     { name = "M. Ilham Mufid" },
 ]
-keywords = ["llm", "agents", "mcp", "security", "information-flow-control", "tool-calling"]
+keywords = ["llm", "agents", "mcp", "gateway", "security", "information-flow-control", "tool-calling"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -38,4 +38,4 @@ actp = "actp.cli:main"
 
 [tool.setuptools]
 package-dir = { "actp" = "src" }
-packages = ["actp"]
+packages = ["actp", "actp.gateway"]
