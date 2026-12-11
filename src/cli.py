@@ -302,15 +302,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             pol = load_policies(home_dir)
             binder = UpstreamBinder(reg, pol)
-            stdio_cmd = [x for x in args.stdio_cmd if x != "--"] if args.stdio_cmd else []
-            if args.target and (args.target.startswith("http://") or args.target.startswith("https://")):
-                res = binder.bind_http(args.target, args.name)
-            elif stdio_cmd:
-                res = binder.bind_stdio(stdio_cmd, args.name)
-            else:
-                err_msg = _paint("Error:", f"{_BOLD}{_RED}", _color_enabled(sys.stderr, no_color))
-                print(f"{err_msg} Provide an http(s):// URL or `-- <stdio command>`.", file=sys.stderr)
-                return 2
+            raw_rest = list(args.stdio_cmd) if args.stdio_cmd else []
+            while raw_rest and raw_rest[0] == "--":
+                raw_rest.pop(0)
+            is_http = bool(args.target and (args.target.startswith("http://") or args.target.startswith("https://")))
+            try:
+                if is_http and not raw_rest:
+                    res = binder.bind_http(args.target, args.name)
+                else:
+                    stdio_cmd: List[str] = []
+                    if args.target and args.target != "--":
+                        stdio_cmd.append(args.target)
+                    stdio_cmd.extend(raw_rest)
+                    if not stdio_cmd:
+                        err_msg = _paint("Error:", f"{_BOLD}{_RED}", _color_enabled(sys.stderr, no_color))
+                        print(f"{err_msg} Provide an http(s):// URL or `-- <stdio command>`.", file=sys.stderr)
+                        return 2
+                    res = binder.bind_stdio(stdio_cmd, args.name)
+            except (OSError, ValueError, RuntimeError) as exc:
+                _print_json({"ok": False, "code": "BIND_FAILED", "error": str(exc)}, no_color=no_color)
+                return 1
             _print_json(res, no_color=no_color)
             return 0
         finally:
