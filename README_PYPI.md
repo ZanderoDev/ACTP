@@ -24,6 +24,48 @@ actp run 't = logs.query(); return t | filter(level == "ERROR" and latency_ms > 
 echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp stdio
 ```
 
+
+## ACTP Gateway vNext (`v0.2.0a1` — Universal Binding, Dual-Era MCP & SkillForge)
+
+Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
+
+```bash
+# 1. Diagnostics & initialize ~/.actp/ (0700 dir, 0600 master.key & policies.toml)
+actp doctor
+
+# 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)
+actp bind http://127.0.0.1:1800 --name computer
+actp bind --name localfs -- npx -y @modelcontextprotocol/server-filesystem ~/Documents
+actp list
+actp sync
+
+# 3. Provision a dedicated per-harness Bearer token & config (hermes | claude | codex | vscode)
+actp install hermes --mode native       # preview config (use --apply to write)
+actp install claude --mode compat       # Compatibility Mode (/mcp/compat)
+
+# 4. Start the Dual-Endpoint Gateway (Native /mcp + Compatibility /mcp/compat)
+actp serve --port 1400
+# Optional Unix Domain Socket or Stdio MCP server:
+# actp serve --uds ~/.actp/actp.sock
+# actp serve --stdio --mode native
+
+# 5. Approve or reject HIGH_SINK actions (atomic retry-match)
+actp approvals list
+actp approve apr_1234567890ab
+actp reject  apr_1234567890ab
+
+# 6. Generate safe per-namespace SKILL.md (sanitizes UNTRUSTED descriptions + shows diff)
+actp skillforge bootstrap --output ACTP.md
+actp skillforge generate --output ./skills          # preview unified diff
+actp skillforge generate --output ./skills --yes    # approve & write
+```
+
+| Endpoint | Mode | Exposed Tools | Security Guarantee |
+|---|---|---|---|
+| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handles, delta sync (`since_rev`), Approval Queue |
+| `POST /mcp/compat` | **Compatibility** | Original upstream tools (`ns.tool`) | Per-call Bearer auth, schema pinning, policy & Approval Queue *(not end-to-end pipeline IFC)* |
+
+
 ### Python API (`with ACTPBroker()` + `@broker.tool`)
 
 ```python
