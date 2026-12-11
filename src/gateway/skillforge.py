@@ -15,6 +15,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -31,8 +32,11 @@ _INJECTION_PATTERNS = [
 
 
 def sanitize_untrusted_description(raw: str, max_len: int = 240) -> str:
-    """Neutralize control characters, markdown fences, and imperative injection phrases."""
-    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(raw or "")).strip()
+    """Neutralize Unicode homoglyphs, zero-width/bidi controls, fences, and injection phrases."""
+    norm = unicodedata.normalize("NFKC", str(raw or ""))
+    # Strip zero-width & bidi format characters (Unicode category Cf) before pattern matching
+    cleaned = "".join(ch for ch in norm if unicodedata.category(ch) != "Cf")
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", cleaned).strip()
     for pat in _INJECTION_PATTERNS:
         text = pat.sub("[REDACTED_UNTRUSTED_TEXT]", text)
     text = text.replace("|", "\\|")

@@ -162,16 +162,30 @@ def validate_host_header(
         return False
     allowed = allowed_hosts if allowed_hosts is not None else LOOPBACK_HOSTS
     raw = host_header.strip().lower()
-    if not raw:
+    if not raw or "@" in raw or "/" in raw or " " in raw or "\t" in raw or "\r" in raw or "\n" in raw:
         return False
+    port_str: Optional[str] = None
     if raw.startswith("["):
-        # IPv6 literal like [::1]:1400 or [::1]
         end = raw.find("]")
         if end == -1:
             return False
         hostname = raw[: end + 1]
+        rest = raw[end + 1 :]
+        if rest:
+            if not rest.startswith(":"):
+                return False
+            port_str = rest[1:]
     else:
-        hostname = raw.split(":", 1)[0]
+        if ":" in raw:
+            hostname, port_str = raw.split(":", 1)
+        else:
+            hostname = raw
+    if port_str is not None:
+        if not port_str.isdigit():
+            return False
+        port_num = int(port_str)
+        if port_num < 1 or port_num > 65535:
+            return False
     return hostname in allowed or hostname.strip("[]") in allowed
 
 
@@ -192,8 +206,16 @@ def validate_origin_header(
         return False
     if allowed_origins is not None and raw in allowed_origins:
         return True
-    parsed = urlparse(raw)
-    if parsed.scheme not in ("http", "https"):
+    if "@" in raw or "\r" in raw or "\n" in raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+        _ = parsed.port  # Validates numeric port 0..65535
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
+        return False
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
         return False
     host = (parsed.hostname or "").lower()
     return host in {"127.0.0.1", "localhost", "::1"}
