@@ -4,6 +4,8 @@
 
 # ACTP - Algebraic Capability Transport Protocol
 
+**Specification & Standards:** [IETF Internet-Draft (`draft-mufid-actp-01`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
+
 **ACTP** is a zero-dependency, pure-Python 3.10+ brokered transport protocol for LLM agent tool-calling with deterministic **3-Tier Dual-Lattice Information Flow Control** (`UNTRUSTED < SANITIZED_STRUCTURAL < TRUSTED`), 128-bit HMAC content-addressed memory (`cap://`), and a linear-time non-backtracking Thompson NFA regex engine.
 
 > **Research Prototype Notice:** Parts of this codebase, benchmark suite, and documentation were drafted and iteratively refined with AI assistance under human direction, independent adversarial review, and local execution testing. Please evaluate the project by its runnable code, automated tests, and raw benchmark outputs in the [GitHub repository](https://github.com/ZanderoDev/ACTP). It has not undergone a formal third-party security audit for production use.
@@ -25,7 +27,7 @@ echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp std
 ```
 
 
-## ACTP Gateway vNext (`v1.0.0` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v1.0.1` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 

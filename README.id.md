@@ -68,12 +68,14 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v1.0.0` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v1.0.1` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
 
 ```bash
 # 1. Cek keamanan & inisialisasi ~/.actp/ (dir 0700, master.key & policies.toml 0600)
+
+**Spesifikasi & Standar:** [IETF Internet-Draft (`draft-mufid-actp-01`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [Portal Spesifikasi ACTP](https://zanderodev.github.io/ACTP/) | Panduan Harness: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
 actp doctor
 
 # 2. Bind MCP server HTTP maupun Stdio (otomatis discovery, schema pinning SHA-256, klasifikasi risiko)

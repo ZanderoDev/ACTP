@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Securing Hermes Agent MCP Tools with ACTP Gateway | ACTP</title>
+  <meta name="description" content="Bridge Hermes Agent to local and remote MCP servers via ACTP Gateway with per-harness Bearer tokens, persistent approval queues, and zero-dependency Python 3.10+ deployment.">
+  <link rel="canonical" href="https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html">
+  <link rel="stylesheet" href="../styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Securing Hermes Agent MCP Tools with ACTP Gateway",
+    "description": "Bridge Hermes Agent to local and remote MCP servers via ACTP Gateway with per-harness Bearer tokens, persistent approval queues, and zero-dependency Python 3.10+ deployment.",
+    "author": {
+      "@type": "Person",
+      "name": "M. Ilham Mufid"
+    },
+    "datePublished": "2026-12-12",
+    "dateModified": "2026-12-12",
+    "url": "https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html",
+    "about": [
+      "Algebraic Capability Transport Protocol (ACTP)",
+      "Hermes Agent",
+      "Model Context Protocol (MCP)",
+      "Dual-Lattice Information Flow Control"
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-row">
+      <a class="brand" href="../index.html">ACTP</a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="../index.html#architecture">Architecture</a>
+        <a href="../index.html#benchmarks">Benchmarks</a>
+        <a href="../index.html#guides">Guides</a>
+        <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/" rel="noopener">IETF Draft</a>
+        <a href="https://pypi.org/project/actp/" rel="noopener">PyPI</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="container">
+        <div class="breadcrumb"><a href="../index.html">ACTP Portal</a> / Guides / Hermes Agent</div>
+        <h1>Securing Hermes Agent MCP Tools with ACTP Gateway</h1>
+        <p class="section-intro">Hermes Agent runs persistent background MCP connections. ACTP Gateway enforces fail-closed schema pinning, hot-reloads revoked Bearer tokens immediately without restarting the daemon, and gates destructive sinks behind out-of-band approval tokens.</p>
+
+        <h2>1. Install ACTP and Run Diagnostics</h2>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Shell</span>
+            <button class="copy-btn" type="button" data-copy-target="step-1">Copy</button>
+          </div>
+          <pre><code id="step-1">pip install actp
+actp doctor</code></pre>
+        </div>
+
+        <h2>2. Bind an Upstream MCP Server</h2>
+        <p>ACTP auto-discovers tools, classifies risk levels fail-closed, and pins each tool's SHA-256 schema hash against rug-pulls.</p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Shell</span>
+            <button class="copy-btn" type="button" data-copy-target="step-2">Copy</button>
+          </div>
+          <pre><code id="step-2">actp bind --name desktop -- npx -y @wonderwhy-er/desktop-commander
+actp list</code></pre>
+        </div>
+
+        <h2>3. Start the Gateway and Configure Hermes Agent</h2>
+        <p>Start the loopback daemon on <code>127.0.0.1:1400</code>, then generate a scoped Bearer token and write <code>~/.hermes/actp-mcp.yaml</code>:</p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Shell</span>
+            <button class="copy-btn" type="button" data-copy-target="step-3">Copy</button>
+          </div>
+          <pre><code id="step-3">actp serve --host 127.0.0.1 --port 1400
+actp install hermes --apply</code></pre>
+        </div>
+
+        <h2>Generated Configuration (~/.hermes/actp-mcp.yaml)</h2>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>~/.hermes/actp-mcp.yaml</span>
+            <button class="copy-btn" type="button" data-copy-target="step-4">Copy</button>
+          </div>
+          <pre><code id="step-4">mcp_servers:
+  actp:
+    url: "http://127.0.0.1:1400/mcp"
+    transport: "streamable-http"
+    headers:
+      Authorization: "Bearer actp_gw_<generated_token>"
+      MCP-Protocol-Version: "2026-07-28"</code></pre>
+        </div>
+
+        <h2>Live Token Revocation &amp; Approval Queue</h2>
+        <p>Tokens are hashed at rest inside <code>~/.actp/tokens.json</code> (0600) and hot-reloaded on every request. Revoking a token returns HTTP <code>401</code> immediately with no daemon restart:</p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Shell</span>
+            <button class="copy-btn" type="button" data-copy-target="step-5">Copy</button>
+          </div>
+          <pre><code id="step-5">actp token list
+actp token revoke &lt;token_id&gt;
+actp approve list</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <div>Algebraic Capability Transport Protocol (ACTP) v1.0.1 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
+      <div class="footer-links">
+        <a href="../index.html">Portal</a>
+        <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/" rel="noopener">IETF draft-mufid-actp-01</a>
+        <a href="https://pypi.org/project/actp/" rel="noopener">PyPI</a>
+        <a href="https://github.com/ZanderoDev/ACTP" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="copy-status" class="sr-only" aria-live="polite"></div>
+  <script src="../app.js" defer></script>
+</body>
+</html>

@@ -160,7 +160,7 @@ input:focus-visible {
   cursor: pointer;
 }
 
-/* Hero / Specification Masthead (Asymmetric 2-column, not 3-card SaaS) */
+/* Hero / Specification Masthead */
 .masthead {
   padding: 3.5rem 0 2.75rem;
   border-bottom: 1px solid var(--border);
@@ -532,7 +532,7 @@ td.num, th.num {
   border-radius: 4px;
 }
 
-/* Metrics strip (2x2 restrained ledger, not 3-card SaaS) */
+/* Metrics strip */
 .metrics-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -644,6 +644,51 @@ td.num, th.num {
 
 @media (max-width: 480px) {
   .metrics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Harness guide cards and breadcrumb */
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+.guide-card {
+  display: block;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s ease;
+}
+.guide-card:hover,
+.guide-card:focus-visible {
+  border-color: var(--accent);
+}
+.guide-card h3 {
+  margin: 0 0 0.45rem;
+  font-size: 1.05rem;
+}
+.guide-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+.breadcrumb {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: 1rem;
+}
+.breadcrumb a {
+  color: var(--accent);
+  text-decoration: none;
+}
+@media (max-width: 720px) {
+  .guide-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -66,12 +66,14 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v1.0.0` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v1.0.1` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 
 ```bash
 # 1. Diagnostics & initialize ~/.actp/ (0700 dir, 0600 master.key & policies.toml)
+
+**Specification & Standards:** [IETF Internet-Draft (`draft-mufid-actp-01`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
 actp doctor
 
 # 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)

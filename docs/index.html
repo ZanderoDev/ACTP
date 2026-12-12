@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Algebraic Capability Transport Protocol (ACTP) - Specification, IETF Draft &amp; Research</title>
-  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp-00), Dual-Lattice IFC security audit (147/147 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.0.0.">
-  <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp-00, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
+  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp-01), Dual-Lattice IFC security audit (147/147 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.0.1.">
+  <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp-01, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
   <meta name="author" content="M. Ilham Mufid">
   <link rel="canonical" href="https://zanderodev.github.io/ACTP/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.0.0">
-  <meta property="og:description" content="Sandbox-free LLM agent tool execution with ACTP-IR, Dual-Lattice Information Flow Control, and Dual-Era MCP Gateway. IETF Internet-Draft draft-mufid-actp-00.">
+  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.0.1">
+  <meta property="og:description" content="Sandbox-free LLM agent tool execution with ACTP-IR, Dual-Lattice Information Flow Control, and Dual-Era MCP Gateway. IETF Internet-Draft draft-mufid-actp-01.">
   <meta property="og:url" content="https://zanderodev.github.io/ACTP/">
   <meta property="og:image" content="https://zanderodev.github.io/ACTP/assets/actp_architecture.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.0.0">
-  <meta name="twitter:description" content="IETF draft-mufid-actp-00 specification, 147/147 red-team security audit, and ACTP vs MCP token benchmarks.">
+  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.0.1">
+  <meta name="twitter:description" content="IETF draft-mufid-actp-01 specification, 147/147 red-team security audit, and ACTP vs MCP token benchmarks.">
   <link rel="stylesheet" href="./styles.css">
   <script type="application/ld+json">
   {
@@ -24,7 +24,7 @@
       {
         "@type": "TechArticle",
         "headline": "Algebraic Capability Transport Protocol (ACTP) Specification and Research",
-        "alternativeHeadline": "draft-mufid-actp-00",
+        "alternativeHeadline": "draft-mufid-actp-01",
         "author": {
           "@type": "Person",
           "name": "M. Ilham Mufid",
@@ -35,7 +35,7 @@
         "url": "https://zanderodev.github.io/ACTP/",
         "sameAs": [
           "https://datatracker.ietf.org/doc/draft-mufid-actp/",
-          "https://www.ietf.org/archive/id/draft-mufid-actp-00.html",
+          "https://www.ietf.org/archive/id/draft-mufid-actp-01.html",
           "https://github.com/ZanderoDev/ACTP",
           "https://github.com/ZanderoDev/ACTP-RS",
           "https://pypi.org/project/actp/"
@@ -50,7 +50,7 @@
       {
         "@type": "SoftwareSourceCode",
         "name": "ACTP",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "codeRepository": "https://github.com/ZanderoDev/ACTP",
         "programmingLanguage": ["Python", "Rust"],
@@ -70,7 +70,7 @@
     <div class="container nav-bar">
       <a class="brand" href="#top">
         <span>ACTP</span>
-        <span class="brand-version">v1.0.0</span>
+        <span class="brand-version">v1.0.1</span>
       </a>
       <button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <nav aria-label="Primary navigation">
@@ -90,7 +90,7 @@
     <section id="top" class="masthead">
       <div class="container masthead-grid">
         <div>
-          <p class="kicker">IETF Internet-Draft: draft-mufid-actp-00 / Apache-2.0</p>
+          <p class="kicker">IETF Internet-Draft: draft-mufid-actp-01 / Apache-2.0</p>
           <h1>Algebraic Capability Transport Protocol (ACTP)</h1>
           <p class="lead">
             A language-neutral, sandbox-free execution protocol for LLM agent tool calling. ACTP replaces raw multi-turn MCP payloads and arbitrary code execution with bounded ACTP-IR dataflow plans, cryptographic capability references, and Dual-Lattice Information Flow Control (IFC).
@@ -106,9 +106,9 @@
           <h2>Specification Ledger</h2>
           <dl>
             <dt>Draft ID</dt>
-            <dd>draft-mufid-actp-00</dd>
+            <dd>draft-mufid-actp-01</dd>
             <dt>Release</dt>
-            <dd>v1.0.0 (Production/Stable)</dd>
+            <dd>v1.0.1 (Production/Stable)</dd>
             <dt>Author</dt>
             <dd>M. Ilham Mufid</dd>
             <dt>MCP Support</dt>
@@ -324,6 +324,33 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
       </div>
     </section>
 
+    <section id="guides" class="section">
+      <div class="container">
+        <h2>Harness Integration Guides</h2>
+        <p class="section-intro">
+          Connect popular MCP harnesses to ACTP Gateway in three commands with per-harness Bearer tokens, schema pinning, and Dual-Lattice IFC.
+        </p>
+        <div class="guide-grid">
+          <a class="guide-card" href="./guides/claude-code-mcp.html">
+            <h3>Claude Code + ACTP Gateway</h3>
+            <p>Route Claude Code MCP servers through 127.0.0.1:1400 with out-of-band CAS handles and rug-pull pinning.</p>
+          </a>
+          <a class="guide-card" href="./guides/codex-mcp.html">
+            <h3>OpenAI Codex + ACTP Gateway</h3>
+            <p>Configure ~/.codex/actp-mcp.toml for Dual-Era MCP 2026-07-28 and live Bearer token revocation.</p>
+          </a>
+          <a class="guide-card" href="./guides/hermes-agent-mcp.html">
+            <h3>Hermes Agent + ACTP Gateway</h3>
+            <p>Bridge persistent Hermes Agent tools behind fail-closed IFC policies and atomic approval queues.</p>
+          </a>
+          <a class="guide-card" href="./guides/vscode-mcp.html">
+            <h3>VS Code + ACTP Gateway</h3>
+            <p>Generate .vscode/mcp.json to isolate untrusted repository text from HIGH_SINK tool execution.</p>
+          </a>
+        </div>
+      </div>
+    </section>
+
     <section id="quickstart" class="section">
       <div class="container">
         <h2>Quickstart</h2>
@@ -334,7 +361,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
         <div class="two-col">
           <div class="code-wrap">
             <div class="code-head">
-              <span>Python (ACTP v1.0.0)</span>
+              <span>Python (ACTP v1.0.1)</span>
               <button class="copy-btn" type="button" data-copy-target="code-py">Copy</button>
             </div>
             <pre><code id="code-py">pip install actp
@@ -344,7 +371,7 @@ actp run 't = logs.query(); return t | filter(level == "ERROR") | count()'</code
 
           <div class="code-wrap">
             <div class="code-head">
-              <span>Rust (ACTP-RS v1.0.0)</span>
+              <span>Rust (ACTP-RS v1.0.1)</span>
               <button class="copy-btn" type="button" data-copy-target="code-rs">Copy</button>
             </div>
             <pre><code id="code-rs">git clone https://github.com/ZanderoDev/ACTP-RS.git
@@ -359,7 +386,7 @@ cargo run --release --bin actp-cli -- doctor</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-row">
-      <div>Algebraic Capability Transport Protocol (ACTP) v1.0.0 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
+      <div>Algebraic Capability Transport Protocol (ACTP) v1.0.1 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
       <div class="footer-links">
         <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/" rel="noopener">IETF Datatracker</a>
         <a href="https://pypi.org/project/actp/" rel="noopener">PyPI</a>
