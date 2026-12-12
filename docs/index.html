@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Algebraic Capability Transport Protocol (ACTP) - Specification, IETF Draft &amp; Research</title>
+  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp-00), Dual-Lattice IFC security audit (147/147 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.0.0.">
+  <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp-00, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
+  <meta name="author" content="M. Ilham Mufid">
+  <link rel="canonical" href="https://zanderodev.github.io/ACTP/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.0.0">
+  <meta property="og:description" content="Sandbox-free LLM agent tool execution with ACTP-IR, Dual-Lattice Information Flow Control, and Dual-Era MCP Gateway. IETF Internet-Draft draft-mufid-actp-00.">
+  <meta property="og:url" content="https://zanderodev.github.io/ACTP/">
+  <meta property="og:image" content="https://zanderodev.github.io/ACTP/assets/actp_architecture.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.0.0">
+  <meta name="twitter:description" content="IETF draft-mufid-actp-00 specification, 147/147 red-team security audit, and ACTP vs MCP token benchmarks.">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Algebraic Capability Transport Protocol (ACTP) Specification and Research",
+        "alternativeHeadline": "draft-mufid-actp-00",
+        "author": {
+          "@type": "Person",
+          "name": "M. Ilham Mufid",
+          "url": "https://github.com/ZanderoDev"
+        },
+        "datePublished": "2026-12-10",
+        "dateModified": "2026-12-12",
+        "url": "https://zanderodev.github.io/ACTP/",
+        "sameAs": [
+          "https://datatracker.ietf.org/doc/draft-mufid-actp-00/",
+          "https://github.com/ZanderoDev/ACTP",
+          "https://github.com/ZanderoDev/ACTP-RS",
+          "https://pypi.org/project/actp/"
+        ],
+        "about": [
+          "Algebraic Capability Transport Protocol",
+          "ACTP-IR",
+          "Dual-Lattice Information Flow Control",
+          "Model Context Protocol (MCP)"
+        ]
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "name": "ACTP",
+        "version": "1.0.0",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "codeRepository": "https://github.com/ZanderoDev/ACTP",
+        "programmingLanguage": ["Python", "Rust"],
+        "author": {
+          "@type": "Person",
+          "name": "M. Ilham Mufid"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="#top">
+        <span>ACTP</span>
+        <span class="brand-version">v1.0.0</span>
+      </a>
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <nav aria-label="Primary navigation">
+        <ul id="nav-links" class="nav-links">
+          <li><a href="#specification">Specification</a></li>
+          <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#benchmarks">Benchmarks</a></li>
+          <li><a href="#security">Security Audit</a></li>
+          <li><a href="#quickstart">Quickstart</a></li>
+          <li><a href="https://datatracker.ietf.org/doc/draft-mufid-actp-00/" rel="noopener">IETF Draft</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="top" class="masthead">
+      <div class="container masthead-grid">
+        <div>
+          <p class="kicker">IETF Internet-Draft: draft-mufid-actp-00 / Apache-2.0</p>
+          <h1>Algebraic Capability Transport Protocol (ACTP)</h1>
+          <p class="lead">
+            A language-neutral, sandbox-free execution protocol for LLM agent tool calling. ACTP replaces raw multi-turn MCP payloads and arbitrary code execution with bounded ACTP-IR dataflow plans, cryptographic capability references, and Dual-Lattice Information Flow Control (IFC).
+          </p>
+          <div class="action-row">
+            <a class="btn btn-primary" href="https://datatracker.ietf.org/doc/draft-mufid-actp-00/" rel="noopener">Read IETF Draft</a>
+            <a class="btn btn-secondary" href="https://github.com/ZanderoDev/ACTP" rel="noopener">Python Repo (ACTP)</a>
+            <a class="btn btn-secondary" href="https://github.com/ZanderoDev/ACTP-RS" rel="noopener">Rust Repo (ACTP-RS)</a>
+          </div>
+        </div>
+
+        <aside class="meta-ledger" aria-label="Protocol specification metadata">
+          <h2>Specification Ledger</h2>
+          <dl>
+            <dt>Draft ID</dt>
+            <dd>draft-mufid-actp-00</dd>
+            <dt>Release</dt>
+            <dd>v1.0.0 (Production/Stable)</dd>
+            <dt>Author</dt>
+            <dd>M. Ilham Mufid</dd>
+            <dt>MCP Support</dt>
+            <dd>2026-07-28 + Legacy</dd>
+            <dt>Python Package</dt>
+            <dd>pip install actp (0 deps)</dd>
+            <dt>Rust Parity</dt>
+            <dd>ACTP-RS (38/38 tests)</dd>
+            <dt>Red-Team Audit</dt>
+            <dd>147 / 147 Blocked (100%)</dd>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <section id="specification" class="section">
+      <div class="container">
+        <h2>Protocol Specification</h2>
+        <p class="section-intro">
+          ACTP sits between an LLM harness and upstream MCP or local tools. Every plan is verified statically before execution, bound to per-session HMAC capability handles, and checked against confidentiality and integrity lattices.
+        </p>
+
+        <div class="tablist" role="tablist" aria-label="ACTP core components">
+          <button id="tab-ir" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-ir" tabindex="0">1. ACTP-IR Plan Language</button>
+          <button id="tab-ifc" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-ifc" tabindex="-1">2. Dual-Lattice IFC</button>
+          <button id="tab-gw" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-gw" tabindex="-1">3. Dual-Era MCP Gateway</button>
+        </div>
+
+        <div id="panel-ir" class="tab-panel" role="tabpanel" aria-labelledby="tab-ir">
+          <div>
+            <ul class="spec-list">
+              <li><strong>Total-functional AST:</strong> Bounded acyclic dataflow pipelines (<code>filter</code>, <code>sort</code>, <code>select</code>, <code>slice</code>, <code>join</code>, <code>group_count</code>, <code>count</code>) with no loops, recursion, <code>import</code>, or <code>eval</code>.</li>
+              <li><strong>Strict tool naming:</strong> Every callable tool must match <code>namespace.tool</code> with reserved <code>actp.*</code> protection and explicit <code>allow_overwrite</code> collision guards.</li>
+              <li><strong>Linear-time regex guard:</strong> Static validation rejects catastrophic backtracking patterns (nested quantifiers, lookarounds, backreferences) before execution.</li>
+              <li><strong>Capability handles:</strong> Large tool outputs stay in the broker CAS and return signed <code>cap://&lt;id&gt;.&lt;hmac&gt;</code> references instead of flooding the model context window.</li>
+            </ul>
+          </div>
+          <div class="code-wrap">
+            <div class="code-head">
+              <span>Example ACTP-IR Plan</span>
+              <button class="copy-btn" type="button" data-copy-target="code-ir">Copy</button>
+            </div>
+            <pre><code id="code-ir">t = logs.query()
+errs = t | filter(level == "ERROR" and latency_ms &gt; 500)
+summary = errs | group_count("svc")
+return summary</code></pre>
+          </div>
+        </div>
+
+        <div id="panel-ifc" class="tab-panel" role="tabpanel" aria-labelledby="tab-ifc" hidden>
+          <div>
+            <ul class="spec-list">
+              <li><strong>Confidentiality lattice:</strong> Tracks explicit reader sets (<code>PUBLIC</code>, principal allowlists) so restricted records cannot leak into external egress sinks.</li>
+              <li><strong>Integrity lattice:</strong> Separates <code>TRUSTED</code> control-plane inputs from <code>UNTRUSTED</code> external tool data; untrusted data cannot trigger <code>HIGH_SINK</code> actions without an explicit single-use approval token.</li>
+              <li><strong>Control-plane tainting:</strong> Branching or templating on untrusted values propagates integrity taint to prevent indirect prompt injection laundering.</li>
+              <li><strong>Atomic approvals:</strong> Single-use approval tokens are bound to the exact tool name and canonical argument hash, verified under multi-threaded race tests.</li>
+            </ul>
+          </div>
+          <div class="code-wrap">
+            <div class="code-head">
+              <span>Dual-Lattice Policy Rule</span>
+              <button class="copy-btn" type="button" data-copy-target="code-ifc">Copy</button>
+            </div>
+            <pre><code id="code-ifc">Integrity:  UNTRUSTED -&gt; HIGH_SINK  =&gt; BLOCK (APPROVAL_REQUIRED)
+Egress:     readers(data) !&gt;= sink  =&gt; BLOCK (IFC_CONFIDENTIALITY_BLOCK)
+Replay:     approval.status == CONSUMED =&gt; REJECT (0 upstream re-runs)</code></pre>
+          </div>
+        </div>
+
+        <div id="panel-gw" class="tab-panel" role="tabpanel" aria-labelledby="tab-gw" hidden>
+          <div>
+            <ul class="spec-list">
+              <li><strong>Dual-Era MCP:</strong> Serves MCP <code>2026-07-28</code> stateless core (<code>server/discover</code>, strict <code>MCP-Protocol-Version</code> parity) alongside legacy <code>2025-11-25</code> / <code>2025-06-18</code> / <code>2025-03-26</code> clients.</li>
+              <li><strong>Per-harness isolation:</strong> Dedicated Bearer tokens with live hot-reload revocation (instant HTTP 401 without daemon restart), Host/Origin loopback guards, and HKDF-SHA256 CAS separation.</li>
+              <li><strong>Universal Binding:</strong> Binds external HTTP or Stdio MCP servers behind a single gateway with strict <code>http</code>/<code>https</code> URL validation, redirect protection, and upstream tool name allowlists.</li>
+              <li><strong>SkillForge:</strong> Generates sanitized per-namespace <code>SKILL.md</code> files with NFKC + zero-width/bidi stripping before prompt-injection filtering.</li>
+            </ul>
+          </div>
+          <div class="code-wrap">
+            <div class="code-head">
+              <span>Gateway CLI Workflow</span>
+              <button class="copy-btn" type="button" data-copy-target="code-gw">Copy</button>
+            </div>
+            <pre><code id="code-gw">actp doctor
+actp bind --name notes -- python3 ./mcp_notes.py
+actp tokens create --harness claude --principal dev_local
+actp serve --host 127.0.0.1 --port 1400</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section">
+      <div class="container">
+        <h2>System Architecture</h2>
+        <p class="section-intro">
+          Full dataflow from LLM harness to ACTP Broker, Dual-Lattice IFC checker, Content-Addressable Store (CAS), and bound upstream MCP servers.
+        </p>
+        <figure class="figure-box">
+          <img src="./assets/actp_architecture.png" alt="ACTP system architecture diagram showing the LLM harness, ACTP-IR compiler, Dual-Lattice IFC enforcement, HMAC capability store, and upstream MCP bindings." width="1200" height="675" loading="lazy">
+          <figcaption>Figure 1. ACTP execution architecture: static AST verification, Dual-Lattice IFC, and off-context capability handles.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section">
+      <div class="container">
+        <h2>Research Benchmarks: ACTP vs MCP</h2>
+        <p class="section-intro">
+          Measured effective token cost across multi-turn tool workloads from <code>results/head_to_head_benchmarks.csv</code> and latency stress profiles from <code>results/latency_stress_results.json</code>.
+        </p>
+
+        <div class="controls-row">
+          <div class="toggle-group" role="group" aria-label="Select tokenizer">
+            <button class="toggle-btn" type="button" data-tokenizer="bpe" aria-pressed="true">BPE Approx</button>
+            <button class="toggle-btn" type="button" data-tokenizer="token_re" aria-pressed="false">Token Regex</button>
+          </div>
+          <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/head_to_head_benchmarks.csv" rel="noopener">View raw CSV on GitHub</a>
+        </div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th>Architecture</th>
+                <th class="num">Turns</th>
+                <th class="num">Uncached In</th>
+                <th class="num">Cached In</th>
+                <th class="num">Output</th>
+                <th class="num">Effective Cost</th>
+              </tr>
+            </thead>
+            <tbody id="bench-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="metrics-grid" aria-label="Latency and stress test results">
+          <div class="metric-item">
+            <p class="metric-val">0.634 ms</p>
+            <p class="metric-label">Plan p50 latency (500 plans x 200 rows)</p>
+          </div>
+          <div class="metric-item">
+            <p class="metric-val">0.932 ms</p>
+            <p class="metric-label">Plan p99 latency (pure Python broker)</p>
+          </div>
+          <div class="metric-item">
+            <p class="metric-val">52.72 ms</p>
+            <p class="metric-label">20,000-row join with CAS spillover</p>
+          </div>
+          <div class="metric-item">
+            <p class="metric-val">99.6%</p>
+            <p class="metric-label">Effective cost reduction vs MCP-Naive (Workload A, BPE)</p>
+          </div>
+        </div>
+
+        <figure class="figure-box">
+          <img src="./assets/actp_benchmark_analysis.png" alt="ACTP vs MCP benchmark analysis chart comparing effective token cost and turn counts across workloads." width="1200" height="675" loading="lazy">
+          <figcaption>Figure 2. Effective token cost and turn comparison across MCP-Naive, MCP-Stateless+Cache, Tool-Search, and ACTP.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="security" class="section">
+      <div class="container">
+        <h2>Security Audit Ledger (147 / 147 Blocked)</h2>
+        <p class="section-intro">
+          Every release passes static code analysis, 100,009+ operation fuzzing, zero-warning Python and Rust test suites, and all 147 adversarial red-team probes recorded in <code>results/security_audit_results.json</code>.
+        </p>
+
+        <div class="controls-row">
+          <div class="search-field">
+            <label for="sec-filter">Filter category:</label>
+            <input id="sec-filter" type="search" placeholder="e.g. IFC, ReDoS, CAP, Pentest">
+          </div>
+          <a href="https://github.com/ZanderoDev/ACTP/blob/main/docs/SECURITY_AND_BENCHMARK_AUDIT.md" rel="noopener">Read full audit report</a>
+        </div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Adversarial Probe Category</th>
+                <th class="num">Blocked / Total</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="sec-tbody">
+            <tr><td>AST Sandbox Escape</td><td class="num">12 / 12</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Template Traversal</td><td class="num">4 / 4</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>ReDoS Protection</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Dual Lattice IFC</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Q Extract Entropy</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Runtime Schema Guard</td><td class="num">2 / 2</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Crypto Handle Approval</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Vault And DoS</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Reviewer Exploit Probes</td><td class="num">14 / 14</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Deep Self Audit Probes</td><td class="num">17 / 17</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>External Audit Probes</td><td class="num">10 / 10</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a6 Probes</td><td class="num">4 / 4</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a7 Probes</td><td class="num">5 / 5</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a8 Probes</td><td class="num">4 / 4</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Autonomous Deep Audit Probes</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Full Repo Audit Probes</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a12 Probes</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a14 Probes</td><td class="num">5 / 5</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a15 Probes</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a16 Probes</td><td class="num">2 / 2</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>Pentest v010a17 Probes</td><td class="num">19 / 19</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section">
+      <div class="container">
+        <h2>Quickstart</h2>
+        <p class="section-intro">
+          Install the zero-dependency Python package from PyPI or build the pure Rust companion from source.
+        </p>
+
+        <div class="two-col">
+          <div class="code-wrap">
+            <div class="code-head">
+              <span>Python (ACTP v1.0.0)</span>
+              <button class="copy-btn" type="button" data-copy-target="code-py">Copy</button>
+            </div>
+            <pre><code id="code-py">pip install actp
+actp doctor
+actp run 't = logs.query(); return t | filter(level == "ERROR") | count()'</code></pre>
+          </div>
+
+          <div class="code-wrap">
+            <div class="code-head">
+              <span>Rust (ACTP-RS v1.0.0)</span>
+              <button class="copy-btn" type="button" data-copy-target="code-rs">Copy</button>
+            </div>
+            <pre><code id="code-rs">git clone https://github.com/ZanderoDev/ACTP-RS.git
+cd ACTP-RS
+cargo test --release
+cargo run --release --bin actp-cli -- doctor</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <div>Algebraic Capability Transport Protocol (ACTP) v1.0.0 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
+      <div class="footer-links">
+        <a href="https://datatracker.ietf.org/doc/draft-mufid-actp-00/" rel="noopener">IETF Datatracker</a>
+        <a href="https://pypi.org/project/actp/" rel="noopener">PyPI</a>
+        <a href="https://github.com/ZanderoDev/ACTP" rel="noopener">GitHub (Python)</a>
+        <a href="https://github.com/ZanderoDev/ACTP-RS" rel="noopener">GitHub (Rust)</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="copy-status" class="sr-only" aria-live="polite"></div>
+  <script src="./app.js" defer></script>
+</body>
+</html>

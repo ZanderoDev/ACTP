@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://zanderodev.github.io/ACTP/sitemap.xml
