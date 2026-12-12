@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "actp"
-version = "1.0.0"
+version = "1.0.1"
 description = "Algebraic Capability Transport Protocol - Universal Agent Execution Layer, Dual-Era MCP Gateway, and 3-tier dual-lattice IFC broker."
 readme = "README_PYPI.md"
 license = "Apache-2.0"
@@ -28,7 +28,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/ZanderoDev/ACTP"
+Homepage = "https://zanderodev.github.io/ACTP/"
+"IETF Internet-Draft" = "https://datatracker.ietf.org/doc/draft-mufid-actp/"
+Documentation = "https://zanderodev.github.io/ACTP/"
 Repository = "https://github.com/ZanderoDev/ACTP"
 "Rust Companion" = "https://github.com/ZanderoDev/ACTP-RS"
 Issues = "https://github.com/ZanderoDev/ACTP/issues"
