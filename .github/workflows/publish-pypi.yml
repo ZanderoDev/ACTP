@@ -64,4 +64,6 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           attestations: true
+          # A GitHub release can follow an already published tag.
+          skip-existing: ${{ github.event_name == 'release' }}
           print-hash: true

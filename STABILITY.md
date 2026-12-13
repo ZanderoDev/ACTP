@@ -1,6 +1,6 @@
 # ACTP stability work on 2693c6d
 
-Python SDK 1.2.0a1 keeps the wire protocol and gateway defaults unchanged. Python's core module still exposes the original public imports. Labels, storage, regex, IR, schemas and transport adapters now live in separate modules.
+Python SDK 1.2.0 keeps the wire protocol and gateway defaults unchanged. Python's core module still exposes the original public imports. Labels, storage, regex, IR, schemas and transport adapters now live in separate modules.
 
 ## Opt-in planning
 
@@ -33,7 +33,7 @@ python benchmarks/bench_matched.py
 python benchmarks/bench_filter_memory.py
 ```
 
-Z3 and MCP are optional test dependencies. The workflow runs regression and proof checks on GitHub when enabled. Local execution passed 16 core tests, 41 Rust tests and 10 shared read-only cases in both Python modes and Rust. Python unittest passed 20 of 21. AF_UNIX creation failed with EPERM on the base revision and after changes. Rerun on a host supporting Unix sockets before release. CI has not been run remotely.
+Z3 and MCP are optional test dependencies. The workflow runs regression and proof checks on GitHub when enabled. Local execution passed 16 core tests, 41 Rust tests and 10 shared read-only cases in both Python modes and Rust. Python unittest passed 20 of 21. AF_UNIX creation failed with EPERM on the base revision and after changes. Rerun on a host supporting Unix sockets before release. The initial stability workflow passed on GitHub, including the Unix socket test.
 
 ## Interpretation
 

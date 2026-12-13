@@ -5,7 +5,7 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Implementasi Referensi (v1.2.0a1): Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Implementasi Referensi (v1.2.0): Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -68,12 +68,12 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## Python SDK 1.2.0a1 (alpha)
+## Python SDK 1.2.0
 
-SDK Python menambahkan pemeriksaan tipe, batas kerja per rencana, dan penggabungan filter/count sebagai opsi. Instalasi biasa tetap memilih rilis stabil. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0a1/STABILITY.md)
+SDK Python menambahkan pemeriksaan tipe, batas kerja per rencana, dan penggabungan filter/count sebagai opsi. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0/STABILITY.md)
 
 ```bash
-python -m pip install actp==1.2.0a1
+python -m pip install actp==1.2.0
 ```
 
 ## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)

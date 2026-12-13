@@ -8,6 +8,9 @@ from src import ir, cas, linear_regex, schema
 
 class PlanningTests(unittest.TestCase):
     def test_compatibility(self):
+        from src.actp_core import _NoRedirectHandler
+        from src import transports
+        self.assertIs(_NoRedirectHandler, transports._NoRedirectHandler)
         for old, new in [
             (ACTPCompiler, ir.ACTPCompiler),
             (CASHeap, cas.CASHeap),

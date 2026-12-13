@@ -5,7 +5,7 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 try:
     __version__ = _pkg_version("actp")
 except PackageNotFoundError:
-    __version__ = "1.2.0a1"
+    __version__ = "1.2.0"
 
 from .planning import PlanOptions
 from .actp_core import (
