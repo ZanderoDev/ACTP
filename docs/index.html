@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Algebraic Capability Transport Protocol (ACTP) - Specification, IETF Draft &amp; Research</title>
-  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp-02), Dual-Lattice IFC security audit (147/147 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.1.0.">
+  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp-02), Dual-Lattice IFC security audit (155/155 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.1.0.">
   <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp-02, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
   <meta name="author" content="M. Ilham Mufid">
   <link rel="canonical" href="https://zanderodev.github.io/ACTP/">
@@ -15,7 +15,7 @@
   <meta property="og:image" content="https://zanderodev.github.io/ACTP/assets/actp_architecture.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.1.0">
-  <meta name="twitter:description" content="IETF draft-mufid-actp-02 specification, 147/147 red-team security audit, and ACTP vs MCP token benchmarks.">
+  <meta name="twitter:description" content="IETF draft-mufid-actp-02 specification, 155/155 red-team security audit, and ACTP vs MCP token benchmarks.">
   <link rel="stylesheet" href="./styles.css">
   <script type="application/ld+json">
   {
@@ -118,7 +118,7 @@
             <dt>Rust Parity</dt>
             <dd>ACTP-RS (41/41 tests)</dd>
             <dt>Red-Team Audit</dt>
-            <dd>147 / 147 Blocked (100%)</dd>
+            <dd>155 / 155 Blocked (100%)</dd>
           </dl>
         </aside>
       </div>
@@ -274,9 +274,9 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
 
     <section id="security" class="section">
       <div class="container">
-        <h2>Security Audit Ledger (147 / 147 Blocked)</h2>
+        <h2>Security Audit Ledger (155 / 155 Blocked)</h2>
         <p class="section-intro">
-          Every release passes static code analysis, 100,020+ operation fuzzing, zero-warning Python (16/16 core, 8/8 gateway, 4/4 v1.1.0) and Rust (41/41 ACTP-RS) test suites, and all 147 adversarial red-team probes recorded in <code>results/security_audit_results.json</code>.
+          Every release passes static code analysis, 100,020+ operation fuzzing, zero-warning Python (16/16 core, 8/8 gateway, 4/4 v1.1.0) and Rust (41/41 ACTP-RS) test suites, and all 155 adversarial red-team probes (22 categories) recorded in <code>results/security_audit_results.json</code>.
         </p>
 
         <div class="controls-row">
@@ -318,6 +318,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
             <tr><td>Pentest v010a15 Probes</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
             <tr><td>Pentest v010a16 Probes</td><td class="num">2 / 2</td><td><span class="status-pass">BLOCKED</span></td></tr>
             <tr><td>Pentest v010a17 Probes</td><td class="num">19 / 19</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>v1.1.0 ValueGuard &amp; Register Probes</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
             </tbody>
           </table>
         </div>

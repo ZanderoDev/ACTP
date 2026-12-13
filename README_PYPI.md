@@ -152,8 +152,8 @@ finally:
 
 | Benchmark | Standard MCP / Baseline | **ACTP** | Raw Evidence |
 |---|---|---|---|
-| **Core, Gateway, v1.1.0 & Red-Team (Python 3.13)** | No IFC | **16/16 core · 8/8 gateway · 4/4 v1.1.0 · 147/147 blocked (`-W error`)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
-| **Fuzzing & 20-Thread Concurrency** | Unverified | **100,020 ops · 0 failures (`1.13 s`)** | `v1.1.0` release gate |
+| **Core, Gateway, v1.1.0 & Red-Team (Python 3.13)** | No IFC | **16/16 core · 8/8 gateway · 4/4 v1.1.0 · 155/155 blocked (`-W error`)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
+| **Fuzzing & 20-Thread Concurrency** | Unverified | **100,020 ops · 0 failures (`1.13 s`)** | [`bench_fuzz_concurrency.py`](https://github.com/ZanderoDev/ACTP/blob/main/benchmarks/bench_fuzz_concurrency.py) |
 | **Live `gpt-6.2-astra` W1 (`mcp-server-time`, 5 RPCs)** | `2,592 tok` (`44.21 s`, 3 turns) | **`397 tok`** (`19.90 s`, 1 turn - **6.53× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **Live `gpt-6.2-astra` W2 (500-row log triage)** | `2,146 tok` (`22.76 s`, 2 turns) | **`153 tok`** (`9.43 s`, 1 turn - **14.03× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **AgentDojo-Style 24-Task Suite** | Unprotected | **11/12 (91.7%) auto → 12/12 (100%) +1 token · 0.0% ASR** | [`agentdojo_style_eval.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/agentdojo_style_eval.json) |

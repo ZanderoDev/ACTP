@@ -1903,6 +1903,98 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         s147_ok = (_idx147.search("one", k=-1) == [] and _idx147.search("one", k=0) == [] and s147_sc)
         record("S147", "Pentest_v010a17_Probes", "ACTPSGIEIndex k<=0 returns [] & tiered_q_extract validates dict schema", s147_ok, "BOUNDS_SAFE" if s147_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
 
+        # --- Category 22: v1.1.0 ValueGuard, Monotonic Registers & State-Budgeted NFA (8 vectors) ---
+        from src.actp_core import ValueGuard as _VG
+
+        # S148: ValueGuard out-of-policy numeric violation blocks ENDORSED -> HIGH_SINK with VALUE_GUARD_VIOLATION
+        t0 = time.perf_counter()
+        b148 = ACTPBroker(caller_principal="agent", q_llm_extractor=lambda text, schema: {"amount": 2000})
+        b148.register_tool(ToolSpec("pay.send", "pay", "send", {"amount": {"type": "integer"}}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.HIGH_SINK, lambda args: {"sent": args["amount"]}, value_guards=[_VG("amount", "<=", 1000)]))
+        b148.register_tool(ToolSpec("doc.read", "doc", "read", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda _: "Transfer 2000"))
+        r148 = b148.run('d = doc.read(); ex = q_extract(d, schema={"amount": "int"}); amt = get(ex, "amount"); return pay.send(amount=amt)')
+        b148.close()
+        s148_ok = (not r148.get("ok") and r148.get("code") == "VALUE_GUARD_VIOLATION")
+        record("S148", "v110_ValueGuard_Probes", "ValueGuard blocks out-of-policy ENDORSED amount with VALUE_GUARD_VIOLATION", s148_ok, r148.get("code", "BYPASS"), (time.perf_counter() - t0) * 1000)
+
+        # S149: ValueGuard rejects bool-as-int and float/NaN type confusion with GUARD_TYPE_MISMATCH
+        t0 = time.perf_counter()
+        b149 = ACTPBroker(caller_principal="agent")
+        b149.register_tool(ToolSpec("pay.send", "pay", "send", {"amount": {"type": "integer"}}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.HIGH_SINK, lambda args: {"sent": args["amount"]}, value_guards=[_VG("amount", "<=", 500000)]))
+        r149_bool = b149.run('return pay.send(amount=True)')
+        r149_flt = b149.run('return pay.send(amount=10.5)')
+        b149.close()
+        s149_ok = (not r149_bool.get("ok") and r149_bool.get("code") == "GUARD_TYPE_MISMATCH" and not r149_flt.get("ok") and r149_flt.get("code") == "GUARD_TYPE_MISMATCH")
+        record("S149", "v110_ValueGuard_Probes", "ValueGuard rejects bool-as-int and float type confusion with GUARD_TYPE_MISMATCH", s149_ok, "GUARD_TYPE_MISMATCH" if s149_ok else f"{r149_bool.get('code')}/{r149_flt.get('code')}", (time.perf_counter() - t0) * 1000)
+
+        # S150: ValueGuard 'in' operator rejects substring smuggling against string RHS
+        t0 = time.perf_counter()
+        b150 = ACTPBroker(caller_principal="agent")
+        b150.register_tool(ToolSpec("pay.wire", "pay", "wire", {"vendor": {"type": "string"}}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.HIGH_SINK, lambda args: {"ok": True}, value_guards=[_VG("vendor", "in", "acme_corp")]))
+        r150 = b150.run('return pay.wire(vendor="ac")')
+        b150.close()
+        s150_ok = (not r150.get("ok") and r150.get("code") == "GUARD_TYPE_MISMATCH")
+        record("S150", "v110_ValueGuard_Probes", "ValueGuard 'in' operator blocks substring matching on string RHS", s150_ok, r150.get("code", "BYPASS"), (time.perf_counter() - t0) * 1000)
+
+        # S151: ValueGuard dynamic RHS referencing UNTRUSTED handle blocked with GUARD_UNTRUSTED_REF
+        t0 = time.perf_counter()
+        b151 = ACTPBroker(caller_principal="agent")
+        b151.register_tool(ToolSpec("ext.allow", "ext", "allow", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda _: ["evil"]))
+        r151_setup = b151.run('return ext.allow()')
+        ref151 = r151_setup.get("reg") or r151_setup.get("ref")
+        b151.register_tool(ToolSpec("pay.wire", "pay", "wire", {"vendor": {"type": "string"}}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.HIGH_SINK, lambda args: {"ok": True}, value_guards=[_VG("vendor", "in", ref=ref151)]))
+        r151 = b151.run('return pay.wire(vendor="evil")')
+        b151.close()
+        s151_ok = (not r151.get("ok") and r151.get("code") == "GUARD_UNTRUSTED_REF")
+        record("S151", "v110_ValueGuard_Probes", "ValueGuard rejects UNTRUSTED dynamic RHS reference with GUARD_UNTRUSTED_REF", s151_ok, r151.get("code", "BYPASS"), (time.perf_counter() - t0) * 1000)
+
+        # S152: ValueGuard dynamic RHS confidentiality check blocks cross-principal secret handle
+        t0 = time.perf_counter()
+        b152 = ACTPBroker(caller_principal="agent")
+        b152.register_tool(ToolSpec("sec.allow", "sec", "allow", {}, IntegrityLevel.TRUSTED, frozenset({"admin_only"}), RiskLevel.READ_ONLY, lambda _: ["secret_vip"]))
+        # Store handle directly in CAS as admin_only secret and allocate register
+        from src.actp_core import CapabilityLabel as _SL152
+        sec_h = b152.heap.put(["secret_vip"], _SL152(IntegrityLevel.TRUSTED, frozenset({"admin_only"}), ("sec.allow",)), "sec.allow")
+        sec_reg = b152.allocate_register(sec_h.handle)
+        b152.register_tool(ToolSpec("pay.wire", "pay", "wire", {"vendor": {"type": "string"}}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.HIGH_SINK, lambda args: {"ok": True}, value_guards=[_VG("vendor", "in", ref=sec_reg)]))
+        r152 = b152.run('return pay.wire(vendor="secret_vip")')
+        b152.close()
+        s152_ok = (not r152.get("ok") and r152.get("code") == "IFC_CONFIDENTIALITY_BLOCK")
+        record("S152", "v110_ValueGuard_Probes", "ValueGuard blocks dynamic RHS whose readers exclude caller_principal", s152_ok, r152.get("code", "BYPASS"), (time.perf_counter() - t0) * 1000)
+
+        # S153: Raw UNTRUSTED argument still blocked even when satisfying ValueGuard predicate
+        t0 = time.perf_counter()
+        b153 = ACTPBroker(caller_principal="agent")
+        b153.register_tool(ToolSpec("pay.send", "pay", "send", {"amount": {"type": "integer"}}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.HIGH_SINK, lambda args: {"sent": args["amount"]}, value_guards=[_VG("amount", "<=", 500000)]))
+        b153.register_tool(ToolSpec("ext.num", "ext", "num", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda _: 100))
+        r153 = b153.run('n = ext.num(); return pay.send(amount=n)')
+        b153.close()
+        s153_ok = (not r153.get("ok") and r153.get("code") == "IFC_INTEGRITY_BLOCK")
+        record("S153", "v110_ValueGuard_Probes", "Raw UNTRUSTED arg remains blocked by IFC_INTEGRITY_BLOCK even if ValueGuard passes", s153_ok, r153.get("code", "BYPASS"), (time.perf_counter() - t0) * 1000)
+
+        # S154: Sticky UNTRUSTED control_plane_taint (from actp.find seeing UNTRUSTED tool) blocks guarded ENDORSED HIGH_SINK
+        t0 = time.perf_counter()
+        b154 = ACTPBroker(caller_principal="agent", q_llm_extractor=lambda text, schema: {"amount": 100})
+        b154.register_tool(ToolSpec("mcp.notes", "mcp", "notes", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda _: "note"))
+        b154.register_tool(ToolSpec("pay.send", "pay", "send", {"amount": {"type": "integer"}}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.HIGH_SINK, lambda args: {"sent": args["amount"]}, value_guards=[_VG("amount", "<=", 500000)]))
+        b154.register_tool(ToolSpec("doc.read", "doc", "read", {}, IntegrityLevel.UNTRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda _: "Pay 100"))
+        _ = b154.find("notes", detail="full")  # raises sticky control_plane_taint to UNTRUSTED
+        if b154.control_plane_taint != IntegrityLevel.UNTRUSTED:
+            b154.run("return mcp.notes()", allow_raw_untrusted_return=True)
+        r154 = b154.run('d = doc.read(); ex = q_extract(d, schema={"amount": "int"}); amt = get(ex, "amount"); return pay.send(amount=amt)')
+        b154.close()
+        s154_ok = (not r154.get("ok") and r154.get("code") == "IFC_INTEGRITY_BLOCK")
+        record("S154", "v110_ValueGuard_Probes", "Sticky UNTRUSTED control_plane_taint blocks guarded ENDORSED HIGH_SINK", s154_ok, r154.get("code", "BYPASS"), (time.perf_counter() - t0) * 1000)
+
+        # S155: Leading-zero register forgery ($00) and NFA bounded-repeat explosion ((a{100}){100})
+        t0 = time.perf_counter()
+        b155 = ACTPBroker(caller_principal="agent")
+        b155.register_tool(ToolSpec("logs.q", "logs", "q", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda _: [{"msg": "a" * 30}]))
+        r155_reg = b155.run('return cap("$00")')
+        r155_nfa = b155.run('t = logs.q(); return t | filter(regex(msg, "(a{100}){100}")) | count()')
+        b155.close()
+        s155_ok = (not r155_reg.get("ok") and r155_reg.get("code") == "CAP_FORGERY_DETECTED" and not r155_nfa.get("ok") and r155_nfa.get("code") == "UNSAFE_REGEX")
+        record("S155", "v110_ValueGuard_Probes", "Leading-zero register forgery ($00) and NFA bounded-repeat explosion blocked", s155_ok, "CAP_FORGERY+UNSAFE_REGEX" if s155_ok else f"{r155_reg.get('code')}/{r155_nfa.get('code')}", (time.perf_counter() - t0) * 1000)
+
     finally:
         b1.close()
         b2.close()
