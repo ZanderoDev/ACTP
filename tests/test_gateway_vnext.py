@@ -1,10 +1,11 @@
 """Comprehensive conformance, integration, and security regression tests for ACTP Gateway vNext."""
 
 from __future__ import annotations
+import contextlib
+import io
 
 import http.client
 import http.server
-import io
 import json
 import os
 import socket
@@ -642,6 +643,40 @@ class TestACTPGatewayVNext(unittest.TestCase):
         self.assertEqual(cli_main(["--home", str(self.home), "tokens", "list"]), 0)
         self.assertEqual(cli_main(["--home", str(self.home), "skillforge", "bootstrap"]), 0)
 
+
+    def test_08_cli_bind_argument_orders_and_invalid_scheme(self):
+        # Verify both `actp bind <url> --name <ns>` (README order) and `--name <ns> <url>` work,
+        # plus `actp bind --name <ns> -- <stdio cmd>` and clean JSON error on invalid scheme.
+        upstream = _MockUpstreamHTTPServer()
+        url = upstream.start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                home = Path(td) / ".actp"
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc1 = cli_main(["--home", str(home), "bind", url, "--name", "http_first"])
+                self.assertEqual(rc1, 0, buf.getvalue())
+                self.assertEqual(json.loads(buf.getvalue())["namespace"], "http_first")
+
+                buf2 = io.StringIO()
+                with contextlib.redirect_stdout(buf2):
+                    rc2 = cli_main(["--home", str(home), "bind", "--name", "name_first", url])
+                self.assertEqual(rc2, 0, buf2.getvalue())
+                self.assertEqual(json.loads(buf2.getvalue())["namespace"], "name_first")
+
+                buf3 = io.StringIO()
+                with contextlib.redirect_stdout(buf3):
+                    rc3 = cli_main(["--home", str(home), "bind", "file:///etc/passwd", "--name", "bad_scheme"])
+                self.assertEqual(rc3, 1)
+                self.assertEqual(json.loads(buf3.getvalue())["code"], "BIND_FAILED")
+
+                buf4 = io.StringIO()
+                with contextlib.redirect_stdout(buf4):
+                    rc4 = cli_main(["--home", str(home), "bind", "--name", "bad_stdio", "--", "/nonexistent_actp_bin", "--flag"])
+                self.assertEqual(rc4, 1)
+                self.assertEqual(json.loads(buf4.getvalue())["code"], "BIND_FAILED")
+        finally:
+            upstream.stop()
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

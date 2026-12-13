@@ -5,11 +5,11 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Prototipe Riset: Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Implementasi Referensi: Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
-> **Prototipe Riset Berbantuan AI:** Sebagian kode, suite benchmark, dan dokumentasi di repositori ini disusun serta disempurnakan secara iteratif dengan bantuan AI di bawah arahan penulis, audit adversarial independen, dan pengujian eksekusi lokal. Silakan nilai proyek ini langsung dari kode yang dapat dijalankan, suite pengujian, dan data mentah di `results/`. Ini adalah prototipe riset dan belum melalui audit keamanan pihak ketiga untuk penggunaan produksi.
+> **Implementasi Referensi Berbantuan AI:** Sebagian kode, suite benchmark, dan dokumentasi di repositori ini disusun serta disempurnakan secara iteratif dengan bantuan AI di bawah arahan penulis, audit adversarial independen, dan pengujian eksekusi lokal. Silakan nilai proyek ini langsung dari kode yang dapat dijalankan, suite pengujian, dan data mentah di `results/`. Ini adalah prototipe riset dan belum melalui audit keamanan pihak ketiga untuk penggunaan produksi.
 
 <p align="center">
   <a href="README.md">English</a> | <strong>Bahasa Indonesia</strong>
@@ -68,7 +68,7 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v1.0.1` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v1.0.2` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
 
