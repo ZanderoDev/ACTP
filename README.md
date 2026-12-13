@@ -125,7 +125,7 @@ actp skillforge generate --output ./skills --yes    # approve & write
 ## ACTP Architecture
 
 <p align="center">
-  <img src="assets/actp_architecture.png" alt="ACTP broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
+  <img src="assets/actp-architecture-v1.2.png" alt="ACTP 1.2.0 broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
 </p>
 
 Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
@@ -162,7 +162,7 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 ACTP/
 ├── assets/
 │   ├── actp_banner.jpg                  # Repository hero banner
-│   └── actp_architecture.png            # ACTP architecture schematic
+│   └── actp-architecture-v1.2.png            # ACTP architecture schematic
 ├── docs/
 │   ├── paper_actp_en.tex                # Publication-ready English LaTeX paper
 │   ├── SPEC_ACTP_v1_1.md                # Implementation-grounded technical spec
