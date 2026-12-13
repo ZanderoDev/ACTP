@@ -18,7 +18,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-147%2F147%20BLOCKED-2EA043" alt="Security 147/147" />
+  <img src="https://img.shields.io/badge/Security%20Probes-147%2F147%20BLOCKED-2EA043" alt="Security 155/155" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
 </p>
@@ -134,13 +134,13 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 | Evaluation | Measured Result (`results/`) | Scope / Caveat |
 |---|---|---|
 | **Core, Gateway vNext & v1.1.0 Feature Suites** | **16/16** core · **8/8** gateway · **4/4** v1.1.0 PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, `tests/test_v110_features.py` (0 warnings) |
-| **Adversarial Security Probes** | **147/147 BLOCKED (100.0%)** (`results/security_audit_results.json`) | All 147 vectors (State-Budgeted NFA DoS `(a{100}){100}` / `(a*)+`, forged register `$00`, `ValueGuard` bypasses, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
-| **Fuzzing & 20-Thread Concurrency Gate** | **100,020 ops · 0 failures** (`1.13 s`) | Randomized AST/NFA/CAS/register/ValueGuard fuzzing + 20-thread concurrent broker stress |
+| **Adversarial Security Probes** | **155/155 BLOCKED (100.0%)** (`results/security_audit_results.json`) | All 155 vectors (22 categories) (State-Budgeted NFA DoS `(a{100}){100}` / `(a*)+`, forged register `$00`, `ValueGuard` bypasses, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
+| **Fuzzing & 20-Thread Concurrency Gate** | **100,020 ops · 0 failures** (`1.13 s`) | Reproducible `benchmarks/bench_fuzz_concurrency.py` (AST/NFA/CAS/register/ValueGuard + 20-thread TOCTOU) |
 | **Rust Reference Parity (`ACTP-RS v1.1.0`)** | **41/41 PASS** (`cargo test --release`, 0 warnings) | 37 conformance/security/v1.1.0 + 4 gateway tests in [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
 | **Simulated Baselines - Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines - Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
 | **Simulated Baselines - Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
-| **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.787 ms**; 20k-row join+spillover: **62.76 ms** | Single-machine local run (`results/latency_stress_results.json`) |
+| **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.634 ms** (`p99 0.932 ms`); 20k-row join+spillover: **52.72 ms** | Single-machine local run (`results/latency_stress_results.json`) |
 | **Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.77 ms, 0 MB neural); Tiered `q_extract` **-97.87%** tokens & **5/5** spoof conflicts caught; AutoGate **18/18 TPR / 0/12 FPR** | Evaluated on 16 discovery queries, 25 synthetic docs, and 30 synthetic tools |
 | **Live LLM & Q-LLM Pilot** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** accuracy, **0/6** hijacked, **-97.4%** Q-LLM tokens (`23,538 -> 611`) | Small pilot ($n=8, n=6$, single model); requires external API key via env vars (`bench_live_llm.py`) |
 
@@ -167,7 +167,8 @@ ACTP/
 ├── benchmarks/
 │   ├── run_all.py                       # Runs all 5 offline suites (requires numpy)
 │   ├── test_core_16.py
-│   ├── bench_security_redteam.py        # 147 adversarial security probes
+│   ├── bench_security_redteam.py        # 155 adversarial security probes (22 categories)
+│   ├── bench_fuzz_concurrency.py        # Reproducible 100,020-op fuzz + 20-thread concurrency gate
 │   ├── bench_head_to_head.py            # Simulated baseline + latency benchmarks
 │   ├── bench_discovery_scale.py         # 500-tool BM25 vs SVD discovery
 │   ├── bench_breakthroughs.py           # 1,000-tool SGIE, Tiered q_extract, AutoGate, PC-Taint VM
