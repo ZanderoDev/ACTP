@@ -30,7 +30,11 @@ Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run
 ---
 
 
-## Video Ringkasan Arsitektur (60 Detik)
+## Cara kerja ACTP
+
+![ACTP menyaring log, menggunakan kembali hasil, dan memeriksa batas pembayaran](assets/actp-overview.gif)
+
+### Video ringkasan arsitektur
 
 Tonton ringkasan 60 detik arsitektur ACTP (Broker, `ACTP-IR`, Content-Addressed Memory Bus, Dual-Lattice IFC, dan Fail-Closed Adapters):
 
