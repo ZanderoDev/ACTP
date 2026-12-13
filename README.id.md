@@ -5,7 +5,7 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Implementasi Referensi: Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Implementasi Referensi (v1.1.0): Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -81,7 +81,7 @@ Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server ek
 ```bash
 # 1. Cek keamanan & inisialisasi ~/.actp/ (dir 0700, master.key & policies.toml 0600)
 
-**Spesifikasi & Standar:** [IETF Internet-Draft (`draft-mufid-actp-01`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [Portal Spesifikasi ACTP](https://zanderodev.github.io/ACTP/) | Panduan Harness: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
+**Spesifikasi & Standar:** [IETF Internet-Draft (`draft-mufid-actp-02`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [Portal Spesifikasi ACTP](https://zanderodev.github.io/ACTP/) | Panduan Harness: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
 actp doctor
 
 # 2. Bind MCP server HTTP maupun Stdio (otomatis discovery, schema pinning SHA-256, klasifikasi risiko)
@@ -113,7 +113,7 @@ actp skillforge generate --output ./skills --yes    # setujui & simpan
 
 | Endpoint | Mode | Tool yang Terekspos | Jaminan Keamanan |
 |---|---|---|---|
-| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handle, delta sync (`since_rev`), Approval Queue |
+| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handle + register monotonik `$0..$255`, `ValueGuard`, delta sync (`since_rev`), Approval Queue |
 | `POST /mcp/compat` | **Compatibility** | Tool upstream asli (`ns.tool`) | Auth per-panggilan, schema pinning, policy & Approval Queue *(bukan full pipeline IFC)* |
 
 ## Arsitektur ACTP
@@ -122,14 +122,23 @@ actp skillforge generate --output ./skills --yes    # setujui & simpan
   <img src="assets/actp_architecture.png" alt="ACTP Architecture Diagram" width="100%" />
 </p>
 
+Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py` (`v1.1.0` / `draft-mufid-actp-02`):
+- **Kernel 2-Primitif Imutabel (`actp.find`, `actp.run`):** prefix tetap *append-only* untuk efisiensi *prompt cache*.
+- **`ACTP-IR` Total-Functional & State-Budgeted Thompson NFA:** whitelist AST via `ast.parse` (tanpa `eval()`/`exec()`), `branch()` dengan taint PC, kompilator Thompson NFA beranggaran state (`<= 512` state, `<= 1.024` transisi epsilon, kedalaman grup `<= 16`, pengecekan ledakan *bounded-repeat* sebelum alokasi, dan *visited-set epsilon-closure* untuk jaminan waktu linear $O(|P| \cdot |T|)$), `safe_template_render()`, dan timeout per-rencana/handler.
+- **Content-Addressed Bus & Session Register Monotonik (`CASHeap` + `SQLiteCASBackend`):** handle 128-bit CID + 128-bit HMAC (`cap://<32-cid>.<32-hmac>`) dipadukan dengan alias register sesi monotonik (`$0..$255`, dikembalikan sebagai `"reg": "$N"`, diselesaikan via `cap("$0")`, tanpa *eviction* diam-diam dengan `REGISTER_LIMIT_EXCEEDED`, menolak *leading-zero* `$00` sebagai `CAP_FORGERY_DETECTED`).
+- **Dual-Lattice IFC, `ValueGuard` Deklaratif, Idempotensi Atomik, & Saga:** menegakkan `readers` pada argumen tool, cabang PC implisit, dan output terminal (`caller_principal`); predikat `ValueGuard` bebas-loop (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) dengan proyeksi kolom tabel 1-level (`$0.field`) dan disiplin tipe ketat (`GUARD_TYPE_MISMATCH`, `GUARD_UNTRUSTED_REF`) yang mengotorisasi `ENDORSED -> HIGH_SINK` hanya jika `control_plane_taint == TRUSTED` dan `PC == TRUSTED`; kunci idempotensi atomik; registrasi Saga sebelum alokasi CAS.
+- **Adapter Transport Fail-Closed:** `DirectVaultedDriver` (`vault://` + pembersihan gema rahasia), `MCPStdioAdapter`, `MCPStatelessHTTPAdapter` (Dual-Era MCP `2026-07-28` + Legacy, *schema pinning* SHA-256), dan `ACTP-AutoGate`.
+
 ---
 
 ## Ringkasan Hasil Uji Empiris (Selaras dengan `results/`)
 
 | Evaluasi | Hasil Terukur (`results/`) | Ruang Lingkup / Catatan |
 |---|---|---|
-| **Uji Inti Fungsional & Protokol** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Suite deterministik lokal |
-| **Probe Keamanan Adversarial** | **147/147 BLOCKED** (`results/security_audit_results.json`) | Mencakup 110 vektor uji (termasuk `(a?){28}a{28}`, `a*a*b`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
+| **Uji Inti, Gateway vNext & Fitur v1.1.0** | **16/16** inti · **8/8** gateway · **4/4** v1.1.0 PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, `tests/test_v110_features.py` (0 warning) |
+| **Probe Keamanan Adversarial** | **147/147 BLOCKED (100,0%)** (`results/security_audit_results.json`) | Seluruh 147 vektor uji (NFA DoS `(a{100}){100}` / `(a*)+`, pemalsuan register `$00`, bypass `ValueGuard`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
+| **Fuzzing & Konkurensi 20-Thread** | **100.020 ops · 0 gagal** (`1,13 dtk`) | Fuzzing AST/NFA/CAS/register/ValueGuard acak + uji stres broker konkurensi 20 *thread* |
+| **Paritas Referensi Rust (`ACTP-RS v1.1.0`)** | **41/41 PASS** (`cargo test --release`, 0 warning) | 37 uji konformansi/keamanan/v1.1.0 + 4 uji gateway di [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
 | **Simulated Baselines - Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines - Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
 | **Simulated Baselines - Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
