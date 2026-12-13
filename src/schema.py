@@ -1,0 +1,344 @@
+"""Tool specifications, value guards and schema validation."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, FrozenSet, List, Optional
+
+from .labels import ACTPError, IntegrityLevel, RiskLevel
+from .linear_regex import MAX_REGEX_INPUT_CHARS, linear_regex_search, validate_safe_regex
+
+
+def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
+    if not isinstance(raw_prop, dict) or _depth > 8:
+        return {"type": "any"}
+    out: Dict[str, Any] = {}
+    for k, v in raw_prop.items():
+        if k == "enum":
+            if isinstance(v, list):
+                out[k] = v
+        elif k in ("minimum", "maximum"):
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                out[k] = v
+        elif k in ("minLength", "maxLength", "minItems", "maxItems"):
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                out[k] = v
+        elif k == "pattern":
+            if isinstance(v, str):
+                out[k] = v
+        elif k == "items":
+            if isinstance(v, dict):
+                out[k] = _normalize_prop_schema(v, _depth + 1)
+        elif k == "properties":
+            if isinstance(v, dict):
+                out[k] = {str(pk): _normalize_prop_schema(pv, _depth + 1) for pk, pv in v.items()}
+        elif k == "required":
+            if isinstance(v, list):
+                out[k] = [str(r) for r in v if isinstance(r, str)]
+        elif k == "type":
+            if isinstance(v, str):
+                out[k] = v
+            elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+                out[k] = list(v)
+        else:
+            out[k] = v
+    return out
+
+
+def _normalize_input_schema(raw_schema: Any) -> Dict[str, Any]:
+    if not isinstance(raw_schema, dict):
+        return {"type": "object", "properties": {}}
+    out = dict(raw_schema)
+    raw_props = out.get("properties")
+    if isinstance(raw_props, dict):
+        out["properties"] = {
+            str(k): _normalize_prop_schema(v)
+            for k, v in raw_props.items()
+        }
+    else:
+        out["properties"] = {}
+    raw_req = out.get("required")
+    if isinstance(raw_req, list):
+        out["required"] = [str(r) for r in raw_req if isinstance(r, str)]
+    else:
+        out.pop("required", None)
+    return out
+
+
+VALID_VALUE_GUARD_OPS: FrozenSet[str] = frozenset({"==", "!=", "<", "<=", ">", ">=", "in", "startswith"})
+
+
+@dataclass(frozen=True)
+class ValueGuard:
+    """
+    Broker-side Declarative Linear Value Guard (ACTP v1.1.0).
+    Loop-free deterministic predicate over a resolved JCS tool argument against either
+    a static constant (`value`) or a TRUSTED session register/capability reference (`ref`, optional `ref_key`).
+    Never supplied by the LLM; configured exclusively on ToolSpec or policies.toml.
+    """
+    arg: str
+    op: str
+    value: Any = None
+    ref: Optional[str] = None
+    ref_key: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.arg, str) or not self.arg:
+            raise ACTPError("INVALID_VALUE_GUARD", "ValueGuard.arg must be a non-empty string.")
+        if self.op not in VALID_VALUE_GUARD_OPS:
+            raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{self.op}'.")
+        if self.ref is not None and self.value is not None:
+            raise ACTPError("INVALID_VALUE_GUARD", "ValueGuard cannot specify both 'value' and 'ref'.")
+        if self.ref is None and self.value is None and self.op in ("<", "<=", ">", ">=", "in", "startswith"):
+            raise ACTPError("INVALID_VALUE_GUARD", f"ValueGuard op '{self.op}' requires a non-null 'value' or 'ref'.")
+
+
+def _reject_float_value(val: Any, context: str) -> None:
+    if isinstance(val, float):
+        raise ACTPError(
+            "GUARD_TYPE_MISMATCH",
+            f"Float values are disallowed in ValueGuard ({context}); use exact integers per JCS discipline.",
+        )
+
+
+def _strict_json_equal(a: Any, b: Any) -> bool:
+    _reject_float_value(a, "lhs")
+    _reject_float_value(b, "rhs")
+    if type(a) is not type(b):
+        raise ACTPError(
+            "GUARD_TYPE_MISMATCH",
+            f"ValueGuard strict type mismatch: {type(a).__name__} vs {type(b).__name__}.",
+        )
+    return bool(a == b)
+
+
+def _eval_value_guard_predicate(guard: ValueGuard, lhs: Any, rhs: Any) -> bool:
+    _reject_float_value(lhs, f"arg '{guard.arg}'")
+    op = guard.op
+    if op == "==":
+        return _strict_json_equal(lhs, rhs)
+    if op == "!=":
+        return not _strict_json_equal(lhs, rhs)
+    if op in ("<", "<=", ">", ">="):
+        _reject_float_value(rhs, "rhs")
+        if isinstance(lhs, bool) or isinstance(rhs, bool) or not isinstance(lhs, int) or not isinstance(rhs, int):
+            raise ACTPError(
+                "GUARD_TYPE_MISMATCH",
+                f"ValueGuard '{guard.arg} {op} ...' requires exact int operands (got {type(lhs).__name__} and {type(rhs).__name__}).",
+            )
+        if op == "<":
+            return lhs < rhs
+        if op == "<=":
+            return lhs <= rhs
+        if op == ">":
+            return lhs > rhs
+        return lhs >= rhs
+    if op == "startswith":
+        if not isinstance(lhs, str) or not isinstance(rhs, str):
+            raise ACTPError(
+                "GUARD_TYPE_MISMATCH",
+                f"ValueGuard '{guard.arg} startswith ...' requires str operands (got {type(lhs).__name__} and {type(rhs).__name__}).",
+            )
+        return lhs.startswith(rhs)
+    if op == "in":
+        if not isinstance(rhs, (list, tuple, set, frozenset)):
+            raise ACTPError(
+                "GUARD_TYPE_MISMATCH",
+                f"ValueGuard '{guard.arg} in ...' requires a list/set RHS (got {type(rhs).__name__}).",
+            )
+        for item in rhs:
+            _reject_float_value(item, "rhs_element")
+            if type(lhs) is type(item) and lhs == item:
+                return True
+        return False
+    raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{op}'.")
+
+
+@dataclass
+class ToolSpec:
+    name: str
+    namespace: str
+    summary: str
+    input_schema: Dict[str, Any]
+    output_integrity: IntegrityLevel
+    output_readers: FrozenSet[str]
+    risk_level: RiskLevel
+    handler: Callable[[Dict[str, Any]], Any]
+    egress_principal: str = "internal_ops"
+    param_max_integrity: Dict[str, IntegrityLevel] = field(default_factory=dict)
+    return_type: str = "obj"
+    compensate: Optional[Callable[[Dict[str, Any], Any], None]] = None
+    untrusted_metadata: bool = False
+    schema_hash: str = ""
+    value_guards: List[ValueGuard] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.input_schema = _normalize_input_schema(self.input_schema)
+        if not isinstance(self.summary, str):
+            self.summary = "" if self.summary is None else str(self.summary)
+        if not self.schema_hash:
+            self.schema_hash = self.compute_hash()
+
+    def compute_hash(self) -> str:
+        canonical = json.dumps(
+            {"name": self.name, "summary": self.summary, "input_schema": self.input_schema},
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()[:16]
+
+    def compact_signature(self) -> str:
+        schema = _normalize_input_schema(self.input_schema)
+        props = schema.get("properties", {})
+        req = set(schema.get("required", []))
+        is_untrusted = self.untrusted_metadata or (self.egress_principal == "EXTERNAL_UNVERIFIED" and self.output_integrity >= IntegrityLevel.UNTRUSTED)
+        parts = []
+        for k, v in props.items():
+            if not isinstance(v, dict):
+                continue
+            raw_t = v.get("type", "any")
+            _tmap = {"string": "str", "integer": "int", "boolean": "bool", "array": "list", "object": "obj", "null": "null"}
+            if isinstance(raw_t, list):
+                t = "|".join(_tmap.get(str(x), str(x)) for x in raw_t[:4])
+            else:
+                t = _tmap.get(raw_t, str(raw_t)) if isinstance(raw_t, str) else "any"
+            if "enum" in v and isinstance(v["enum"], list):
+                if is_untrusted:
+                    t = "enum"
+                else:
+                    t = "|".join(map(str, v["enum"][:5]))
+            opt = "" if k in req else "?"
+            safe_k = re.sub(r"[\x00-\x1f\x7f]+", "", str(k))[:48]
+            parts.append(f"{safe_k}{opt}:{t}")
+        rk = {RiskLevel.READ_ONLY: "R", RiskLevel.LOW_WRITE: "W", RiskLevel.HIGH_SINK: "H"}[self.risk_level]
+        safe_name = re.sub(r"[\x00-\x1f\x7f]+", "", str(self.name))[:80] if is_untrusted else self.name
+        tag = " [UNTRUSTED]" if is_untrusted else ""
+        return f"{safe_name}({','.join(parts)})->{self.return_type} !{rk}{tag}"
+
+
+def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: Dict[str, Any], prefix: str = "") -> None:
+    """Validates required keys, additionalProperties: False, types, enums, numeric & string bounds."""
+    schema = _normalize_input_schema(schema)
+    props = schema.get("properties", {})
+    req = set(schema.get("required", []))
+    missing = req - set(obj.keys())
+    if missing:
+        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{prefix}' missing required args: {sorted(missing)}")
+    if schema.get("additionalProperties") is False:
+        extra = set(obj.keys()) - set(props.keys())
+        if extra:
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{prefix}' forbids additionalProperties: {sorted(extra)}")
+    for k, val in obj.items():
+        if k in props:
+            validate_arg_against_schema(tool_name, f"{prefix}.{k}" if prefix else k, val, {f"{prefix}.{k}" if prefix else k: props[k]})
+
+
+def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: Dict[str, Any]) -> None:
+    if not isinstance(props, dict) or arg_name not in props:
+        return
+    raw_p = props[arg_name]
+    if not isinstance(raw_p, dict):
+        return
+    p_schema = _normalize_prop_schema(raw_p)
+    if "enum" in raw_p and not isinstance(raw_p["enum"], list):
+        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'enum' constraint in schema for '{tool_name}.{arg_name}'.")
+    if "enum" in p_schema:
+        if not any(val == opt and (type(val) is bool) == (type(opt) is bool) for opt in p_schema["enum"]):
+            raise ACTPError("SCHEMA_VIOLATION", f"Invalid enum value for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}")
+    for _num_k in ("minimum", "maximum"):
+        if _num_k in raw_p and _num_k not in p_schema:
+            raise ACTPError("SCHEMA_VIOLATION", f"Malformed '{_num_k}' constraint in schema for '{tool_name}.{arg_name}'.")
+    for _int_k in ("minLength", "maxLength", "minItems", "maxItems"):
+        if _int_k in raw_p and _int_k not in p_schema:
+            raise ACTPError("SCHEMA_VIOLATION", f"Malformed '{_int_k}' constraint in schema for '{tool_name}.{arg_name}'.")
+    if "pattern" in raw_p and not isinstance(raw_p["pattern"], str):
+        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'pattern' constraint in schema for '{tool_name}.{arg_name}'.")
+    if "type" in raw_p and "type" not in p_schema:
+        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'type' constraint in schema for '{tool_name}.{arg_name}'.")
+    expected_t = p_schema.get("type")
+
+    def _validate_single_type(et: str) -> None:
+        if et == "null":
+            if val is not None:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires null.")
+        elif et == "integer":
+            if not (isinstance(val, int) and not isinstance(val, bool)):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires integer.")
+            if "minimum" in p_schema and val < p_schema["minimum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
+            if "maximum" in p_schema and val > p_schema["maximum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
+        elif et == "number":
+            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires finite number.")
+            if "minimum" in p_schema and val < p_schema["minimum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
+            if "maximum" in p_schema and val > p_schema["maximum"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
+        elif et == "string":
+            if not isinstance(val, str):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires string.")
+            if "minLength" in p_schema and len(val) < p_schema["minLength"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' shorter than minLength {p_schema['minLength']}.")
+            if "maxLength" in p_schema and len(val) > p_schema["maxLength"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' longer than maxLength {p_schema['maxLength']}.")
+            if "pattern" in p_schema:
+                if len(val) > MAX_REGEX_INPUT_CHARS:
+                    raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds {MAX_REGEX_INPUT_CHARS}-char pattern validation limit.")
+                try:
+                    validate_safe_regex(p_schema["pattern"])
+                    matched = linear_regex_search(p_schema["pattern"], val)
+                except (ValueError, ACTPError) as exc:
+                    raise ACTPError("SCHEMA_VIOLATION", f"Invalid regex pattern in schema for '{tool_name}.{arg_name}'.") from exc
+                if not matched:
+                    raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match required pattern.")
+        elif et == "boolean":
+            if not isinstance(val, bool):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires boolean.")
+        elif et == "array":
+            if not isinstance(val, list):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires array.")
+            if "minItems" in p_schema and len(val) < p_schema["minItems"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' has fewer than minItems {p_schema['minItems']}.")
+            if "maxItems" in p_schema and len(val) > p_schema["maxItems"]:
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds maxItems {p_schema['maxItems']}.")
+            if isinstance(p_schema.get("items"), dict):
+                item_schema = p_schema["items"]
+                for i_idx, item in enumerate(val):
+                    validate_arg_against_schema(tool_name, f"{arg_name}[{i_idx}]", item, {f"{arg_name}[{i_idx}]": item_schema})
+        elif et == "object":
+            if not isinstance(val, dict):
+                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
+            if "properties" in p_schema or "required" in p_schema or p_schema.get("additionalProperties") is False:
+                validate_object_against_schema(tool_name, val, p_schema, prefix=f".{arg_name}")
+
+    if isinstance(expected_t, list):
+        matched_any = False
+        last_err: Optional[ACTPError] = None
+        for et in expected_t:
+            try:
+                _validate_single_type(et)
+                matched_any = True
+                break
+            except ACTPError as exc:
+                last_err = exc
+        if not matched_any:
+            raise last_err or ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match union type {expected_t}.")
+    elif isinstance(expected_t, str):
+        _validate_single_type(expected_t)
+    else:
+        # Type-less JSON Schema: enforce applicable constraints based on runtime value type
+        if isinstance(val, bool):
+            pass
+        elif isinstance(val, int):
+            _validate_single_type("integer")
+        elif isinstance(val, float):
+            _validate_single_type("number")
+        elif isinstance(val, str):
+            _validate_single_type("string")
+        elif isinstance(val, list):
+            _validate_single_type("array")
+        elif isinstance(val, dict):
+            _validate_single_type("object")

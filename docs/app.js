@@ -107,19 +107,26 @@
   // Copy buttons with accessible status
   var liveRegion = document.getElementById("copy-status");
   document.querySelectorAll(".copy-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var targetId = btn.getAttribute("data-copy-target");
-      var el = document.getElementById(targetId);
+    var label = btn.textContent;
+    var timer;
+    btn.addEventListener("click", async function () {
+      var el = document.getElementById(btn.dataset.copyTarget);
       if (!el) return;
-      var text = el.textContent;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () {
-          var prev = btn.textContent;
-          btn.textContent = "Copied";
-          if (liveRegion) liveRegion.textContent = "Copied command to clipboard.";
-          setTimeout(function () { btn.textContent = prev; }, 1600);
-        });
+      try {
+        await navigator.clipboard.writeText(el.textContent);
+        btn.textContent = "Copied";
+        if (liveRegion) liveRegion.textContent = "Copied to clipboard.";
+      } catch {
+        var range = document.createRange();
+        range.selectNodeContents(el);
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        btn.textContent = "Selected";
+        if (liveRegion) liveRegion.textContent = "Text selected. Use your device’s copy command.";
       }
+      clearTimeout(timer);
+      timer = setTimeout(function () { btn.textContent = label; }, 1800);
     });
   });
 })();

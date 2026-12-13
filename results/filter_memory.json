@@ -1,0 +1,7 @@
+{
+  "rows": 50000,
+  "selectivity": 1.0,
+  "python": "3.12.16",
+  "reference_peak_bytes": 444808,
+  "fused_peak_bytes": 520
+}

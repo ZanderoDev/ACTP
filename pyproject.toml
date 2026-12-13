@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "actp"
-version = "1.1.0"
+version = "1.2.0a1"
 description = "Algebraic Capability Transport Protocol - Universal Agent Execution Layer, Dual-Era MCP Gateway, and 3-tier dual-lattice IFC broker."
 readme = "README_PYPI.md"
 license = "Apache-2.0"
@@ -15,7 +15,7 @@ authors = [
 ]
 keywords = ["llm", "agents", "mcp", "gateway", "security", "information-flow-control", "tool-calling"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
