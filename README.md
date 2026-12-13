@@ -5,7 +5,7 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Reference Implementation (v1.1.0): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Reference Implementation (v1.2.0a1): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -18,7 +18,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-147%2F147%20BLOCKED-2EA043" alt="Security 155/155" />
+  <img src="https://img.shields.io/badge/Security%20Probes-155%2F155%20BLOCKED-2EA043" alt="Security 155/155" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
 </p>
@@ -65,6 +65,14 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
     print(broker.run('m = mail.read(); return bank.send_money(amount=m)')["code"])               # IFC_INTEGRITY_BLOCK
 ```
 
+
+## Python SDK 1.2.0a1 (alpha)
+
+The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. The default installation still selects the stable release. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0a1/STABILITY.md)
+
+```bash
+python -m pip install actp==1.2.0a1
+```
 
 ## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
 
@@ -117,7 +125,7 @@ actp skillforge generate --output ./skills --yes    # approve & write
 ## ACTP Architecture
 
 <p align="center">
-  <img src="assets/actp_architecture.png" alt="ACTP Architecture Diagram" width="100%" />
+  <img src="assets/actp_architecture.png" alt="ACTP broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
 </p>
 
 Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:

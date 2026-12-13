@@ -27,6 +27,14 @@ echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp std
 ```
 
 
+## Python SDK 1.2.0a1 (alpha)
+
+The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. The default installation still selects the stable release. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0a1/STABILITY.md)
+
+```bash
+python -m pip install actp==1.2.0a1
+```
+
 ## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
 
 ### What's New in `v1.1.0` (`draft-mufid-actp-02`)
@@ -136,7 +144,7 @@ finally:
 ## Architecture
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp_architecture.png" alt="ACTP Architecture Diagram" width="100%" />
+  <img src="https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp_architecture.png" alt="ACTP broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
 </p>
 
 - **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`)** with pure-Python total-functional `ACTP-IR` (no `eval()`/`exec()`).
