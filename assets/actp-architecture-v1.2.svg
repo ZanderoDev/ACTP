@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
+<title id="title">ACTP 1.2.0 architecture</title>
+<desc id="desc">The agent submits a plan. The broker compiles it, enforces policy and calls tools, stores intermediate values in the capability store and checks caller access before returning results.</desc>
+<defs>
+ <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#dedbd1"/></pattern>
+ <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse" viewBox="0 0 8 8"><path d="M0 0L8 4L0 8Z" fill="#d54314"/></marker>
+ <style>
+ text {font-family:Inter,Arial,sans-serif;fill:#191916}
+ .title {font-size:49px;font-weight:700;letter-spacing:-2px}
+ .head {font-size:33px;font-weight:650;letter-spacing:-1px}
+ .small {font-family:'DejaVu Sans Mono',monospace;font-size:19px;letter-spacing:1px}
+ .label {font-size:23px;font-weight:500}
+ .note {font-size:23px;fill:#484841}
+ .white {fill:#fffef9}
+ .hot {fill:#b93911}
+ .link {stroke:#d54314;stroke-width:4;marker-end:url(#arrow);fill:none}
+ .box {fill:#fffef9;stroke:#a8a79e;stroke-width:2}
+ </style>
+</defs>
+<rect width="1600" height="900" fill="#f8f7f2"/>
+<rect y="131" width="1600" height="740" fill="url(#grid)"/>
+<path transform="translate(64 45) scale(1.4)" d="M0 34 17 2h7L7 34zm11 0 15-28 3.5 6.6L18 34zm11 0 9.5-17.8L41 34z" fill="#eb491b"/>
+<text x="141" y="90" class="title">ACTP 1.2.0 architecture</text>
+<text x="1536" y="84" text-anchor="end" class="small">PYTHON SDK   /   PLAN EXECUTION</text>
+<rect x="64" y="139" width="1472" height="104" rx="12" fill="#1c1c19"/>
+<g class="head"><text class="white" x="105" y="203">Agent harness</text></g>
+<path d="M505 165V217M1020 165V217" stroke="#66665d" stroke-width="2"/>
+<g class="label"><text class="white" x="558" y="200">actp.find   /   Discover tools</text><text class="white" x="1072" y="200">actp.run   /   Submit a plan</text></g>
+<text class="label hot" x="320" y="300">ACTP-IR plan</text>
+<text class="label hot" x="1278" y="300" text-anchor="end">Authorized result or handle</text>
+<rect x="64" y="338" width="1472" height="285" rx="14" fill="#eeede5" stroke="#b7b6aa" stroke-width="2"/>
+<text x="800" y="376" text-anchor="middle" class="small">ACTP BROKER    ·    DUAL-LATTICE IFC</text>
+<path class="link" d="M296 243V396"/><path class="link" d="M1304 396V243"/>
+<rect x="94" y="399" width="407" height="190" rx="9" class="box"/>
+<rect x="578" y="399" width="444" height="190" rx="9" fill="#ffe3d5" stroke="#e04b19" stroke-width="2"/>
+<rect x="1099" y="399" width="407" height="190" rx="9" class="box"/>
+<path d="M501 494H574M1022 494H1095" stroke="#d54314" stroke-width="4" fill="none"/>
+<path class="link" d="M501 494H574"/><path class="link" d="M1022 494H1095"/>
+<g class="small"><text class="hot" x="125" y="440">01 / PREFLIGHT</text><text class="hot" x="609" y="440">02 / EXECUTION</text><text class="hot" x="1130" y="440">03 / OUTPUT</text></g>
+<g class="head"><text x="125" y="488">Compile the plan</text><text x="609" y="488">Enforce policy</text><text x="1130" y="488">Check the caller</text></g>
+<g class="note"><text x="125" y="534">Syntax and schema checks</text><text x="125" y="566">Type checks and call budgets</text>
+<text x="609" y="534">Integrity and reader labels</text><text x="609" y="566">ValueGuard and approvals</text>
+<text x="1130" y="534">Terminal reader check</text><text x="1130" y="566">Value or cap:// reference</text></g>
+<path class="link" marker-start="url(#arrow)" d="M690 593V661H410V719"/>
+<path class="link" marker-start="url(#arrow)" d="M910 593V661H1190V719"/>
+<text class="small hot" x="445" y="696">STORE / READ</text><text class="small hot" x="1155" y="696" text-anchor="end">CALL / RESULT</text>
+<rect class="box" x="64" y="723" width="700" height="132" rx="10"/>
+<rect class="box" x="836" y="723" width="700" height="132" rx="10"/>
+<g stroke="#d54314" stroke-width="4" fill="none">
+ <ellipse cx="137" cy="767" rx="30" ry="11"/><path d="M107 767V811a30 11 0 0 0 60 0V767M107 789a30 11 0 0 0 60 0"/>
+ <path d="M896 766l-23 23 23 23m30-46 23 23-23 23m-7-59-16 72"/>
+</g>
+<text class="head" x="201" y="778">Capability store</text><text class="note" x="201" y="820">HMAC handles, $0–$255 and SQLite</text>
+<text class="head" x="980" y="778">Tool adapters</text><text class="note" x="980" y="820">Local handlers, MCP stdio and HTTP</text>
+</svg>
