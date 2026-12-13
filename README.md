@@ -5,11 +5,11 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Research Prototype: Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Reference Implementation (v1.0.2): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
-> **AI-Assisted Research Prototype:** Parts of this codebase, benchmark suite, and documentation were drafted and iteratively refined with AI assistance under human direction, independent adversarial review, and local execution testing. Please evaluate the project by its runnable code, automated tests, and raw benchmark outputs in `results/`. It is a research prototype and has not undergone a formal third-party security audit for production use.
+> **Audit & Provenance Note:** Parts of this codebase, benchmark suite, and documentation were drafted and iteratively refined with AI assistance under human direction, independent adversarial review, and local execution testing. Please evaluate the project by its runnable code, automated tests, and raw benchmark outputs in `results/`. It has not yet undergone a formal third-party security audit.
 
 <p align="center">
   <strong>English</strong> | <a href="README.id.md">Bahasa Indonesia</a>
@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
 </p>
 
-**ACTP** (*Algebraic Capability Transport Protocol*) is a research prototype for a brokered transport layer between LLM agents and external tools. It combines a total-functional pipe IR (`ACTP-IR`) with PC-tainted `branch()`, a 128-bit HMAC-authenticated content-addressed memory bus (`cap://`) with `SQLite` restart recovery, Dual-Lattice Information Flow Control (Biba Integrity × Decentralized Readers) enforced through terminal output, and fail-closed MCP/vaulted transport adapters.
+**ACTP** (*Algebraic Capability Transport Protocol*) is a reference implementation of a brokered transport layer between LLM agents and external tools. It combines a total-functional pipe IR (`ACTP-IR`) with PC-tainted `branch()`, a 128-bit HMAC-authenticated content-addressed memory bus (`cap://`) with `SQLite` restart recovery, Dual-Lattice Information Flow Control (Biba Integrity × Decentralized Readers) enforced through terminal output, and fail-closed MCP/vaulted transport adapters.
 
 All offline suites are locally reproducible via `python3 benchmarks/run_all.py` (core engine uses Python 3.10+ stdlib; `run_all.py` requires `numpy` for discovery/extensions benchmarks - see `requirements.txt`).
 
@@ -66,7 +66,7 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v1.0.1` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v1.0.2` - Universal Binding, Dual-Era MCP & SkillForge)
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, TextIO
 
 from . import __version__
-from .actp_core import ACTPBroker, RiskLevel
+from .actp_core import ACTPError, ACTPBroker, RiskLevel
 from .gateway import (
     ACTPGatewayEngine,
     ACTPHTTPGateway,
@@ -189,7 +189,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_bind = sub.add_parser("bind", help="Bind an external HTTP or Stdio MCP server")
     p_bind.add_argument("target", nargs="?", default=None, help="HTTP MCP endpoint URL (omit when using -- <stdio cmd>)")
     p_bind.add_argument("--name", required=True, help="Namespace name for the bound MCP server")
-    p_bind.add_argument("stdio_cmd", nargs=argparse.REMAINDER, help="Stdio server command after '--'")
 
     p_unbind = sub.add_parser("unbind", help="Unbind an MCP server namespace")
     p_unbind.add_argument("name", help="Namespace to unbind")
@@ -254,7 +253,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Doctor
     sub.add_parser("doctor", help="Run ACTP Gateway security and storage diagnostics")
 
-    args = parser.parse_args(raw_argv)
+    bind_stdio_tail: List[str] = []
+    parse_argv = list(raw_argv)
+    if "--" in parse_argv:
+        dash_idx = parse_argv.index("--")
+        if "bind" in parse_argv[:dash_idx]:
+            bind_stdio_tail = parse_argv[dash_idx + 1 :]
+            parse_argv = parse_argv[:dash_idx]
+
+    args = parser.parse_args(parse_argv)
     home_dir = Path(args.home) if args.home else None
     no_color = bool(args.no_color)
 
@@ -302,9 +309,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             pol = load_policies(home_dir)
             binder = UpstreamBinder(reg, pol)
-            raw_rest = list(args.stdio_cmd) if args.stdio_cmd else []
-            while raw_rest and raw_rest[0] == "--":
-                raw_rest.pop(0)
+            raw_rest = list(bind_stdio_tail)
             is_http = bool(args.target and (args.target.startswith("http://") or args.target.startswith("https://")))
             try:
                 if is_http and not raw_rest:
@@ -319,7 +324,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         print(f"{err_msg} Provide an http(s):// URL or `-- <stdio command>`.", file=sys.stderr)
                         return 2
                     res = binder.bind_stdio(stdio_cmd, args.name)
-            except (OSError, ValueError, RuntimeError) as exc:
+            except (OSError, ValueError, RuntimeError, ACTPError) as exc:
                 _print_json({"ok": False, "code": "BIND_FAILED", "error": str(exc)}, no_color=no_color)
                 return 1
             _print_json(res, no_color=no_color)
