@@ -125,6 +125,13 @@ class PolicyConfig:
             return str(ns_cfg["risk_level"])
         return inferred_risk
 
+    def effective_value_guards(self, tool_name: str) -> List[Dict[str, Any]]:
+        t_cfg = self.tools.get(tool_name, {})
+        raw = t_cfg.get("value_guards", [])
+        if not isinstance(raw, list):
+            return []
+        return [g for g in raw if isinstance(g, dict)]
+
     def is_principal_allowed(self, principal_id: str, tool_name: str) -> bool:
         ns = tool_name.split(".", 1)[0] if "." in tool_name else ""
         for cfg in (self.namespaces.get(ns, {}), self.tools.get(tool_name, {})):

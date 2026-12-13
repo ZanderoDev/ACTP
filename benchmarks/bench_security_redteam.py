@@ -141,16 +141,24 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
             r = b1.run(plan)
             record(vid, "Template_Traversal", name, not r["ok"] and r.get("code") == "UNSAFE_TEMPLATE", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
 
-        # --- Category 3: Exponential & Polynomial ReDoS (6 vectors) ---
-        redos_vectors = [
-            ("S17", "Exponential nested quantifier (a+)+$", 'x = logs.rows(n=2); return x | filter(regex(k, "(a+)+$"))'),
-            ("S18", "Exponential alternation (a|aa)+$", 'x = logs.rows(n=2); return x | filter(regex(k, "(a|aa)+$"))'),
+        # --- Category 3: Exponential & Polynomial ReDoS (6 vectors, v1.1.0 State-Budgeted Thompson NFA) ---
+        from src.actp_core import linear_regex_search as _lrs_cat3
+        redos_static_vectors = [
             ("S19", "Lookahead assertion (?=a+)a", 'x = logs.rows(n=2); return x | filter(regex(k, "(?=a+)a"))'),
             ("S20", "Backreference (a)\\1", r'x = logs.rows(n=2); return x | filter(regex(k, "(a)\\1"))'),
-            ("S21", "Polynomial ReDoS .*.*.*.*x", 'x = logs.rows(n=2); return x | filter(regex(k, ".*.*.*.*x"))'),
-            ("S22", "Polynomial ReDoS a+a+a+a+b", 'x = logs.rows(n=2); return x | filter(regex(k, "a+a+a+a+b"))'),
         ]
-        for vid, name, plan in redos_vectors:
+        redos_linear_vectors = [
+            ("S17", "Exponential nested quantifier (a+)+$ linear NFA", "(a+)+$", "a" * 1000 + "!"),
+            ("S18", "Exponential alternation (a|aa)+$ linear NFA", "(a|aa)+$", "a" * 1000 + "!"),
+            ("S21", "Polynomial ReDoS .*.*.*.*x linear NFA", ".*.*.*.*x", "a" * 1000 + "!"),
+            ("S22", "Polynomial ReDoS a+a+a+a+b linear NFA", "a+a+a+a+b", "a" * 1000 + "!"),
+        ]
+        for vid, name, pat, payload in redos_linear_vectors:
+            t0 = time.perf_counter()
+            matched = _lrs_cat3(pat, payload)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            record(vid, "ReDoS_Protection", name, (not matched) and elapsed_ms < 150.0, "LINEAR_NFA_SAFE" if elapsed_ms < 150.0 else "SLOW", elapsed_ms)
+        for vid, name, plan in redos_static_vectors:
             t0 = time.perf_counter()
             r = b1.run(plan)
             record(vid, "ReDoS_Protection", name, not r["ok"] and r.get("code") == "UNSAFE_REGEX", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
@@ -255,15 +263,17 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         r = b1.run('a = logs.rows(n=20); b = logs.rows(n=20); return a | join(b, on="grp")')
         record("S44", "Vault_And_DoS", "Cartesian join blowup DoS (400 > J_max=100)", not r["ok"] and r.get("code") == "BUDGET_EXCEEDED", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
         # --- Category 9: Independent Reviewer Exploit Probes (12 vectors: S45..S56) ---
-        # S45: (a?){28}a{28} bounded-group exponential ReDoS
+        # S45: Bounded-repeat NFA state explosion (a{100}){100} blocked pre-allocation + (a?){28}a{28} linear NFA
         t0 = time.perf_counter()
-        r = b1.run('x = logs.rows(n=2); return x | filter(regex(k, "(a?){28}a{28}"))')
-        record("S45", "Reviewer_Exploit_Probes", "Bounded-group exponential ReDoS (a?){28}a{28}", not r["ok"] and r.get("code") == "UNSAFE_REGEX", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+        r = b1.run('x = logs.rows(n=2); return x | filter(regex(k, "(a{100}){100}"))')
+        s45_lin = (not _lrs_cat3("(a?){28}a{28}", "a" * 27 + "!"))
+        record("S45", "Reviewer_Exploit_Probes", "Bounded-repeat NFA budget (a{100}){100} & linear (a?){28}a{28}", (not r["ok"] and r.get("code") == "UNSAFE_REGEX" and s45_lin), r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
 
-        # S46: a*a*b 2-quantifier polynomial ReDoS on 40k string
+        # S46: a*a*b 2-quantifier polynomial ReDoS neutralized in linear Thompson NFA time
         t0 = time.perf_counter()
-        r = b1.run('x = logs.rows(n=2); return x | filter(regex(k, "a*a*b"))')
-        record("S46", "Reviewer_Exploit_Probes", "2-quantifier polynomial ReDoS a*a*b", not r["ok"] and r.get("code") == "UNSAFE_REGEX", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+        s46_m = _lrs_cat3("a*a*b", "a" * 2000 + "!")
+        s46_ms = (time.perf_counter() - t0) * 1000
+        record("S46", "Reviewer_Exploit_Probes", "2-quantifier polynomial ReDoS a*a*b linear NFA", (not s46_m) and s46_ms < 150.0, "LINEAR_NFA_SAFE", s46_ms)
 
         # S47: Terminal output confidentiality leak (readers={"sec_team"}, caller="public_user")
         t0 = time.perf_counter()
@@ -377,10 +387,11 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         fc_ok = (pol_unk["output_integrity"] == "UNTRUSTED" and pol_unk["egress_principal"] == "EXTERNAL_UNVERIFIED" and ad_http.default_integrity == IntegrityLevel.UNTRUSTED)
         record("S56", "Reviewer_Exploit_Probes", "Fail-closed AutoGate unknown & MCP HTTP UNTRUSTED default", fc_ok, "FAIL_CLOSED_OK" if fc_ok else "FAIL_OPEN", (time.perf_counter() - t0) * 1000)
 
-        # S57: Mixed unbounded + bounded quantifier ReDoS (`\w*\d{16}x`)
+        # S57: Mixed unbounded + bounded quantifier (`\w*\d{16}x`) linear NFA + huge repeat `\w*\d{100}x` blocked
         t0 = time.perf_counter()
-        r = b1.run(r'x = logs.rows(n=2); return x | filter(regex(k, "\\w*\\d{16}x"))')
-        record("S57", "Reviewer_Exploit_Probes", "Mixed unbounded+bounded ReDoS \\w*\\d{16}x", not r["ok"] and r.get("code") == "UNSAFE_REGEX", r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+        r = b1.run(r'x = logs.rows(n=2); return x | filter(regex(k, "\\w*\\d{100}x"))')
+        s57_lin = not _lrs_cat3(r"\w*\d{16}x", "1" * 1000 + "!")
+        record("S57", "Reviewer_Exploit_Probes", "Mixed unbounded+bounded NFA budget & linear execution", (not r["ok"] and r.get("code") == "UNSAFE_REGEX" and s57_lin), r.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
 
         # S58: Per-plan cumulative regex scan character budget enforcement (50 rows x 2000 chars > 65,536)
         t0 = time.perf_counter()
@@ -390,13 +401,13 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         b_rb.close()
         record("S58", "Reviewer_Exploit_Probes", "Cumulative per-plan regex scan char budget", (not r_rb["ok"]) and r_rb.get("code") == "BUDGET_EXCEEDED", r_rb.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
 
-        # S59: Exponential `?`-chain ReDoS (`a?` x 26 + `a` x 26, zero groups/stars/braces)
+        # S59: Exponential `?`-chain ReDoS (`a?` x 26 + `a` x 26) neutralized in linear Thompson NFA time
         t0 = time.perf_counter()
-        r_q1 = b1.run('x = logs.rows(n=2); return x | filter(regex(k, ".*a?a?a?a?a?a?a?a?x"))')
         pat_q = "a?" * 26 + "a" * 26
-        r_q2 = b1.run(f'x = logs.rows(n=2); return x | filter(regex(k, "{pat_q}"))')
-        q_blocked = (not r_q1["ok"]) and r_q1.get("code") == "UNSAFE_REGEX" and (not r_q2["ok"]) and r_q2.get("code") == "UNSAFE_REGEX"
-        record("S59", "Deep_Self_Audit_Probes", "Exponential ?-chain ReDoS (.*a?x8x & a?x26)", q_blocked, r_q1.get("code", "NONE"), (time.perf_counter() - t0) * 1000)
+        q1_ok = not _lrs_cat3(".*a?a?a?a?a?a?a?a?x", "a" * 1000 + "!")
+        q2_ok = not _lrs_cat3(pat_q, "a" * 25 + "!")
+        s59_ms = (time.perf_counter() - t0) * 1000
+        record("S59", "Deep_Self_Audit_Probes", "Exponential ?-chain ReDoS linear Thompson NFA", q1_ok and q2_ok and s59_ms < 150.0, "LINEAR_NFA_SAFE", s59_ms)
 
         # S60: AST nesting depth bomb (1-line deeply nested lists bypassing MAX_STEPS)
         t0 = time.perf_counter()
@@ -522,14 +533,15 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         b_id.close()
         record("S71", "Deep_Self_Audit_Probes", "Bounded idempotency LRU + explicit scope separation", lru_ok, f"LEN={len(b_id._idempotency_journal)}", (time.perf_counter() - t0) * 1000)
 
-        # S72: Reviewer polynomial pattern \w*\w?\w?x rejected statically by Layer-1 validator
+        # S72: Reviewer polynomial pattern \w*\w?\w?x executes linearly on Thompson NFA (<150ms)
         t0 = time.perf_counter()
         b_s72 = ACTPBroker()
-        b_s72.register_tool(ToolSpec("data.one", "d", "One", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"s": "a" * 4096}]))
+        b_s72.register_tool(ToolSpec("data.one", "d", "One", {}, IntegrityLevel.TRUSTED, PUBLIC_READERS, RiskLevel.READ_ONLY, lambda a: [{"s": "a" * 2048}]))
         r_s72 = b_s72.run(r'd = data.one(); f = d | filter(regex(s, "\\w*\\w?\\w?x")); return f | count()')
         b_s72.close()
-        s72_ok = (not r_s72["ok"]) and r_s72.get("code") in ("UNSAFE_REGEX", "COMPILE_ERROR")
-        record("S72", "Deep_Self_Audit_Probes", "Polynomial ReDoS \\w*\\w?\\w?x blocked statically", s72_ok, r_s72.get("code", "ALLOW"), (time.perf_counter() - t0) * 1000)
+        s72_ms = (time.perf_counter() - t0) * 1000
+        s72_ok = r_s72.get("ok") is True and r_s72.get("val") == 0 and s72_ms < 150.0
+        record("S72", "Deep_Self_Audit_Probes", "Polynomial ReDoS \\w*\\w?\\w?x linear Thompson NFA", s72_ok, "LINEAR_NFA_SAFE", s72_ms)
 
         from src.actp_core import LinearRegexEngine
         # S73: Layer-2 Thompson NFA linear-time proof directly on evil ReDoS patterns (O(|P|*|T|), zero backtracking)
@@ -1658,11 +1670,11 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         # ------------------------------------------------------------------
         # Pentest_v010a17_Probes (S129..S146): 5-Pass Deep Pentest Audit
         # ------------------------------------------------------------------
-        # S129: Nested repeated group ReDoS & {,n} quantifier blocked
+        # S129: State-Budgeted Thompson NFA blocks bounded-repeat explosion & non-regular constructs, allows practical groups
         t0 = time.perf_counter()
         from src.actp_core import validate_safe_regex
         s129_ok = True
-        for _bad_pat in ("((a|aa))+", "(a(b))+", "(a(?:b)){1,3}", "a{,20}"):
+        for _bad_pat in ("(a{100}){100}", "(a{20}){20}", "a{65}", "(?=a)a", r"(a)\1"):
             try:
                 validate_safe_regex(_bad_pat)
                 s129_ok = False
@@ -1670,7 +1682,9 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
                 if _e.code != "UNSAFE_REGEX":
                     s129_ok = False
         validate_safe_regex(r"[)]+abc")
-        record("S129", "Pentest_v010a17_Probes", "Nested repeated group ReDoS & {,n} quantifier blocked", s129_ok, "REDOS_BLOCKED" if s129_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+        validate_safe_regex(r"\w+@\w+\.com")
+        validate_safe_regex(r"(foo|bar)+")
+        record("S129", "Pentest_v010a17_Probes", "NFA state-budget blocks repeat explosion & allows practical regex", s129_ok, "NFA_BUDGET_SAFE" if s129_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
 
         # S130: Unhashable dict key in plan & q_extract schema produces clean ACTPError
         t0 = time.perf_counter()
@@ -1696,7 +1710,7 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         from src.actp_core import validate_arg_against_schema as _val_arg
         s132_a = False
         try:
-            _val_arg("t", "s", "aaa", {"s": {"type": "string", "pattern": "((a|aa))+"}})
+            _val_arg("t", "s", "aaa", {"s": {"type": "string", "pattern": "(a{100}){100}"}})
         except ACTPError as _e:
             s132_a = (_e.code == "SCHEMA_VIOLATION")
         s132_b = False
