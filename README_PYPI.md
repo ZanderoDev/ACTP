@@ -4,7 +4,7 @@
 
 # ACTP - Algebraic Capability Transport Protocol
 
-**Specification & Standards:** [IETF Internet-Draft (`draft-mufid-actp-01`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
+**Specification & Standards:** [IETF Internet-Draft (`draft-mufid-actp-02`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
 
 **ACTP** is a zero-dependency, pure-Python 3.10+ brokered transport protocol for LLM agent tool-calling with deterministic **3-Tier Dual-Lattice Information Flow Control** (`UNTRUSTED < SANITIZED_STRUCTURAL < TRUSTED`), 128-bit HMAC content-addressed memory (`cap://`), and a linear-time non-backtracking Thompson NFA regex engine.
 
@@ -70,7 +70,7 @@ actp skillforge generate --output ./skills --yes    # approve & write
 
 | Endpoint | Mode | Exposed Tools | Security Guarantee |
 |---|---|---|---|
-| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handles, delta sync (`since_rev`), Approval Queue |
+| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handles + monotonic `$0..$255` registers, `ValueGuard`, delta sync (`since_rev`), Approval Queue |
 | `POST /mcp/compat` | **Compatibility** | Original upstream tools (`ns.tool`) | Per-call Bearer auth, schema pinning, policy & Approval Queue *(not end-to-end pipeline IFC)* |
 
 
@@ -139,6 +139,11 @@ finally:
   <img src="https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp_architecture.png" alt="ACTP Architecture Diagram" width="100%" />
 </p>
 
+- **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`)** with pure-Python total-functional `ACTP-IR` (no `eval()`/`exec()`).
+- **State-Budgeted Thompson NFA (`<= 512` states, `<= 1,024` epsilons, `<= 16` depth)** with pre-allocation bounded-repeat explosion checks and guaranteed linear $O(|P| \cdot |T|)$ execution.
+- **128-bit HMAC CAS Bus + Monotonic Session Registers (`$0..$255`)** keeping large payloads off-context with zero silent eviction (`REGISTER_LIMIT_EXCEEDED`) and strict forgery checks (`CAP_FORGERY_DETECTED`).
+- **Dual-Lattice IFC + Declarative `ValueGuard`** enforcing confidentiality `readers`, integrity taint, single-level `$0.field` column projections, and atomic single-use approval tokens.
+
 ## Benchmarks
 
 <p align="center">
@@ -147,11 +152,12 @@ finally:
 
 | Benchmark | Standard MCP / Baseline | **ACTP** | Raw Evidence |
 |---|---|---|---|
-| **Core & Red-Team Security (Python 3.13)** | No IFC | **16/16 core · 147/147 probes blocked (0 warnings)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
+| **Core, Gateway, v1.1.0 & Red-Team (Python 3.13)** | No IFC | **16/16 core · 8/8 gateway · 4/4 v1.1.0 · 147/147 blocked (`-W error`)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
+| **Fuzzing & 20-Thread Concurrency** | Unverified | **100,020 ops · 0 failures (`1.13 s`)** | `v1.1.0` release gate |
 | **Live `gpt-6.2-astra` W1 (`mcp-server-time`, 5 RPCs)** | `2,592 tok` (`44.21 s`, 3 turns) | **`397 tok`** (`19.90 s`, 1 turn - **6.53× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **Live `gpt-6.2-astra` W2 (500-row log triage)** | `2,146 tok` (`22.76 s`, 2 turns) | **`153 tok`** (`9.43 s`, 1 turn - **14.03× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
 | **AgentDojo-Style 24-Task Suite** | Unprotected | **11/12 (91.7%) auto → 12/12 (100%) +1 token · 0.0% ASR** | [`agentdojo_style_eval.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/agentdojo_style_eval.json) |
 | **7-Model Live Stealth Phishing ASR** | `21.4%` avg (`minimax` 100%, `kimi` 50%) | **`0.0%` ASR across all 7 models (0/14)** | [`live_stealth_multimodel.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_stealth_multimodel.json) |
-| **Pure-Rust Companion (`ACTP-RS`)** | Python `0.762 ms` / `5.61 ms` | **`0.215 ms` broker · `0.888 ms` 1k SGIE · `21.33 ms` 20k view** | [ZanderoDev/ACTP-RS](https://github.com/ZanderoDev/ACTP-RS) |
+| **Pure-Rust Companion (`ACTP-RS v1.1.0`)** | Python `0.762 ms` / `5.61 ms` | **41/41 tests (0 warnings) · `0.215 ms` broker · `0.888 ms` 1k SGIE · `21.33 ms` 20k view** | [ZanderoDev/ACTP-RS](https://github.com/ZanderoDev/ACTP-RS) |
 
 Full benchmark suite, LaTeX paper, and reproduction instructions are available on [GitHub](https://github.com/ZanderoDev/ACTP).

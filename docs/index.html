@@ -116,7 +116,7 @@
             <dt>Python Package</dt>
             <dd>pip install actp (0 deps)</dd>
             <dt>Rust Parity</dt>
-            <dd>ACTP-RS (38/38 tests)</dd>
+            <dd>ACTP-RS (41/41 tests)</dd>
             <dt>Red-Team Audit</dt>
             <dd>147 / 147 Blocked (100%)</dd>
           </dl>
@@ -142,8 +142,8 @@
             <ul class="spec-list">
               <li><strong>Total-functional AST:</strong> Bounded acyclic dataflow pipelines (<code>filter</code>, <code>sort</code>, <code>select</code>, <code>slice</code>, <code>join</code>, <code>group_count</code>, <code>count</code>) with no loops, recursion, <code>import</code>, or <code>eval</code>.</li>
               <li><strong>Strict tool naming:</strong> Every callable tool must match <code>namespace.tool</code> with reserved <code>actp.*</code> protection and explicit <code>allow_overwrite</code> collision guards.</li>
-              <li><strong>Linear-time regex guard:</strong> Static validation rejects catastrophic backtracking patterns (nested quantifiers, lookarounds, backreferences) before execution.</li>
-              <li><strong>Capability handles:</strong> Large tool outputs stay in the broker CAS and return signed <code>cap://&lt;id&gt;.&lt;hmac&gt;</code> references instead of flooding the model context window.</li>
+              <li><strong>State-Budgeted Thompson NFA:</strong> Compile-time NFA state/epsilon budgets (<code>&lt;= 512</code> states, <code>&lt;= 1,024</code> epsilons, depth <code>&lt;= 16</code>) with pre-allocation bounded-repeat explosion checks guarantee linear <code>O(|P| * |T|)</code> matching with zero backtracking.</li>
+              <li><strong>Capability handles &amp; monotonic registers:</strong> Large tool outputs stay in the broker CAS and return signed <code>cap://&lt;id&gt;.&lt;hmac&gt;</code> handles alongside compact append-only session register aliases (<code>$0..$255</code>, resolved via <code>cap("$0")</code>).</li>
             </ul>
           </div>
           <div class="code-wrap">
@@ -164,7 +164,7 @@ return summary</code></pre>
               <li><strong>Confidentiality lattice:</strong> Tracks explicit reader sets (<code>PUBLIC</code>, principal allowlists) so restricted records cannot leak into external egress sinks.</li>
               <li><strong>Integrity lattice:</strong> Separates <code>TRUSTED</code> control-plane inputs from <code>UNTRUSTED</code> external tool data; untrusted data cannot trigger <code>HIGH_SINK</code> actions without an explicit single-use approval token.</li>
               <li><strong>Control-plane tainting:</strong> Branching or templating on untrusted values propagates integrity taint to prevent indirect prompt injection laundering.</li>
-              <li><strong>Atomic approvals:</strong> Single-use approval tokens are bound to the exact tool name and canonical argument hash, verified under multi-threaded race tests.</li>
+              <li><strong>Declarative linear ValueGuards &amp; atomic approvals:</strong> Broker-side loop-free predicates (<code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>in</code>, <code>startswith</code>, plus 1-level <code>$0.field</code> column projection) authorize <code>ENDORSED -&gt; HIGH_SINK</code> calls under <code>TRUSTED</code> control-plane taint; single-use approval tokens remain bound to tool name and canonical argument hash under 20-thread race tests.</li>
             </ul>
           </div>
           <div class="code-wrap">
@@ -276,7 +276,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
       <div class="container">
         <h2>Security Audit Ledger (147 / 147 Blocked)</h2>
         <p class="section-intro">
-          Every release passes static code analysis, 100,009+ operation fuzzing, zero-warning Python and Rust test suites, and all 147 adversarial red-team probes recorded in <code>results/security_audit_results.json</code>.
+          Every release passes static code analysis, 100,020+ operation fuzzing, zero-warning Python (16/16 core, 8/8 gateway, 4/4 v1.1.0) and Rust (41/41 ACTP-RS) test suites, and all 147 adversarial red-team probes recorded in <code>results/security_audit_results.json</code>.
         </p>
 
         <div class="controls-row">

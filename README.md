@@ -79,7 +79,7 @@ Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio
 ```bash
 # 1. Diagnostics & initialize ~/.actp/ (0700 dir, 0600 master.key & policies.toml)
 
-**Specification & Standards:** [IETF Internet-Draft (`draft-mufid-actp-01`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
+**Specification & Standards:** [IETF Internet-Draft (`draft-mufid-actp-02`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
 actp doctor
 
 # 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)
@@ -111,7 +111,7 @@ actp skillforge generate --output ./skills --yes    # approve & write
 
 | Endpoint | Mode | Exposed Tools | Security Guarantee |
 |---|---|---|---|
-| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handles, delta sync (`since_rev`), Approval Queue |
+| `POST /mcp` | **Native ACTP** | `actp.find`, `actp.run` | Full end-to-end Dual-Lattice IFC, CAS handles + monotonic `$0..$255` registers, `ValueGuard`, delta sync (`since_rev`), Approval Queue |
 | `POST /mcp/compat` | **Compatibility** | Original upstream tools (`ns.tool`) | Per-call Bearer auth, schema pinning, policy & Approval Queue *(not end-to-end pipeline IFC)* |
 
 ## ACTP Architecture
@@ -122,9 +122,9 @@ actp skillforge generate --output ./skills --yes    # approve & write
 
 Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 - **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`):** fixed append-only prefix (284 `_TOKEN_RE` / 137 `~4 chars/tok` approx).
-- **Total-Functional `ACTP-IR`:** AST whitelist via `ast.parse` (zero `eval()`/`exec()`), native PC-tainted `branch()`, strict anti-ReDoS validator (blocks repeated groups like `(a?){28}a{28}` and >1 unbounded quantifier like `a*a*b`), `safe_template_render()`, and per-plan/handler execution timeouts.
-- **Content-Addressed Bus (`CASHeap` + `SQLiteCASBackend`):** 128-bit CID + 128-bit HMAC handles (`cap://<32-cid>.<32-hmac>`) binding payload, integrity, readers, and provenance; hard RAM/disk/row budgets; full handle recovery across SQLite restarts.
-- **Dual-Lattice IFC, Atomic Idempotency, & Saga:** enforces `readers` on tool arguments, implicit PC branches, AND terminal output (`caller_principal`); atomic per-key idempotency locks; Saga write registration before CAS allocation; full multi-argument single-use approval tokens.
+- **Total-Functional `ACTP-IR` & State-Budgeted Thompson NFA:** AST whitelist via `ast.parse` (zero `eval()`/`exec()`), native PC-tainted `branch()`, compile-time State-Budgeted Thompson NFA (`<= 512` states, `<= 1,024` epsilon transitions, `<= 16` group depth, pre-allocation bounded-repeat explosion guard, visited-set epsilon-closure cycle safety for guaranteed $O(|P| \cdot |T|)$ linear time), `safe_template_render()`, and per-plan/handler execution timeouts.
+- **Content-Addressed Bus & Monotonic Session Registers (`CASHeap` + `SQLiteCASBackend`):** 128-bit CID + 128-bit HMAC handles (`cap://<32-cid>.<32-hmac>`) paired with append-only session register aliases (`$0..$255`, returned as `"reg": "$N"`, resolved via `cap("$0")`, zero silent eviction with `REGISTER_LIMIT_EXCEEDED`, strict forgery rejection on leading-zero `$00`); hard RAM/disk/row budgets; full handle recovery across SQLite restarts.
+- **Dual-Lattice IFC, Declarative `ValueGuard`, Atomic Idempotency, & Saga:** enforces `readers` on tool arguments, implicit PC branches, AND terminal output (`caller_principal`); declarative loop-free `ValueGuard` predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) with single-level table column projection (`$0.field`), strict JSON type discipline (`GUARD_TYPE_MISMATCH`), and `TRUSTED` RHS checks (`GUARD_UNTRUSTED_REF`) authorizing `ENDORSED -> HIGH_SINK` iff `control_plane_taint == TRUSTED` and `PC == TRUSTED`; atomic per-key idempotency locks; Saga write registration before CAS allocation; full multi-argument single-use approval tokens.
 - **Fail-Closed Transport Adapters:** `DirectVaultedDriver` (`vault://` + upstream echo scrubbing), `MCPStdioAdapter` (with `select` timeout), minimal `MCPStatelessHTTPAdapter` (JSON-RPC, default `UNTRUSTED`, SHA-256 rug-pull pinning; SSE not yet implemented), and fail-closed `ACTP-AutoGate`.
 
 ---
@@ -133,8 +133,10 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 
 | Evaluation | Measured Result (`results/`) | Scope / Caveat |
 |---|---|---|
-| **Core Functional & Protocol Tests** | **16/16 PASS** (`benchmarks/test_core_16.py`) | Local deterministic suite |
-| **Adversarial Security Probes** | **147/147 BLOCKED** (`results/security_audit_results.json`) | Covers 110 tested vectors (incl. `(a?){28}a{28}`, `a*a*b`, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
+| **Core, Gateway vNext & v1.1.0 Feature Suites** | **16/16** core · **8/8** gateway · **4/4** v1.1.0 PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, `tests/test_v110_features.py` (0 warnings) |
+| **Adversarial Security Probes** | **147/147 BLOCKED (100.0%)** (`results/security_audit_results.json`) | All 147 vectors (State-Budgeted NFA DoS `(a{100}){100}` / `(a*)+`, forged register `$00`, `ValueGuard` bypasses, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
+| **Fuzzing & 20-Thread Concurrency Gate** | **100,020 ops · 0 failures** (`1.13 s`) | Randomized AST/NFA/CAS/register/ValueGuard fuzzing + 20-thread concurrent broker stress |
+| **Rust Reference Parity (`ACTP-RS v1.1.0`)** | **41/41 PASS** (`cargo test --release`, 0 warnings) | 37 conformance/security/v1.1.0 + 4 gateway tests in [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
 | **Simulated Baselines - Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines - Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
 | **Simulated Baselines - Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
@@ -165,7 +167,7 @@ ACTP/
 ├── benchmarks/
 │   ├── run_all.py                       # Runs all 5 offline suites (requires numpy)
 │   ├── test_core_16.py
-│   ├── bench_security_redteam.py        # 110 adversarial security probes
+│   ├── bench_security_redteam.py        # 147 adversarial security probes
 │   ├── bench_head_to_head.py            # Simulated baseline + latency benchmarks
 │   ├── bench_discovery_scale.py         # 500-tool BM25 vs SVD discovery
 │   ├── bench_breakthroughs.py           # 1,000-tool SGIE, Tiered q_extract, AutoGate, PC-Taint VM
