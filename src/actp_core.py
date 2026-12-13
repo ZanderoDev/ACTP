@@ -38,7 +38,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 
 from .transports import (
-    BrokerCredentialVault, DirectVaultedDriver, MCPStatelessHTTPAdapter, MCPStdioAdapter,
+    BrokerCredentialVault, DirectVaultedDriver, MCPStatelessHTTPAdapter, MCPStdioAdapter, _NoRedirectHandler,
 )
 from .planning import PlanOptions, RowBudget
 

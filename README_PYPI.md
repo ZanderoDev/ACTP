@@ -27,12 +27,12 @@ echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp std
 ```
 
 
-## Python SDK 1.2.0a1 (alpha)
+## Python SDK 1.2.0
 
-The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. The default installation still selects the stable release. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0a1/STABILITY.md)
+The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0/STABILITY.md)
 
 ```bash
-python -m pip install actp==1.2.0a1
+python -m pip install actp==1.2.0
 ```
 
 ## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
