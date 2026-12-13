@@ -580,14 +580,19 @@ class LinearRegexEngine:
     Eliminates catastrophic exponential and polynomial ReDoS backtracking without external deps.
     Supports: literals, escapes, '.', \d/\D/\w/\W/\s/\S, [...], [^...], (...), (?:...),
     |, *, +, ?, {m}, {m,}, {m,n} (and lazy suffixes), ^, $, \b, \B.
-    Disallows backreferences, lookarounds, excessive nesting (>16), and >512 NFA states.
+    Enforces strict compile-time state budget (<=512 NFA states, <=1024 epsilon transitions),
+    pre-allocation bounded-repeat explosion protection, visited-set epsilon-closure cycle safety,
+    and disallows backreferences, lookarounds, and excessive nesting (>16).
     """
     MAX_STATES = 512
+    MAX_EPSILON_TRANSITIONS = 1024
     MAX_GROUP_DEPTH = 16
+    MAX_BOUNDED_REPEAT = 64
 
     def __init__(self, pattern: str):
         self.pattern = pattern
         self.states: List[_NFAState] = []
+        self._eps_count = 0
         self._pos = 0
         self._len = len(pattern)
         self._depth = 0
@@ -599,10 +604,36 @@ class LinearRegexEngine:
 
     def _new_state(self, pred=None, out=None, anchor=None) -> int:
         if len(self.states) >= self.MAX_STATES:
-            raise ValueError(f"Regex exceeds max NFA state limit ({self.MAX_STATES}).")
+            raise ValueError(f"Regex exceeds max NFA state budget ({self.MAX_STATES}).")
         sid = len(self.states)
         self.states.append(_NFAState(sid, pred=pred, out=out, anchor=anchor))
         return sid
+
+    def _add_eps(self, src: int, dst: int) -> None:
+        if self._eps_count >= self.MAX_EPSILON_TRANSITIONS:
+            raise ValueError(f"Regex exceeds max NFA epsilon-transition budget ({self.MAX_EPSILON_TRANSITIONS}).")
+        self.states[src].eps.append(dst)
+        self._eps_count += 1
+
+    def _fragment_cost(self, start: int, end: int) -> Tuple[int, int]:
+        seen: Set[int] = {start}
+        stack = [start]
+        eps_total = 0
+        while stack:
+            u = stack.pop()
+            st = self.states[u]
+            eps_total += len(st.eps)
+            if st.out is not None and st.out not in seen:
+                seen.add(st.out)
+                stack.append(st.out)
+            for v in st.eps:
+                if v not in seen:
+                    seen.add(v)
+                    stack.append(v)
+        if end not in seen:
+            seen.add(end)
+            eps_total += len(self.states[end].eps)
+        return len(seen), eps_total
 
     def _peek(self) -> Optional[str]:
         return self.pattern[self._pos] if self._pos < self._len else None
@@ -622,8 +653,8 @@ class LinearRegexEngine:
         s = self._new_state()
         e = self._new_state()
         for bs, be in branches:
-            self.states[s].eps.append(bs)
-            self.states[be].eps.append(e)
+            self._add_eps(s, bs)
+            self._add_eps(be, e)
         return s, e
 
     def _parse_concat(self) -> Tuple[int, int]:
@@ -635,7 +666,7 @@ class LinearRegexEngine:
             return s, s
         cur_s, cur_e = parts[0]
         for ps, pe in parts[1:]:
-            self.states[cur_e].eps.append(ps)
+            self._add_eps(cur_e, ps)
             cur_e = pe
         return cur_s, cur_e
 
@@ -666,7 +697,7 @@ class LinearRegexEngine:
             if st.out is not None:
                 self.states[nu].out = mapping[st.out]
             for v in st.eps:
-                self.states[nu].eps.append(mapping[v])
+                self._add_eps(nu, mapping[v])
         return mapping[start], mapping[end]
 
     def _parse_quant(self) -> Tuple[int, int]:
@@ -679,8 +710,10 @@ class LinearRegexEngine:
                     self._next()
                 s = self._new_state()
                 e = self._new_state()
-                self.states[s].eps.extend([frag_s, e])
-                self.states[frag_e].eps.extend([frag_s, e])
+                self._add_eps(s, frag_s)
+                self._add_eps(s, e)
+                self._add_eps(frag_e, frag_s)
+                self._add_eps(frag_e, e)
                 frag_s, frag_e = s, e
             elif ch == "+":
                 self._next()
@@ -688,8 +721,9 @@ class LinearRegexEngine:
                     self._next()
                 s = self._new_state()
                 e = self._new_state()
-                self.states[s].eps.append(frag_s)
-                self.states[frag_e].eps.extend([frag_s, e])
+                self._add_eps(s, frag_s)
+                self._add_eps(frag_e, frag_s)
+                self._add_eps(frag_e, e)
                 frag_s, frag_e = s, e
             elif ch == "?":
                 self._next()
@@ -697,8 +731,9 @@ class LinearRegexEngine:
                     self._next()
                 s = self._new_state()
                 e = self._new_state()
-                self.states[s].eps.extend([frag_s, e])
-                self.states[frag_e].eps.append(e)
+                self._add_eps(s, frag_s)
+                self._add_eps(s, e)
+                self._add_eps(frag_e, e)
                 frag_s, frag_e = s, e
             elif ch == "{":
                 m = re.match(r"\{(\d*)(?:,(\d*))?\}", self.pattern[self._pos:])
@@ -716,8 +751,26 @@ class LinearRegexEngine:
                         hi = int(hi_str)
                         if hi < lo:
                             raise ValueError("Invalid quantifier range {m,n} with n < m.")
-                    if lo > 32 or (hi is not None and hi > 32):
-                        raise ValueError("Bounded quantifier exceeds safe linear NFA expansion limit (32).")
+                    if lo > self.MAX_BOUNDED_REPEAT or (hi is not None and hi > self.MAX_BOUNDED_REPEAT):
+                        raise ValueError(
+                            f"Bounded quantifier exceeds safe linear NFA expansion limit ({self.MAX_BOUNDED_REPEAT})."
+                        )
+                    # Pre-allocation bounded-repeat explosion check (blocks (a{100}){100} before allocating)
+                    frag_states, frag_eps = self._fragment_cost(frag_s, frag_e)
+                    total_copies = (lo + 1) if hi is None else hi
+                    clones_needed = max(0, total_copies - 1)
+                    extra_wrapper_states = 2 if hi is None else 2 * (hi - lo)
+                    extra_wrapper_eps = (4 if hi is None else 3 * (hi - lo)) + max(0, total_copies - 1)
+                    projected_states = len(self.states) + (frag_states * clones_needed) + extra_wrapper_states
+                    projected_eps = self._eps_count + (frag_eps * clones_needed) + extra_wrapper_eps
+                    if projected_states > self.MAX_STATES:
+                        raise ValueError(
+                            f"Regex bounded repetition exceeds max NFA state budget ({projected_states} > {self.MAX_STATES})."
+                        )
+                    if projected_eps > self.MAX_EPSILON_TRANSITIONS:
+                        raise ValueError(
+                            f"Regex bounded repetition exceeds max NFA epsilon budget ({projected_eps} > {self.MAX_EPSILON_TRANSITIONS})."
+                        )
                     pieces: List[Tuple[int, int]] = []
                     for idx in range(lo):
                         pieces.append((frag_s, frag_e) if idx == 0 else self._clone_fragment(frag_s, frag_e))
@@ -725,16 +778,19 @@ class LinearRegexEngine:
                         ts, te = self._clone_fragment(frag_s, frag_e) if lo > 0 else (frag_s, frag_e)
                         s = self._new_state()
                         e = self._new_state()
-                        self.states[s].eps.extend([ts, e])
-                        self.states[te].eps.extend([ts, e])
+                        self._add_eps(s, ts)
+                        self._add_eps(s, e)
+                        self._add_eps(te, ts)
+                        self._add_eps(te, e)
                         pieces.append((s, e))
                     else:
                         for j in range(hi - lo):
                             os_, oe_ = self._clone_fragment(frag_s, frag_e) if (lo > 0 or j > 0) else (frag_s, frag_e)
                             s = self._new_state()
                             e = self._new_state()
-                            self.states[s].eps.extend([os_, e])
-                            self.states[oe_].eps.append(e)
+                            self._add_eps(s, os_)
+                            self._add_eps(s, e)
+                            self._add_eps(oe_, e)
                             pieces.append((s, e))
                     if not pieces:
                         s = self._new_state()
@@ -742,7 +798,7 @@ class LinearRegexEngine:
                     else:
                         cur_s, cur_e = pieces[0]
                         for ps, pe in pieces[1:]:
-                            self.states[cur_e].eps.append(ps)
+                            self._add_eps(cur_e, ps)
                             cur_e = pe
                         frag_s, frag_e = cur_s, cur_e
         if self._pos < self._len and self._peek() in ("*", "+", "?"):
@@ -942,12 +998,14 @@ def linear_regex_search(pattern: str, text: str) -> bool:
 
 
 def validate_safe_regex(pattern: str) -> None:
-    """
-    Strict linear-safe regex validator:
-      - Rejects backreferences & lookarounds
-      - Rejects ANY repeated group `(...)+`, `(...)*`, `(...)?`, `(...){n}` (blocks `(a?){28}a{28}`, `(a+)+`, `(a|aa)+`)
-      - Allows AT MOST 1 unbounded quantifier in the entire pattern (blocks `a*a*b`, `.*.*x`)
-      - Caps bounded quantifiers `{n,m}` at <= 16
+    r"""
+    State-Budgeted Thompson NFA regex validator (ACTP v1.1.0):
+      - Rejects patterns > 128 characters
+      - Rejects non-regular constructs (backreferences, lookarounds, unsupported group extensions)
+      - Enforces deterministic compile-time NFA budget (<= 512 states, <= 1024 epsilon transitions,
+        <= 16 nesting depth, pre-allocation bounded-repeat explosion check)
+      - Permits practical regular patterns (e.g. a+b+, \w+@\w+\.com, (foo|bar)+) executed in
+        guaranteed O(|P| * |T|) non-backtracking Thompson NFA time.
     """
     if len(pattern) > 128:
         raise ACTPError("UNSAFE_REGEX", "Regex pattern exceeds 128-character safety limit.")
@@ -955,60 +1013,16 @@ def validate_safe_regex(pattern: str) -> None:
         raise ACTPError("UNSAFE_REGEX", "Backreferences are disallowed.")
     if _REDOS_LOOKAROUND.search(pattern):
         raise ACTPError("UNSAFE_REGEX", "Lookaround assertions are disallowed.")
-    # Scan with escape & char-class awareness to reject ANY quantified group (including nested `((a|aa))+`)
-    _in_cc = False
-    _esc = False
-    _i = 0
-    _plen = len(pattern)
-    while _i < _plen:
-        _ch = pattern[_i]
-        if _esc:
-            _esc = False
-            _i += 1
-            continue
-        if _ch == "\\":
-            _esc = True
-            _i += 1
-            continue
-        if _ch == "[" and not _in_cc:
-            _in_cc = True
-            _i += 1
-            continue
-        if _ch == "]" and _in_cc:
-            _in_cc = False
-            _i += 1
-            continue
-        if not _in_cc and _ch == ")":
-            _j = _i + 1
-            while _j < _plen and pattern[_j].isspace():
-                _j += 1
-            if _j < _plen and (pattern[_j] in ("+", "*", "?") or re.match(r"\{\d*(?:,\d*)?\}", pattern[_j:])):
-                raise ACTPError("UNSAFE_REGEX", f"Quantified group (exponential ReDoS risk) rejected: '{pattern}'.")
-        _i += 1
-    if _REDOS_REPEATED_GROUP.search(pattern):
-        raise ACTPError("UNSAFE_REGEX", f"Quantified group (exponential ReDoS risk) rejected: '{pattern}'.")
-    if len(_UNBOUNDED_QUANT.findall(pattern)) > 1:
-        raise ACTPError("UNSAFE_REGEX", f"Multiple unbounded quantifiers (polynomial ReDoS risk) rejected: '{pattern}'.")
-    has_unbounded = bool(_UNBOUNDED_QUANT.search(pattern))
-    for m in _BOUNDED_QUANT.finditer(pattern):
-        if m.group(1) == "" and (m.group(2) is None or m.group(2) == ""):
-            continue
-        lo = int(m.group(1)) if m.group(1) != "" else 0
-        hi = int(m.group(2)) if m.group(2) else lo
-        if lo > 16 or hi > 16:
-            raise ACTPError("UNSAFE_REGEX", f"Bounded quantifier exceeds safety cap 16: '{m.group(0)}'.")
-        if has_unbounded and (lo >= 4 or hi >= 4):
-            raise ACTPError("UNSAFE_REGEX", f"Mixing unbounded quantifier with bounded '{m.group(0)}' (backtracking DoS risk) rejected.")
-    opt_quants = len(re.findall(r"(?<!\\)\?", pattern))
-    if has_unbounded and opt_quants >= 2:
-        raise ACTPError("UNSAFE_REGEX", f"Mixing unbounded quantifier with multiple '?' quantifiers rejected: '{pattern}'.")
-    total_quants = len(re.findall(r"(?<!\\)(?:[+*?]|\{\d+(?:,\d*)?\})", pattern))
-    if total_quants > 3:
-        raise ACTPError("UNSAFE_REGEX", f"Excessive quantifiers ({total_quants} > 3, ReDoS risk) rejected.")
     try:
+        # Always enforce deterministic Thompson NFA state/epsilon budget at compile time
+        LinearRegexEngine(pattern)
         compile_linear_regex(pattern)
     except Exception as exc:
-        raise ACTPError("INVALID_REGEX", f"Invalid or unsupported linear regex: {exc}") from exc
+        msg = str(exc)
+        low = msg.lower()
+        if any(k in low for k in ("budget", "limit", "exceeds", "disallowed", "lookaround", "backreference", "nesting")):
+            raise ACTPError("UNSAFE_REGEX", f"Unsafe regex rejected by NFA state budget: {msg}") from exc
+        raise ACTPError("INVALID_REGEX", f"Invalid or unsupported linear regex: {msg}") from exc
 
 
 MAX_TEMPLATE_OUTPUT_CHARS = 65_536
@@ -1401,6 +1415,95 @@ def _normalize_input_schema(raw_schema: Any) -> Dict[str, Any]:
     return out
 
 
+VALID_VALUE_GUARD_OPS: FrozenSet[str] = frozenset({"==", "!=", "<", "<=", ">", ">=", "in", "startswith"})
+
+
+@dataclass(frozen=True)
+class ValueGuard:
+    """
+    Broker-side Declarative Linear Value Guard (ACTP v1.1.0).
+    Loop-free deterministic predicate over a resolved JCS tool argument against either
+    a static constant (`value`) or a TRUSTED session register/capability reference (`ref`, optional `ref_key`).
+    Never supplied by the LLM; configured exclusively on ToolSpec or policies.toml.
+    """
+    arg: str
+    op: str
+    value: Any = None
+    ref: Optional[str] = None
+    ref_key: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.arg, str) or not self.arg:
+            raise ACTPError("INVALID_VALUE_GUARD", "ValueGuard.arg must be a non-empty string.")
+        if self.op not in VALID_VALUE_GUARD_OPS:
+            raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{self.op}'.")
+        if self.ref is not None and self.value is not None:
+            raise ACTPError("INVALID_VALUE_GUARD", "ValueGuard cannot specify both 'value' and 'ref'.")
+        if self.ref is None and self.value is None and self.op in ("<", "<=", ">", ">=", "in", "startswith"):
+            raise ACTPError("INVALID_VALUE_GUARD", f"ValueGuard op '{self.op}' requires a non-null 'value' or 'ref'.")
+
+
+def _reject_float_value(val: Any, context: str) -> None:
+    if isinstance(val, float):
+        raise ACTPError(
+            "GUARD_TYPE_MISMATCH",
+            f"Float values are disallowed in ValueGuard ({context}); use exact integers per JCS discipline.",
+        )
+
+
+def _strict_json_equal(a: Any, b: Any) -> bool:
+    _reject_float_value(a, "lhs")
+    _reject_float_value(b, "rhs")
+    if type(a) is not type(b):
+        raise ACTPError(
+            "GUARD_TYPE_MISMATCH",
+            f"ValueGuard strict type mismatch: {type(a).__name__} vs {type(b).__name__}.",
+        )
+    return bool(a == b)
+
+
+def _eval_value_guard_predicate(guard: ValueGuard, lhs: Any, rhs: Any) -> bool:
+    _reject_float_value(lhs, f"arg '{guard.arg}'")
+    op = guard.op
+    if op == "==":
+        return _strict_json_equal(lhs, rhs)
+    if op == "!=":
+        return not _strict_json_equal(lhs, rhs)
+    if op in ("<", "<=", ">", ">="):
+        _reject_float_value(rhs, "rhs")
+        if isinstance(lhs, bool) or isinstance(rhs, bool) or not isinstance(lhs, int) or not isinstance(rhs, int):
+            raise ACTPError(
+                "GUARD_TYPE_MISMATCH",
+                f"ValueGuard '{guard.arg} {op} ...' requires exact int operands (got {type(lhs).__name__} and {type(rhs).__name__}).",
+            )
+        if op == "<":
+            return lhs < rhs
+        if op == "<=":
+            return lhs <= rhs
+        if op == ">":
+            return lhs > rhs
+        return lhs >= rhs
+    if op == "startswith":
+        if not isinstance(lhs, str) or not isinstance(rhs, str):
+            raise ACTPError(
+                "GUARD_TYPE_MISMATCH",
+                f"ValueGuard '{guard.arg} startswith ...' requires str operands (got {type(lhs).__name__} and {type(rhs).__name__}).",
+            )
+        return lhs.startswith(rhs)
+    if op == "in":
+        if not isinstance(rhs, (list, tuple, set, frozenset)):
+            raise ACTPError(
+                "GUARD_TYPE_MISMATCH",
+                f"ValueGuard '{guard.arg} in ...' requires a list/set RHS (got {type(rhs).__name__}).",
+            )
+        for item in rhs:
+            _reject_float_value(item, "rhs_element")
+            if type(lhs) is type(item) and lhs == item:
+                return True
+        return False
+    raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{op}'.")
+
+
 @dataclass
 class ToolSpec:
     name: str
@@ -1417,6 +1520,7 @@ class ToolSpec:
     compensate: Optional[Callable[[Dict[str, Any], Any], None]] = None
     untrusted_metadata: bool = False
     schema_hash: str = ""
+    value_guards: List[ValueGuard] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.input_schema = _normalize_input_schema(self.input_schema)
@@ -2128,6 +2232,8 @@ class ACTPBroker:
         q_llm_extractor: Optional[Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = None,
         semantic_scorer: Optional[Callable[[str, List[ToolSpec]], Dict[str, float]]] = None,
         storage_backend: Optional[SQLiteCASBackend] = None,
+        max_registers: int = 256,
+        strict_registers: bool = False,
     ):
         self.session_id = session_id or f"sess_{secrets.token_hex(6)}"
         self._session_secret = session_secret or secrets.token_bytes(32)
@@ -2170,9 +2276,124 @@ class ACTPBroker:
         self._semantic_scorer = semantic_scorer
         self._metrics_lock = threading.Lock()
         self.metrics = BrokerTelemetry()
+        self.max_registers = int(max_registers)
+        self.strict_registers = bool(strict_registers)
+        self._register_lock = threading.RLock()
+        self._reg_to_handle: List[str] = []
+        self._handle_to_reg: Dict[str, str] = {}
 
     def close(self) -> None:
         self.heap.close()
+
+    _REGISTER_RE = re.compile(r"^\$(0|[1-9][0-9]*)$")
+
+    def allocate_register(self, handle: str) -> str:
+        """
+        Monotonic append-only register allocator ($0..$255).
+        Deduplicates identical handles and NEVER silently evicts/overwrites existing slots
+        (preventing Register Confused Deputy). Raises REGISTER_LIMIT_EXCEEDED when exhausted.
+        """
+        self.heap._verify_handle(handle)
+        with self._register_lock:
+            existing = self._handle_to_reg.get(handle)
+            if existing is not None:
+                return existing
+            if len(self._reg_to_handle) >= self.max_registers:
+                raise ACTPError(
+                    "REGISTER_LIMIT_EXCEEDED",
+                    f"Session register limit ({self.max_registers}) exhausted; silent eviction is disallowed.",
+                )
+            idx = len(self._reg_to_handle)
+            reg = f"${idx}"
+            self._reg_to_handle.append(handle)
+            self._handle_to_reg[handle] = reg
+            return reg
+
+    def _bind_register_for_response(self, handle: str) -> Optional[str]:
+        with self._register_lock:
+            existing = self._handle_to_reg.get(handle)
+            if existing is not None:
+                return existing
+            if len(self._reg_to_handle) >= self.max_registers:
+                if self.strict_registers:
+                    raise ACTPError(
+                        "REGISTER_LIMIT_EXCEEDED",
+                        f"Session register limit ({self.max_registers}) exhausted; silent eviction is disallowed.",
+                    )
+                return None
+            idx = len(self._reg_to_handle)
+            reg = f"${idx}"
+            self._reg_to_handle.append(handle)
+            self._handle_to_reg[handle] = reg
+            return reg
+
+    def resolve_handle(self, ref: str) -> str:
+        """Resolve either a session register alias ('$0'..'$(N-1)') or a full 'cap://<cid>.<tag>' handle."""
+        if not isinstance(ref, str):
+            raise ACTPError("CAP_FORGERY_DETECTED", "Capability reference must be a string.")
+        if ref.startswith("$"):
+            m = self._REGISTER_RE.match(ref)
+            if not m:
+                raise ACTPError("CAP_FORGERY_DETECTED", f"Malformed session register alias '{ref}'.")
+            idx = int(m.group(1))
+            with self._register_lock:
+                if idx >= self.max_registers or idx >= len(self._reg_to_handle):
+                    raise ACTPError(
+                        "CAP_FORGERY_DETECTED",
+                        f"Session register '{ref}' is unallocated or out of bounds.",
+                    )
+                handle = self._reg_to_handle[idx]
+            return self.heap._verify_handle(handle)
+        return self.heap._verify_handle(ref)
+
+    def _evaluate_value_guards(self, spec: ToolSpec, resolved_args: Dict[str, Any]) -> None:
+        """
+        Evaluate all broker-side Declarative Linear Value Guards on resolved JCS tool arguments.
+        Enforces TRUSTED integrity + confidentiality on any dynamic RHS reference and strict JSON types.
+        """
+        for guard in spec.value_guards:
+            if guard.arg not in resolved_args:
+                raise ACTPError(
+                    "VALUE_GUARD_VIOLATION",
+                    f"ValueGuard target arg '{guard.arg}' missing in call to '{spec.name}'.",
+                )
+            lhs = resolved_args[guard.arg]
+            if guard.ref is not None:
+                resolved_ref = self.resolve_handle(guard.ref)
+                entry = self.heap.get_entry(resolved_ref)
+                if entry.label.integrity != IntegrityLevel.TRUSTED:
+                    raise ACTPError(
+                        "GUARD_UNTRUSTED_REF",
+                        f"ValueGuard RHS reference '{guard.ref}' on '{spec.name}' must be TRUSTED (got {entry.label.integrity.name}).",
+                    )
+                if (not entry.label.allows_egress(spec.egress_principal)) or (not entry.label.allows_egress(self.caller_principal)):
+                    raise ACTPError(
+                        "IFC_CONFIDENTIALITY_BLOCK",
+                        f"ValueGuard RHS reference '{guard.ref}' on '{spec.name}' blocked to prevent readers oracle leak.",
+                    )
+                rhs = self.heap.read_value(resolved_ref)
+                if guard.ref_key is not None:
+                    if isinstance(rhs, dict):
+                        if guard.ref_key not in rhs:
+                            raise ACTPError(
+                                "VALUE_GUARD_VIOLATION",
+                                f"ValueGuard ref_key '{guard.ref_key}' not found in TRUSTED reference '{guard.ref}'.",
+                            )
+                        rhs = rhs[guard.ref_key]
+                    elif isinstance(rhs, list) and all(isinstance(row, dict) for row in rhs):
+                        rhs = [row[guard.ref_key] for row in rhs if guard.ref_key in row]
+                    else:
+                        raise ACTPError(
+                            "VALUE_GUARD_VIOLATION",
+                            f"ValueGuard ref_key '{guard.ref_key}' requires a TRUSTED dict or table (list of dicts).",
+                        )
+            else:
+                rhs = guard.value
+            if not _eval_value_guard_predicate(guard, lhs, rhs):
+                raise ACTPError(
+                    "VALUE_GUARD_VIOLATION",
+                    f"ValueGuard failed on '{spec.name}.{guard.arg}' ({guard.op}).",
+                )
 
     def __enter__(self) -> "ACTPBroker":
         return self
@@ -2558,7 +2779,8 @@ class ACTPBroker:
                     if bn == "cap":
                         if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant):
                             raise ACTPError("COMPILE_ERROR", "cap() requires a literal handle string.")
-                        return self.heap.get_entry(str(node.args[0].value)).label
+                        resolved_h = self.resolve_handle(str(node.args[0].value))
+                        return self.heap.get_entry(resolved_h).label
                     if bn == "template":
                         return CapabilityLabel.combine(
                             [_infer_label(a) for a in node.args] + [_infer_label(kw.value) for kw in node.keywords],
@@ -2628,7 +2850,18 @@ class ACTPBroker:
                         max_i = spec.param_max_integrity.get(
                             kw.arg, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
                         )
-                        if eff_lb.integrity > max_i and not has_valid_appr:
+                        # ACTP v1.1.0: Broker-side ValueGuards can authorize ENDORSED -> HIGH_SINK at runtime
+                        # iff control_plane_taint == TRUSTED and PC is TRUSTED (raw UNTRUSTED always blocked).
+                        cur_pc_check = CapabilityLabel.combine(pc_stack, "pc_check")
+                        guard_eligible = (
+                            spec.risk_level == RiskLevel.HIGH_SINK
+                            and bool(spec.value_guards)
+                            and kw.arg not in spec.param_max_integrity
+                            and eff_lb.integrity == IntegrityLevel.ENDORSED
+                            and cur_pc_check.integrity == IntegrityLevel.TRUSTED
+                            and self.control_plane_taint == IntegrityLevel.TRUSTED
+                        )
+                        if eff_lb.integrity > max_i and not has_valid_appr and not guard_eligible:
                             raise ACTPError("IFC_INTEGRITY_BLOCK", f"Pre-flight blocked {eff_lb.integrity.name} data into '{tool_name}.{kw.arg}' (max={max_i.name}).")
                     cur_pc = CapabilityLabel.combine(pc_stack, "pc")
                     if not cur_pc.allows_egress(spec.egress_principal):
@@ -2931,7 +3164,7 @@ class ACTPBroker:
                     bn = node.func.id
                     if bn == "cap":
                         h_val, h_lb, _ = _eval_node(node.args[0])
-                        h = str(h_val)
+                        h = self.resolve_handle(str(h_val))
                         e = self.heap.get_entry(h)
                         comb_cap_lb = CapabilityLabel.combine([h_lb, e.label], "cap")
                         if not comb_cap_lb.allows_egress(self.caller_principal):
@@ -3025,11 +3258,18 @@ class ACTPBroker:
                     # Phase B: Complete schema validation on full resolved_args
                     validate_object_against_schema(tool_name, resolved_args, spec.input_schema)
 
-                    # Phase C: Complete IFC check + single atomic approval consumption
+                    # Phase C: Complete IFC check + ValueGuard verification + single atomic approval consumption
                     needs_approval_reason: Optional[Tuple[str, str]] = None
                     rt_pc = CapabilityLabel.combine(rt_pc_stack, "rt_pc")
                     if not rt_pc.allows_egress(spec.egress_principal):
                         raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Runtime PC taint blocked '{tool_name}' (egress='{spec.egress_principal}').")
+
+                    # Evaluate broker-side Declarative Linear Value Guards (defense-in-depth on every call)
+                    guards_passed = False
+                    if spec.value_guards:
+                        self._evaluate_value_guards(spec, resolved_args)
+                        guards_passed = True
+
                     if spec.risk_level == RiskLevel.HIGH_SINK and rt_pc.integrity > IntegrityLevel.TRUSTED:
                         needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Runtime untrusted PC blocked high-risk sink '{tool_name}'.")
                     for arg_k, lb in arg_labels_map.items():
@@ -3039,7 +3279,15 @@ class ACTPBroker:
                         max_i = spec.param_max_integrity.get(
                             arg_k, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
                         )
-                        if eff_rt_lb.integrity > max_i:
+                        guard_authorized = (
+                            guards_passed
+                            and spec.risk_level == RiskLevel.HIGH_SINK
+                            and arg_k not in spec.param_max_integrity
+                            and eff_rt_lb.integrity == IntegrityLevel.ENDORSED
+                            and rt_pc.integrity == IntegrityLevel.TRUSTED
+                            and self.control_plane_taint == IntegrityLevel.TRUSTED
+                        )
+                        if eff_rt_lb.integrity > max_i and not guard_authorized:
                             needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Blocked {eff_rt_lb.integrity.name} arg into '{tool_name}.{arg_k}' without valid approval.")
 
                     if spec.risk_level == RiskLevel.HIGH_SINK and self.control_plane_taint >= IntegrityLevel.UNTRUSTED:
@@ -3183,19 +3431,42 @@ class ACTPBroker:
                 "error": f"Caller '{self.caller_principal}' not in authorized readers {sorted(final_entry.label.readers)}.",
             }
 
+        try:
+            reg_alias = self._bind_register_for_response(final_entry.handle)
+        except ACTPError as exc:
+            return {"ok": False, "stage": "runtime", "code": exc.code, "error": exc.message}
+
         if final_entry.label.integrity >= IntegrityLevel.UNTRUSTED:
             if allow_raw_untrusted_return:
                 self.control_plane_taint = IntegrityLevel.UNTRUSTED
                 self.taint_audit.append(f"{final_entry.handle} ({final_entry.source})")
                 toks = estimate_tokens(final_val)
-                return {
+                out_raw: Dict[str, Any] = {
                     "ok": True, "cap": final_entry.handle, "mode": "raw_tainted_return",
                     "control_plane_taint": self.control_plane_taint.name,
                     "val": final_val if toks <= self.inline_cap_tokens else str(final_val)[:500],
                 }
-            return {"ok": True, "mode": "ref", "fp": self.heap.fingerprint(final_entry)}
+                if reg_alias is not None:
+                    out_raw["reg"] = reg_alias
+                return out_raw
+            fp = self.heap.fingerprint(final_entry)
+            if reg_alias is not None:
+                fp["reg"] = reg_alias
+            out_ref_u: Dict[str, Any] = {"ok": True, "mode": "ref", "fp": fp}
+            if reg_alias is not None:
+                out_ref_u["reg"] = reg_alias
+            return out_ref_u
 
         toks = estimate_tokens(final_val)
         if toks <= self.inline_cap_tokens:
-            return {"ok": True, "cap": final_entry.handle, "val": final_val}
-        return {"ok": True, "mode": "ref", "fp": self.heap.fingerprint(final_entry)}
+            out_ok: Dict[str, Any] = {"ok": True, "cap": final_entry.handle, "val": final_val}
+            if reg_alias is not None:
+                out_ok["reg"] = reg_alias
+            return out_ok
+        fp_t = self.heap.fingerprint(final_entry)
+        if reg_alias is not None:
+            fp_t["reg"] = reg_alias
+        out_ref_t: Dict[str, Any] = {"ok": True, "mode": "ref", "fp": fp_t}
+        if reg_alias is not None:
+            out_ref_t["reg"] = reg_alias
+        return out_ref_t

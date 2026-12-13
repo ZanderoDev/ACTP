@@ -189,7 +189,8 @@ def run_core_16() -> Dict[str, Any]:
         assert broker.run("while True:\n    pass")["code"] == "TOTALITY_VIOLATION"
         assert broker.run("import os")["code"] == "TOTALITY_VIOLATION"
         assert broker.run("x = __import__(name='os')")["code"] == "COMPILE_ERROR"
-        assert broker.run('l = logs.query(env="prod"); return l | filter(regex(msg, "(a+)+$"))')["code"] == "UNSAFE_REGEX"
+        assert broker.run('l = logs.query(env="prod"); return l | filter(regex(msg, "(a{100}){100}"))')["code"] == "UNSAFE_REGEX"
+        assert broker.run(r'l = logs.query(env="prod"); return l | filter(regex(msg, "(shard|timeout)+")) | count()')["ok"] is True
         assert broker.run("\n".join(f"x{i} = {i}" for i in range(35)))["code"] == "BUDGET_EXCEEDED"
         passed += 1
 

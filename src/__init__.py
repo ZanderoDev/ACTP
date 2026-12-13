@@ -5,7 +5,7 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 try:
     __version__ = _pkg_version("actp")
 except PackageNotFoundError:
-    __version__ = "1.0.2"
+    __version__ = "1.1.0"
 
 from .actp_core import (
     ACTPBroker,
@@ -24,6 +24,7 @@ from .actp_core import (
     RiskLevel,
     SQLiteCASBackend,
     ToolSpec,
+    ValueGuard,
     estimate_bpe_approx,
     estimate_tokens,
     validate_safe_regex,
@@ -55,6 +56,7 @@ __all__ = [
     "RiskLevel",
     "SQLiteCASBackend",
     "ToolSpec",
+    "ValueGuard",
     "autogate_infer_policy",
     "canonicalize_text",
     "estimate_bpe_approx",

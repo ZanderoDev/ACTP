@@ -5,7 +5,7 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Reference Implementation (v1.0.2): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Reference Implementation (v1.1.0): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -66,7 +66,13 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v1.0.2` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
+
+### What's New in `v1.1.0` (`draft-mufid-actp-02`)
+- **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction (`REGISTER_LIMIT_EXCEEDED`) and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
+- **State-Budgeted Thompson NFA (`<= 512` states, `<= 1024` epsilon transitions)**: Replaces rigid syntactic regex bans with compile-time NFA state/epsilon budgets, pre-allocation bounded-repeat explosion protection (`(a{100}){100}` -> `UNSAFE_REGEX`), and visited-set epsilon-closure cycle safety (`(a*)+`), allowing practical patterns (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) in guaranteed `O(|P| * |T|)` linear time.
+- **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JCS arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval iff `control_plane_taint == TRUSTED` and all guards pass.
+
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 

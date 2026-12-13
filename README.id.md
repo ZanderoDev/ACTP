@@ -68,7 +68,13 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## ACTP Gateway vNext (`v1.0.2` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
+
+### Pembaruan di `v1.1.0` (`draft-mufid-actp-02`)
+- **Session Register Alias Monotonik (`$0..$255`)**: Alias append-only per sesi untuk handle `cap://<cid>.<tag>` (dikembalikan sebagai `"reg": "$N"` dan diselesaikan lewat `cap("$0")`) tanpa silent eviction (`REGISTER_LIMIT_EXCEEDED`) serta penolakan out-of-bounds (`CAP_FORGERY_DETECTED`).
+- **State-Budgeted Thompson NFA (`<= 512` state, `<= 1024` transisi epsilon)**: Mengganti larangan sintaks regex kaku dengan pagar anggaran state/epsilon NFA saat kompilasi, proteksi ledakan repetisi sebelum alokasi memori (`(a{100}){100}` -> `UNSAFE_REGEX`), dan pelacakan siklus epsilon-closure (`(a*)+`), sehingga pola praktis (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) berjalan dalam waktu linear `O(|P| * |T|)`.
+- **Declarative Linear Value Guards (`ValueGuard`)**: Predikat deterministik bebas-loop di sisi broker (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) atas argumen JCS (konstanta statis atau referensi `$ref` berstatus `TRUSTED`, disiplin tipe ketat menolak float/koersi via `GUARD_TYPE_MISMATCH`), yang mengizinkan input `ENDORSED` ke `HIGH_SINK` tanpa approval manual jika dan hanya jika `control_plane_taint == TRUSTED` dan seluruh guard lolos.
+
 
 Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
 
