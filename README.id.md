@@ -88,6 +88,14 @@ AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum men
 
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
+### Perilaku gateway pada kode di branch ini
+
+- Gateway mengikuti cursor MCP melalui HTTP dan stdio. Cursor berulang, lebih dari 100 halaman, atau lebih dari 10.000 tool menghentikan penemuan untuk sumber tersebut. HTTP menggunakan kembali protokol dan sesi hasil negosiasi. Proses gateway baru memeriksa endpoint lagi sebelum panggilan pertama.
+- Kedua mode gateway melaporkan `isError: true` dari upstream sebagai `UPSTREAM_TOOL_ERROR`. Filter `namespace` berlaku untuk katalog, pencarian, dan delta.
+- `actp sync --name` dan `skillforge generate --namespace` keluar dengan status 1 jika namespace tidak ditemukan. Kenaikan revisi saja tidak memicu persetujuan ulang untuk skill yang sama.
+- Pratinjau installer membuat token. Dengan `--apply`, VS Code dan Claude menggabungkan entri ACTP ke JSON valid dan mempertahankan pengaturan lain. Gunakan `--output` terpisah untuk JSON dengan komentar atau YAML/TOML khusus. Hermes dan Codex dapat memperbarui konfigurasi hasil generator yang cocok. Jika penulisan gagal, installer mencabut token yang baru dibuat.
+
+
 ### Fitur protokol
 SkillForge menghilangkan deskripsi eksternal dari `SKILL.md`. Periksa diff sebelum menyetujui perubahan. Untuk HTTP(S), gunakan URL akhir. Gateway mengabaikan proxy lingkungan dan menolak redirect serta alamat nonpublik, kecuali loopback eksplisit (`localhost`, `127.0.0.1`, `::1`).
 

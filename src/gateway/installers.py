@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -78,6 +80,20 @@ def generate_client_config(
     return str(Path.cwd() / ".vscode" / "mcp.json"), json.dumps(obj, indent=2) + "\n"
 
 
+def _write_config(target: Path, content: str) -> None:
+    # A sibling temporary file keeps the replacement on the same filesystem.
+    tmp = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with tmp:
+            tmp.write(content.encode("utf-8"))
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, target)
+    except Exception:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
+
+
 def install_client(
     client: str,
     token_manager: TokenManager,
@@ -92,13 +108,7 @@ def install_client(
     c = client.lower().strip()
     pid = principal_id or f"harness_{c}"
     scopes = ["mcp:native"] if mode == "native" else ["mcp:compat"]
-    token_id, raw_token = token_manager.create_token(harness_name=c, principal_id=pid, scopes=scopes)
-    default_path, content = generate_client_config(
-        c,
-        gateway_url=gateway_url,
-        mode=mode,
-        bearer_token=raw_token,
-    )
+    default_path, template = generate_client_config(c, gateway_url=gateway_url, mode=mode, bearer_token="")
     if output_path is not None:
         raw_out = Path(output_path)
         if ".." in raw_out.parts:
@@ -112,22 +122,40 @@ def install_client(
         target = resolved
     else:
         target = Path(default_path)
-    written = False
-    preview = content
+    existing = {}
+    section = "servers" if c == "vscode" else "mcpServers"
     if apply:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-        if os.name == "posix":
-            os.chmod(target, 0o600)
-        written = True
-        masked = f"{raw_token[:8]}...{raw_token[-4:]}"
-        preview = content.replace(raw_token, masked)
+        if target.exists():
+            text = target.read_text(encoding="utf-8")
+            if text.strip() and c not in ("vscode", "claude"):
+                # Only refresh standalone snippets previously generated for this endpoint.
+                if re.sub(r"Bearer actp_gw_[A-Za-z0-9_-]+", "Bearer ", text, count=1) != template:
+                    raise ValueError("Use a new --output path to preserve existing YAML or TOML.")
+            elif text.strip():
+                existing = json.loads(text)
+                if not isinstance(existing, dict) or not isinstance(existing.get(section, {}), dict):
+                    raise ValueError(f"Expected a JSON object with a {section} mapping.")
+
+    token_id, raw_token = token_manager.create_token(harness_name=c, principal_id=pid, scopes=scopes)
+    try:
+        _, content = generate_client_config(c, gateway_url=gateway_url, mode=mode, bearer_token=raw_token)
+        preview = content
+        if apply:
+            if existing:
+                existing.setdefault(section, {})["actp"] = json.loads(content)[section]["actp"]
+                content = json.dumps(existing, indent=2, ensure_ascii=False) + "\n"
+            _write_config(target, content)
+            preview = preview.replace(raw_token, f"{raw_token[:8]}...{raw_token[-4:]}")
+    except Exception:
+        token_manager.revoke_token(token_id)
+        raise
     return {
         "client": c,
         "principal_id": pid,
         "token_id": token_id,
         "mode": mode,
         "target_path": str(target),
-        "written": written,
+        "written": apply,
         "config_preview": preview,
     }

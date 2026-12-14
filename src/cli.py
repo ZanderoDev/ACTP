@@ -361,7 +361,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         reg = GatewayRegistry(home_dir)
         try:
             pol = load_policies(home_dir)
-            res = UpstreamBinder(reg, pol).sync(name=args.name)
+            try:
+                res = UpstreamBinder(reg, pol).sync(name=args.name)
+            except (OSError, ValueError, RuntimeError, ACTPError) as exc:
+                _print_json({"ok": False, "code": "SYNC_FAILED", "error": str(exc)}, no_color=no_color)
+                return 1
+            if args.name and not res:
+                _print_json({"ok": False, "code": "NAMESPACE_NOT_FOUND"}, no_color=no_color)
+                return 1
             _print_json({"revision": reg.current_revision(), "synced": res}, no_color=no_color)
             return 0
         finally:
@@ -449,6 +456,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             reg = GatewayRegistry(home_dir)
             try:
                 res = sync_skills(reg, Path(args.output), namespace=args.namespace, auto_approve=args.yes)
+                if args.namespace and not res:
+                    _print_json({"ok": False, "code": "NAMESPACE_NOT_FOUND"}, no_color=no_color)
+                    return 1
                 _print_json({"skills": res}, no_color=no_color)
                 return 0
             finally:

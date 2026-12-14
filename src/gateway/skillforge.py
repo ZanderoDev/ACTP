@@ -138,6 +138,11 @@ def sync_skills(
         skill_file = skill_dir / "SKILL.md"
 
         existing_text = skill_file.read_text(encoding="utf-8") if skill_file.exists() else None
+        previous = registry.get_skill_state(ns)
+        if previous and existing_text is not None:
+            # Compare with the revision already approved for these exact contents.
+            if existing_text == generate_namespace_skill(ns, tools, previous["last_synced_rev"]):
+                content = existing_text
         if existing_text == content:
             results.append(
                 {

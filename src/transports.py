@@ -95,6 +95,28 @@ class DirectVaultedDriver:
         )
 
 
+def collect_tool_pages(fetch: Callable[[Dict[str, Any]], Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Collect a complete catalog or fail before updating the registry."""
+    tools = []
+    seen = set()
+    params: Dict[str, Any] = {}
+    for _ in range(100):
+        page = fetch(params)
+        if not isinstance(page, dict) or not isinstance(page.get("tools"), list):
+            raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Expected a tools array.")
+        tools.extend(page["tools"])
+        if len(tools) > 10000:
+            raise ACTPError("BUDGET_EXCEEDED", "Discovery exceeded 10000 tools.")
+        cursor = page.get("nextCursor")
+        if cursor is None:
+            return tools
+        if not isinstance(cursor, str) or not cursor or cursor in seen:
+            raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid or repeated tools/list cursor.")
+        seen.add(cursor)
+        params = {"cursor": cursor}
+    raise ACTPError("BUDGET_EXCEEDED", "Discovery exceeded 100 pages.")
+
+
 class MCPStdioAdapter:
     """MCP JSON-RPC 2.0 over stdio adapter with SHA-256 rug-pull pinning, fail-closed UNTRUSTED default, & RPC timeout."""
 
@@ -118,7 +140,7 @@ class MCPStdioAdapter:
         self._pinned: Dict[str, str] = {}
         self._discovery_locked = False
 
-    def start(self) -> Dict[str, Any]:
+    def start(self, protocol_version: str = "2025-03-26") -> Dict[str, Any]:
         with self._io_lock:
             if self._proc is not None:
                 self.close()
@@ -128,7 +150,7 @@ class MCPStdioAdapter:
             )
             try:
                 res = self._rpc("initialize", {
-                    "protocolVersion": "2025-03-26", "capabilities": {},
+                    "protocolVersion": protocol_version, "capabilities": {},
                     "clientInfo": {"name": "actp-bridge", "version": "1.0.0"},
                 })
                 self._notify("notifications/initialized", {})
@@ -174,7 +196,7 @@ class MCPStdioAdapter:
             to_read = min(65536, (self.max_response_bytes + 1) - len(self._read_buf))
             chunk = os.read(fd, max(1, to_read))
             if not chunk:
-                raise RuntimeError("MCP stdio closed unexpectedly.")
+                raise ConnectionError("MCP stdio closed unexpectedly.")
             self._read_buf.extend(chunk)
 
     def _rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -213,11 +235,8 @@ class MCPStdioAdapter:
             self._proc.stdin.flush()
 
     def discover_tools(self, use_autogate: bool = True, allow_new_tools: bool = False, default_risk: RiskLevel = RiskLevel.HIGH_SINK) -> List[ToolSpec]:
-        res = self._rpc("tools/list", {})
+        raw_tools = collect_tool_pages(lambda params: self._rpc("tools/list", params))
         specs: List[ToolSpec] = []
-        raw_tools = res.get("tools", [])
-        if not isinstance(raw_tools, list):
-            raise RuntimeError("Invalid MCP tools/list response: 'tools' must be a list.")
         for t in raw_tools:
             if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"].strip():
                 raise RuntimeError("Invalid MCP tool descriptor: missing valid string 'name'.")
@@ -408,11 +427,8 @@ class MCPStatelessHTTPAdapter:
         return payload.get("result", {})
 
     def discover_tools(self, use_autogate: bool = True, allow_new_tools: bool = False, default_risk: RiskLevel = RiskLevel.HIGH_SINK) -> List[ToolSpec]:
-        res = self._rpc("tools/list", {})
+        raw_tools = collect_tool_pages(lambda params: self._rpc("tools/list", params))
         specs: List[ToolSpec] = []
-        raw_tools = res.get("tools", [])
-        if not isinstance(raw_tools, list):
-            raise RuntimeError("Invalid stateless MCP tools/list response: 'tools' must be a list.")
         for t in raw_tools:
             if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"].strip():
                 raise RuntimeError("Invalid stateless MCP tool descriptor: missing valid string 'name'.")

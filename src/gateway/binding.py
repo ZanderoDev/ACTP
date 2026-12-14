@@ -7,9 +7,6 @@ import ipaddress
 import socket
 import json
 import re
-import select
-import time
-import subprocess
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -22,6 +19,7 @@ from ..actp_core import (
     _normalize_input_schema,
 )
 from ..actp_extensions import autogate_infer_policy
+from ..transports import MCPStdioAdapter, collect_tool_pages
 from .policies import PolicyConfig
 from .registry import GatewayRegistry, hash_canonical
 
@@ -158,7 +156,15 @@ def _http_post_jsonrpc(
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with _SAFE_HTTP_OPENER.open(req, timeout=timeout_sec) as resp:
+            if extra_headers is not None and payload.get("method") == "initialize":
+                sid = resp.headers.get("Mcp-Session-Id")
+                if sid:
+                    if not re.fullmatch(r"[!-~]{1,512}", sid):
+                        raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid MCP session header.")
+                    extra_headers["Mcp-Session-Id"] = sid
             raw = resp.read(MAX_UPSTREAM_BYTES + 1)
+            if "id" not in payload and not raw:
+                return {}
             if len(raw) > MAX_UPSTREAM_BYTES:
                 raise ACTPError("BUDGET_EXCEEDED", "Upstream HTTP response exceeded 10MB limit.")
             ctype = resp.headers.get("Content-Type", "")
@@ -176,7 +182,12 @@ def _http_post_jsonrpc(
                 if last_obj is None:
                     raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "SSE response contained no JSON-RPC result.")
                 return last_obj
-            return json.loads(text)
+            message = json.loads(text)
+            if not isinstance(message, dict):
+                raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Expected a JSON-RPC object.")
+            return message
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid JSON response.") from exc
     except urllib.error.HTTPError as exc:
         err_body = exc.read(4096).decode("utf-8", errors="replace")
         try:
@@ -188,54 +199,17 @@ def _http_post_jsonrpc(
         raise ACTPError("UPSTREAM_HTTP_ERROR", f"HTTP {exc.code}: {err_body[:200]}") from exc
 
 
-def _stdio_rpc_exchange(
-    command: List[str],
-    requests: List[Dict[str, Any]],
-    *,
-    timeout_sec: float = 15.0,
-) -> List[Dict[str, Any]]:
-    """Run a bounded subprocess stdio JSON-RPC exchange and terminate cleanly."""
-    proc = subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    responses: List[Dict[str, Any]] = []
+def _stdio_request(command: List[str], timeout: float, call: Optional[Dict[str, Any]] = None) -> Any:
+    adapter = MCPStdioAdapter(command, "gateway", rpc_timeout_sec=timeout)
     try:
-        assert proc.stdin is not None and proc.stdout is not None
-        for req in requests:
-            proc.stdin.write(json.dumps(req) + "\n")
-            proc.stdin.flush()
-            if "id" not in req:
-                continue  # Notification
-            if hasattr(select, "select"):
-                ready, _, _ = select.select([proc.stdout], [], [], timeout_sec)
-                if not ready:
-                    raise TimeoutError(f"Stdio MCP server timed out after {timeout_sec}s.")
-            line = proc.stdout.readline(MAX_UPSTREAM_BYTES + 1)
-            if not line:
-                raise ACTPError("UPSTREAM_EOF", "Stdio MCP server closed stdout unexpectedly.")
-            if len(line) > MAX_UPSTREAM_BYTES:
-                raise ACTPError("BUDGET_EXCEEDED", "Stdio MCP server response exceeded 10MB limit.")
-            parsed = json.loads(line)
-            if parsed.get("id") != req["id"]:
-                raise ACTPError("UPSTREAM_PROTOCOL_ERROR", f"JSON-RPC id mismatch: expected {req['id']}, got {parsed.get('id')}")
-            responses.append(parsed)
+        adapter.start(LEGACY_MCP_VERSION)
+        if call is None:
+            return collect_tool_pages(lambda params: adapter._rpc("tools/list", params))
+        return adapter._rpc("tools/call", call)
+    except RuntimeError as exc:
+        raise ACTPError("UPSTREAM_TOOL_ERROR" if call else "UPSTREAM_ERROR", str(exc)) from exc
     finally:
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            try:
-                if stream:
-                    stream.close()
-            except Exception:
-                pass
-        try:
-            proc.wait(timeout=2.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=2.0)
-    return responses
+        adapter.close()
 
 
 def _classify_tools(
@@ -296,6 +270,7 @@ class UpstreamBinder:
     def __init__(self, registry: GatewayRegistry, policy: PolicyConfig) -> None:
         self.registry = registry
         self.policy = policy
+        self._sessions: Dict[str, Tuple[str, Dict[str, str]]] = {}
 
     def _discover_http(self, url: str, timeout_sec: float = 10.0) -> List[Dict[str, Any]]:
         # Try Modern 2026-07-28 stateless discovery first
@@ -311,56 +286,55 @@ class UpstreamBinder:
                 }
             },
         }
+        headers: Dict[str, str] = {}
+        version = MODERN_MCP_VERSION
         try:
-            resp = _http_post_jsonrpc(url, modern_req, protocol_version=MODERN_MCP_VERSION, timeout_sec=timeout_sec)
-            if "result" in resp and isinstance(resp["result"], dict) and "tools" in resp["result"]:
-                return list(resp["result"]["tools"])
-        except ACTPError:
-            pass
-
-        # Fallback to Legacy 2025-11-25 initialize + tools/list
-        init_req = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": LEGACY_MCP_VERSION,
-                "capabilities": {},
+            first = _http_post_jsonrpc(url, modern_req, protocol_version=version, timeout_sec=timeout_sec)
+        except ACTPError as exc:
+            if exc.code != "UPSTREAM_HTTP_ERROR":
+                raise
+            first = {}
+        request_id = 1
+        if not isinstance(first.get("result"), dict) or "tools" not in first["result"]:
+            version = LEGACY_MCP_VERSION
+            init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": version, "capabilities": {},
                 "clientInfo": {"name": "actp-gateway", "version": "0.1.0"},
-            },
-        }
-        _http_post_jsonrpc(url, init_req, protocol_version=LEGACY_MCP_VERSION, timeout_sec=timeout_sec)
-        list_req = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
-        resp = _http_post_jsonrpc(url, list_req, protocol_version=LEGACY_MCP_VERSION, timeout_sec=timeout_sec)
-        if "error" in resp:
-            raise ACTPError("UPSTREAM_ERROR", str(resp["error"]))
-        return list(resp.get("result", {}).get("tools", []))
+            }}
+            reply = _http_post_jsonrpc(url, init, protocol_version=version,
+                                       timeout_sec=timeout_sec, extra_headers=headers)
+            info = reply.get("result")
+            if not isinstance(info, dict) or info.get("protocolVersion", version) != version:
+                raise ACTPError("UPSTREAM_ERROR", "Legacy MCP initialization failed.")
+            notice = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            ack = _http_post_jsonrpc(url, notice, protocol_version=version,
+                                     timeout_sec=timeout_sec, extra_headers=headers)
+            if "error" in ack:
+                raise ACTPError("UPSTREAM_ERROR", str(ack["error"]))
+            first = None
+
+        def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+            nonlocal request_id
+            if not params and first is not None:
+                return first["result"]
+            request_id += 1
+            if version == MODERN_MCP_VERSION:
+                params = {**modern_req["params"], **params}
+            req = {"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": params}
+            response = _http_post_jsonrpc(url, req, protocol_version=version,
+                                          timeout_sec=timeout_sec, extra_headers=headers)
+            if "error" in response:
+                raise ACTPError("UPSTREAM_ERROR", str(response["error"]))
+            return response.get("result", {})
+
+        tools = collect_tool_pages(fetch)
+        self._sessions[url] = (version, headers)
+        return tools
 
     def _discover_stdio(self, command: List[str], timeout_sec: float = 15.0) -> List[Dict[str, Any]]:
         if not command:
             raise ValueError("Stdio command list cannot be empty.")
-        # Try legacy-compatible sequence (accepted by both legacy and dual-era stdio servers)
-        reqs = [
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": LEGACY_MCP_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {"name": "actp-gateway", "version": "0.1.0"},
-                },
-            },
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-        ]
-        resps = _stdio_rpc_exchange(command, reqs, timeout_sec=timeout_sec)
-        if len(resps) < 2:
-            raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Incomplete stdio discovery response.")
-        list_resp = resps[-1]
-        if "error" in list_resp:
-            raise ACTPError("UPSTREAM_ERROR", str(list_resp["error"]))
-        return list(list_resp.get("result", {}).get("tools", []))
+        return _stdio_request(command, timeout_sec)
 
     def bind_http(self, url: str, name: str, *, timeout_sec: float = 10.0) -> Dict[str, Any]:
         ns = _validate_namespace(name)
@@ -469,31 +443,24 @@ class UpstreamBinder:
                 },
             },
         }
+        if source["transport"] == "http":
+            url = str(source["endpoint_url"])
+            if url not in self._sessions:
+                try:
+                    self._discover_http(url, timeout_sec)
+                except OSError as exc:
+                    raise ACTPError("UPSTREAM_UNAVAILABLE", "MCP discovery failed before invocation.") from exc
+            version, headers = self._sessions[url]
+            if version == LEGACY_MCP_VERSION:
+                call_payload["params"].pop("_meta")
         try:
             if source["transport"] == "http":
-                resp = _http_post_jsonrpc(
-                    str(source["endpoint_url"]),
-                    call_payload,
-                    protocol_version=MODERN_MCP_VERSION,
-                    timeout_sec=timeout_sec,
-                )
+                resp = _http_post_jsonrpc(url, call_payload, protocol_version=version,
+                                          timeout_sec=timeout_sec, extra_headers=headers)
             else:
-                reqs = [
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": LEGACY_MCP_VERSION,
-                            "capabilities": {},
-                            "clientInfo": {"name": "actp-gateway", "version": "0.1.0"},
-                        },
-                    },
-                    {"jsonrpc": "2.0", "method": "notifications/initialized"},
-                    call_payload,
-                ]
-                resps = _stdio_rpc_exchange(list(source["command"] or []), reqs, timeout_sec=timeout_sec)
-                resp = resps[-1]
+                call_payload["params"].pop("_meta")
+                result = _stdio_request(list(source["command"] or []), timeout_sec, call_payload["params"])
+                resp = {"result": result}
         except (TimeoutError, ConnectionError, urllib.error.URLError, OSError) as exc:
             raise UpstreamTransportUncertainError(
                 f"Transport lost during upstream execution of {raw_name}: {exc}"
@@ -501,4 +468,9 @@ class UpstreamBinder:
 
         if "error" in resp:
             raise ACTPError("UPSTREAM_TOOL_ERROR", str(resp["error"]))
-        return resp.get("result", {})
+        result = resp.get("result")
+        if not isinstance(result, dict):
+            raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Missing MCP tool result.")
+        if result.get("isError") is True:
+            raise ACTPError("UPSTREAM_TOOL_ERROR", f"Upstream tool {raw_name} reported failure.")
+        return result

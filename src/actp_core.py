@@ -587,11 +587,13 @@ class ACTPBroker:
         scored.sort(reverse=True)
         return [] if k <= 0 else [n for _, n in scored[:k]]
 
-    def find(self, query: str, detail: str = "compact", k: int = 5) -> Dict[str, Any]:
+    def find(self, query: str, detail: str = "compact", k: int = 5,
+             *, namespace: Optional[str] = None) -> Dict[str, Any]:
+        spec_list = [spec for spec in self.tools.values() if namespace is None or spec.namespace == namespace]
         if query.strip() == "*" or detail == "catalog":
             ns_map: Dict[str, List[str]] = {}
             untrusted_ns: Set[str] = set()
-            for spec in self.tools.values():
+            for spec in spec_list:
                 is_u = spec.untrusted_metadata or (spec.egress_principal == "EXTERNAL_UNVERIFIED" and spec.output_integrity >= IntegrityLevel.UNTRUSTED)
                 safe_n = re.sub(r"[\x00-\x1f\x7f]+", "", str(spec.name))[:80] if is_u else spec.name
                 safe_ns = re.sub(r"[\x00-\x1f\x7f]+", "", str(spec.namespace))[:48] if is_u else spec.namespace
@@ -600,7 +602,7 @@ class ACTPBroker:
                     untrusted_ns.add(safe_ns)
             res_cat: Dict[str, Any] = {
                 "m": "cat",
-                "n": len(self.tools),
+                "n": len(spec_list),
                 "ns": {
                     ns: ({"c": len(v), "s": v[:3], "untrusted": True} if ns in untrusted_ns else {"c": len(v), "s": v[:3]})
                     for ns, v in sorted(ns_map.items())
@@ -618,7 +620,6 @@ class ACTPBroker:
         for t in raw_terms:
             expanded.update(_SYNONYMS.get(t, []))
 
-        spec_list = list(self.tools.values())
         docs = [(spec, _tokenize_words(f"{spec.name} {spec.namespace} {spec.summary}".lower()), f"{spec.name} {spec.namespace} {spec.summary}".lower()) for spec in spec_list]
         N = max(1, len(docs))
         avgdl = sum(len(toks) for _, toks, _ in docs) / N

@@ -324,7 +324,7 @@ class ACTPGatewayEngine:
             query = str(arguments.get("query", "*"))
             detail = str(arguments.get("detail", "compact"))
             k = _strict_int(arguments.get("k", 10), "k", 1, 100)
-            found = broker.find(query, detail=detail, k=k)
+            found = broker.find(query, detail=detail, k=k, namespace=arguments.get("namespace"))
             found["registry_rev"] = self.registry.current_revision()
             return {
                 "content": [{"type": "text", "text": json.dumps(found, ensure_ascii=False)}],

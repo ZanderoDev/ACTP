@@ -80,6 +80,14 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
+### Gateway behavior in this checkout
+
+- Discovery follows MCP cursors across HTTP and stdio. Repeated cursors, more than 100 pages or more than 10,000 tools abort discovery for that source. HTTP calls reuse the negotiated protocol and session. A new gateway process discovers the endpoint again before its first call.
+- Both gateway modes report upstream `isError: true` as `UPSTREAM_TOOL_ERROR`. The `namespace` filter applies to catalog, search and delta results.
+- `actp sync --name` and `skillforge generate --namespace` exit with status 1 for an unknown namespace. A revision bump alone no longer triggers approval for an unchanged skill.
+- Installer previews mint a token. With `--apply`, VS Code and Claude merge the ACTP entry into valid JSON and preserve unrelated settings. Use a separate `--output` for JSON with comments or custom YAML/TOML. Hermes and Codex can refresh matching generated snippets. If writing fails, the installer revokes the newly issued token.
+
+
 ### Protocol features
 SkillForge omits upstream descriptions from `SKILL.md`. Review the diff before approval. Bind the final HTTP(S) URL directly. The gateway ignores environment proxies and rejects redirects and nonpublic destinations except explicit loopback (`localhost`, `127.0.0.1`, `::1`).
 
