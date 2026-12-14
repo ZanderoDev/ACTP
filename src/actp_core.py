@@ -85,10 +85,9 @@ def _total_sort_key(v: Any) -> Tuple[int, Any]:
     if isinstance(v, bool):
         return (0, int(v))
     if isinstance(v, (int, float)):
-        fv = float(v)
-        if math.isnan(fv):
+        if isinstance(v, float) and math.isnan(v):
             return (3, "nan")
-        return (1, fv)
+        return (1, v)
     if isinstance(v, str):
         return (2, v)
     return (3, json.dumps(v, sort_keys=True, default=str))
