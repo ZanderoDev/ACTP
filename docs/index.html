@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Algebraic Capability Transport Protocol (ACTP) - Specification, IETF Draft &amp; Research</title>
-  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp-02), Dual-Lattice IFC security audit (155/155 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.2.0.">
-  <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp-02, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
+  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp), Dual-Lattice IFC security audit (155/155 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.2.1.">
+  <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
   <meta name="author" content="M. Ilham Mufid">
   <link rel="canonical" href="https://zanderodev.github.io/ACTP/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.0">
-  <meta property="og:description" content="Sandbox-free LLM agent tool execution with ACTP-IR, Dual-Lattice Information Flow Control, and Dual-Era MCP Gateway. IETF Internet-Draft draft-mufid-actp-02.">
+  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.1">
+  <meta property="og:description" content="Sandbox-free LLM agent tool execution with ACTP-IR, Dual-Lattice Information Flow Control, and Dual-Era MCP Gateway. Read the ACTP Internet-Draft on the IETF Datatracker.">
   <meta property="og:url" content="https://zanderodev.github.io/ACTP/">
   <meta property="og:image" content="https://zanderodev.github.io/ACTP/assets/actp_architecture.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.0">
-  <meta name="twitter:description" content="IETF draft-mufid-actp-02 specification, 155/155 red-team security audit, and ACTP vs MCP token benchmarks.">
+  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.1">
+  <meta name="twitter:description" content="ACTP Internet-Draft, 155/155 red-team security audit, and ACTP vs MCP token benchmarks.">
   <link rel="stylesheet" href="./styles.css">
   <script type="application/ld+json">
   {
@@ -24,18 +24,17 @@
       {
         "@type": "TechArticle",
         "headline": "Algebraic Capability Transport Protocol (ACTP) Specification and Research",
-        "alternativeHeadline": "draft-mufid-actp-02",
+        "alternativeHeadline": "draft-mufid-actp",
         "author": {
           "@type": "Person",
           "name": "M. Ilham Mufid",
           "url": "https://github.com/ZanderoDev"
         },
         "datePublished": "2026-12-10",
-        "dateModified": "2026-12-12",
+        "dateModified": "2026-12-14",
         "url": "https://zanderodev.github.io/ACTP/",
         "sameAs": [
           "https://datatracker.ietf.org/doc/draft-mufid-actp/",
-          "https://www.ietf.org/archive/id/draft-mufid-actp-02.html",
           "https://github.com/ZanderoDev/ACTP",
           "https://github.com/ZanderoDev/ACTP-RS",
           "https://pypi.org/project/actp/"
@@ -50,7 +49,7 @@
       {
         "@type": "SoftwareSourceCode",
         "name": "ACTP",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "codeRepository": "https://github.com/ZanderoDev/ACTP",
         "programmingLanguage": ["Python", "Rust"],
@@ -71,7 +70,7 @@
     <div class="container nav-bar">
       <a class="brand" href="#top">
         <span>ACTP</span>
-        <span class="brand-version">v1.2.0</span>
+        <span class="brand-version">v1.2.1</span>
       </a>
       <button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <nav aria-label="Primary navigation">
@@ -96,7 +95,7 @@
           <p class="lead">An AI agent writes a plan. ACTP checks permissions, runs the tools and returns only the data the caller can read.</p>
           <div class="action-row">
             <a class="btn btn-primary" href="#quickstart">Get started <span>↓</span></a>
-            <a class="btn btn-secondary" href="https://datatracker.ietf.org/doc/draft-mufid-actp/02/">IETF draft 02 ↗</a>
+            <a class="btn btn-secondary" href="https://datatracker.ietf.org/doc/draft-mufid-actp/">IETF Internet-Draft ↗</a>
           </div>
         </div>
         <figure class="plate">
@@ -106,7 +105,7 @@
       </div>
       <div class="container">
         <div class="install">
-          <div><code id="install-line">pip install actp==1.2.0</code>
+          <div><code id="install-line">pip install actp</code>
             <button type="button" class="copy-btn" data-copy-target="install-line">Copy</button>
           </div>
           <a href="https://pypi.org/project/actp/">PyPI ↗</a>
@@ -120,7 +119,7 @@
       <div class="container">
         <h2>Protocol specification</h2>
         <p class="section-intro">
-          ACTP sits between an LLM harness and upstream MCP or local tools. Every plan is verified statically before execution, bound to per-session HMAC capability handles, and checked against confidentiality and integrity lattices.
+          The <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/">ACTP Internet-Draft</a> describes how a broker connects an agent to local tools and MCP servers. Every plan is verified statically before execution, bound to per-session HMAC capability handles, and checked against confidentiality and integrity lattices.
         </p>
 
         <div class="tablist" role="tablist" aria-label="ACTP core components">
@@ -258,8 +257,8 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
         </div>
 
         <figure class="figure-box">
-          <img src="./assets/actp_benchmark_analysis.png" alt="ACTP vs MCP benchmark analysis chart comparing effective token cost and turn counts across workloads." width="1200" height="675" loading="lazy">
-          <figcaption>Figure 3. Effective token cost and turn comparison across MCP-Naive, MCP-Stateless+Cache, Tool-Search, and ACTP.</figcaption>
+          <img src="./assets/actp_benchmark_analysis.png" alt="Standard MCP and ACTP token use, turns and elapsed time for two recorded tasks." width="1200" height="675" loading="lazy">
+          <figcaption>Figure 3. Two tasks measured with standard MCP and ACTP. <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json">View the inputs and measurements</a>.</figcaption>
         </figure>
       </div>
     </section>
@@ -268,7 +267,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
       <div class="container">
         <h2>Security test results</h2>
         <p class="section-intro">
-          The project’s <a href="https://github.com/ZanderoDev/ACTP/blob/2693c6d/results/security_audit_results.json">test report</a> records 155 of 155 probes blocked. ACTP is a research prototype and has not undergone an independent production security audit.
+          The project’s <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json">test report</a> records 155 of 155 probes blocked. ACTP is a research prototype and has not undergone an independent production security audit.
         </p>
 
         <div class="controls-row">
@@ -310,7 +309,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
             <tr><td>Pentest v010a15 Probes</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
             <tr><td>Pentest v010a16 Probes</td><td class="num">2 / 2</td><td><span class="status-pass">BLOCKED</span></td></tr>
             <tr><td>Pentest v010a17 Probes</td><td class="num">19 / 19</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>v1.1.0 ValueGuard &amp; Register Probes</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
+            <tr><td>ValueGuard &amp; Register Probes</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
             </tbody>
           </table>
         </div>
@@ -354,10 +353,10 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
         <div class="two-col">
           <div class="code-wrap">
             <div class="code-head">
-              <span>Python (ACTP v1.2.0)</span>
+              <span>Python (ACTP v1.2.1)</span>
               <button class="copy-btn" type="button" data-copy-target="code-py">Copy</button>
             </div>
-            <pre><code id="code-py">pip install actp==1.2.0
+            <pre><code id="code-py">pip install actp
 actp doctor
 actp run 't = logs.query(); return t | filter(level == "ERROR") | count()'</code></pre>
           </div>
@@ -379,7 +378,7 @@ cargo run --release --bin actp-cli -- doctor</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-row">
-      <div>Algebraic Capability Transport Protocol (ACTP) v1.2.0 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
+      <div>Algebraic Capability Transport Protocol (ACTP) v1.2.1 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
       <div class="footer-links">
         <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/" rel="noopener">IETF Datatracker</a>
         <a href="https://pypi.org/project/actp/" rel="noopener">PyPI</a>

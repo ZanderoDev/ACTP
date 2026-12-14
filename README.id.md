@@ -4,8 +4,10 @@
 
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
+**Spesifikasi & Standar:** [IETF Internet-Draft](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [Portal Spesifikasi ACTP](https://zanderodev.github.io/ACTP/) | Panduan Harness: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
+
 <p align="center">
-  <strong>Implementasi Referensi (v1.2.1): Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Implementasi Referensi: Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -16,16 +18,16 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/Python-SDK-3776AB?logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
   <img src="https://img.shields.io/badge/Security%20Probes-155%2F155%20BLOCKED-2EA043" alt="Security 155/155" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
-  <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
+  <img src="https://img.shields.io/badge/License-Apache-blue" alt="Apache License" />
 </p>
 
 **ACTP** (*Algebraic Capability Transport Protocol*) adalah prototipe riset lapisan *broker* transport antara LLM agen dan *tools*. ACTP menyatukan bahasa pipa *total-functional* (`ACTP-IR`) dengan `branch()` ber-PC-taint, bus memori *content-addressed* bertanda tangan HMAC 128-bit (`cap://`) dengan pemulihan `SQLite` lintas *restart*, kontrol aliran informasi *Dual-Lattice* yang ditegakkan hingga batas output akhir (`caller_principal`), serta adaptor transport MCP/vault *fail-closed*.
 
-Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run_all.py` (inti `src/actp_core.py` memakai Python 3.10+ *stdlib*; `run_all.py` memerlukan `numpy` untuk benchmark *discovery*/ekstensi - lihat `requirements.txt`).
+Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run_all.py` (inti `src/actp_core.py` memakai Python *stdlib*; `run_all.py` memerlukan `numpy` untuk benchmark *discovery*/ekstensi - lihat `requirements.txt`).
 
 ---
 
@@ -38,7 +40,7 @@ Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run
 
 Tonton ringkasan 60 detik arsitektur ACTP (Broker, `ACTP-IR`, Content-Addressed Memory Bus, Dual-Lattice IFC, dan Fail-Closed Adapters):
 
-https://github.com/ZanderoDev/ACTP/raw/main/assets/actp-explainer-1080p.mp4
+https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp-explainer-1080p.mp4
 
 *(Local file: [`assets/actp-explainer-1080p.mp4`](assets/actp-explainer-1080p.mp4))*
 
@@ -72,28 +74,27 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## Python SDK 1.2.1
+## Python SDK
 
-SDK Python menambahkan pemeriksaan tipe, batas kerja per rencana, dan penggabungan filter/count sebagai opsi. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.1/STABILITY.md)
+SDK Python menambahkan pemeriksaan tipe, batas kerja per rencana, dan penggabungan filter/count sebagai opsi. [Rincian](https://github.com/ZanderoDev/ACTP/blob/main/STABILITY.md)
 
 ```bash
-python -m pip install actp==1.2.1
+python -m pip install actp
 ```
 
-## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
-### Pembaruan di `v1.1.0` (`draft-mufid-actp-02`)
+### Fitur protokol
 - **Session Register Alias Monotonik (`$0..$255`)**: Alias append-only per sesi untuk handle `cap://<cid>.<tag>` (dikembalikan sebagai `"reg": "$N"` dan diselesaikan lewat `cap("$0")`) tanpa silent eviction (`REGISTER_LIMIT_EXCEEDED`) serta penolakan out-of-bounds (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` state, `<= 1024` transisi epsilon)**: Mengganti larangan sintaks regex kaku dengan pagar anggaran state/epsilon NFA saat kompilasi, proteksi ledakan repetisi sebelum alokasi memori (`(a{100}){100}` -> `UNSAFE_REGEX`), dan pelacakan siklus epsilon-closure (`(a*)+`), sehingga pola praktis (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) berjalan dalam waktu linear `O(|P| * |T|)`.
 - **Declarative Linear Value Guards (`ValueGuard`)**: Predikat deterministik bebas-loop di sisi broker (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) atas argumen JCS (konstanta statis atau referensi `$ref` berstatus `TRUSTED`, disiplin tipe ketat menolak float/koersi via `GUARD_TYPE_MISMATCH`), yang mengizinkan input `ENDORSED` ke `HIGH_SINK` tanpa approval manual jika dan hanya jika `control_plane_taint == TRUSTED` dan seluruh guard lolos.
 
 
-Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
+Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
 
 ```bash
 # 1. Cek keamanan & inisialisasi ~/.actp/ (dir 0700, master.key & policies.toml 0600)
 
-**Spesifikasi & Standar:** [IETF Internet-Draft (`draft-mufid-actp-02`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [Portal Spesifikasi ACTP](https://zanderodev.github.io/ACTP/) | Panduan Harness: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
 actp doctor
 
 # 2. Bind MCP server HTTP maupun Stdio (otomatis discovery, schema pinning SHA-256, klasifikasi risiko)
@@ -131,15 +132,15 @@ actp skillforge generate --output ./skills --yes    # setujui & simpan
 ## Arsitektur ACTP
 
 <p align="center">
-  <img src="assets/actp-architecture-v1.2.png" alt="ACTP 1.2.1 broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
+  <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/"><img src="assets/actp_architecture.png" alt="Arsitektur ACTP dari kompilasi rencana hingga pemeriksaan izin keluaran" width="100%" /></a>
 </p>
 
-Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py` (`v1.1.0` / `draft-mufid-actp-02`):
+Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py`:
 - **Kernel 2-Primitif Imutabel (`actp.find`, `actp.run`):** prefix tetap *append-only* untuk efisiensi *prompt cache*.
 - **`ACTP-IR` Total-Functional & State-Budgeted Thompson NFA:** whitelist AST via `ast.parse` (tanpa `eval()`/`exec()`), `branch()` dengan taint PC, kompilator Thompson NFA beranggaran state (`<= 512` state, `<= 1.024` transisi epsilon, kedalaman grup `<= 16`, pengecekan ledakan *bounded-repeat* sebelum alokasi, dan *visited-set epsilon-closure* untuk jaminan waktu linear $O(|P| \cdot |T|)$), `safe_template_render()`, dan timeout per-rencana/handler.
 - **Content-Addressed Bus & Session Register Monotonik (`CASHeap` + `SQLiteCASBackend`):** handle 128-bit CID + 128-bit HMAC (`cap://<32-cid>.<32-hmac>`) dipadukan dengan alias register sesi monotonik (`$0..$255`, dikembalikan sebagai `"reg": "$N"`, diselesaikan via `cap("$0")`, tanpa *eviction* diam-diam dengan `REGISTER_LIMIT_EXCEEDED`, menolak *leading-zero* `$00` sebagai `CAP_FORGERY_DETECTED`).
 - **Dual-Lattice IFC, `ValueGuard` Deklaratif, Idempotensi Atomik, & Saga:** menegakkan `readers` pada argumen tool, cabang PC implisit, dan output terminal (`caller_principal`); predikat `ValueGuard` bebas-loop (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) dengan proyeksi kolom tabel 1-level (`$0.field`) dan disiplin tipe ketat (`GUARD_TYPE_MISMATCH`, `GUARD_UNTRUSTED_REF`) yang mengotorisasi `ENDORSED -> HIGH_SINK` hanya jika `control_plane_taint == TRUSTED` dan `PC == TRUSTED`; kunci idempotensi atomik; registrasi Saga sebelum alokasi CAS.
-- **Adapter Transport Fail-Closed:** `DirectVaultedDriver` (`vault://` + pembersihan gema rahasia), `MCPStdioAdapter`, `MCPStatelessHTTPAdapter` (Dual-Era MCP `2026-07-28` + Legacy, *schema pinning* SHA-256), dan `ACTP-AutoGate`.
+- **Adapter Transport Fail-Closed:** `DirectVaultedDriver` (`vault://` + pembersihan gema rahasia), `MCPStdioAdapter`, `MCPStatelessHTTPAdapter` (Dual-Era MCP, *schema pinning* SHA-256), dan `ACTP-AutoGate`.
 
 ---
 
@@ -147,10 +148,10 @@ Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py` (`v1.1.0` / `dra
 
 | Evaluasi | Hasil Terukur (`results/`) | Ruang Lingkup / Catatan |
 |---|---|---|
-| **Uji Inti, Gateway vNext & Fitur v1.1.0** | **16/16** inti · **8/8** gateway · **4/4** v1.1.0 PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, `tests/test_v110_features.py` (0 warning) |
+| **Uji Inti, Gateway & Fitur** | **16/16** inti · **8/8** gateway · **4/4** fitur PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, [uji fitur](tests/) (0 warning) |
 | **Probe Keamanan Adversarial** | **155/155 BLOCKED (100,0%)** (`results/security_audit_results.json`) | Seluruh 155 vektor uji (22 kategori) (NFA DoS `(a{100}){100}` / `(a*)+`, pemalsuan register `$00`, bypass `ValueGuard`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
 | **Fuzzing & Konkurensi 20-Thread** | **100.020 ops · 0 gagal** (`1,13 dtk`) | Skrip reprodusibel `benchmarks/bench_fuzz_concurrency.py` (AST/NFA/CAS/register/ValueGuard + TOCTOU 20 *thread*) |
-| **Paritas Referensi Rust (`ACTP-RS v1.1.0`)** | **41/41 PASS** (`cargo test --release`, 0 warning) | 37 uji konformansi/keamanan/v1.1.0 + 4 uji gateway di [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
+| **Paritas Referensi Rust (`ACTP-RS`)** | **41/41 PASS** (`cargo test --release`, 0 warning) | 37 uji konformansi/keamanan + 4 uji gateway di [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
 | **Simulated Baselines - Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines - Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
 | **Simulated Baselines - Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
@@ -160,15 +161,15 @@ Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py` (`v1.1.0` / `dra
 
 > **Ruang Lingkup & Batasan:** ACTP adalah prototipe riset, bukan sistem *production-certified*. Evaluasi multi-model (seperti AgentDojo/BFCL), tokenizer `tiktoken` aktual, dukungan SSE penuh MCP HTTP, klaster CAS terdistribusi (Redis/S3), isolasi proses level OS untuk menghentikan paksa *thread handler* yang macet (`handler_timeout_sec` saat ini mengembalikan timeout lewat `ThreadPoolExecutor` tanpa membunuh *thread* latar belakang), dan isolasi *egress* level OS untuk *tool* MCP berskema netral merupakan pengembangan lanjutan.
 
-## Benchmark Live LLM: Standard MCP vs. ACTP (`gpt-6.2-astra`, 0 CFG)
+## Benchmark Live LLM: Standard MCP vs. ACTP
 
-![ACTP Benchmark Analysis](assets/actp_benchmark_analysis.png)
+![Penggunaan token, jumlah giliran, dan waktu ACTP dan MCP](assets/actp_benchmark_analysis.png)
 
 *(Data mentah: [`results/live_mcp_vs_actp_gpt62.json`](results/live_mcp_vs_actp_gpt62.json); skrip reproduksi: [`benchmarks/bench_live_mcp_vs_actp.py`](benchmarks/bench_live_mcp_vs_actp.py).)*
 
-Penggunaan token API asli dan latensi *end-to-end* yang diukur langsung melawan server resmi `mcp-server-time` (`stdio`, v2026.11.27) dan triage 500 baris log produksi (0 retry, 0 grammar-constrained decoding):
+Penggunaan token API asli dan latensi *end-to-end* yang diukur langsung melawan server resmi `mcp-server-time` (`stdio`) dan triage 500 baris log produksi (0 retry, 0 grammar-constrained decoding):
 
-| Beban Kerja Live (`gpt-6.2-astra`) | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | Keunggulan ACTP |
+| Beban Kerja Live | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | Keunggulan ACTP |
 |---|---|---|---|
 | **W1: Live `mcp-server-time` (5 RPC)** | `2.592 tok` (3 turn, `44,21 dtk`) | **`397 tok`** (1 turn, `19,90 dtk`, broker `14,64 ms`) | **6,53× lebih hemat (-84,7%)**, **2,22× lebih cepat** |
 | **W2: Triage 500 Baris Log (`ans = 36`)** | `2.146 tok` (2 turn, `22,76 dtk`) | **`153 tok`** (1 turn, `9,43 dtk`, broker `5,20 ms`) | **14,03× lebih hemat (-92,9%)**, **2,41× lebih cepat** |

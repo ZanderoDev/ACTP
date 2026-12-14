@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="810" viewBox="0 0 1440 810"><title>ACTP and standard MCP in two recorded runs</title><rect width="1440" height="810" fill="#faf9f3"/>
+<text x="56" y="79" font-family="Liberation Sans" font-size="52" font-weight="700" text-anchor="start" fill="#bf3d12">ACTP</text>
+<text x="225" y="79" font-family="Liberation Sans" font-size="52" font-weight="700" text-anchor="start" fill="#1d1e1a">Tool execution benchmarks</text>
+<text x="1384" y="75" font-family="DejaVu Sans Mono" font-size="21" font-weight="400" text-anchor="end" fill="#555850">LIVE RUNS   /   MCP vs ACTP</text>
+<path d="M56 115H1384" stroke="#c3c3b7" stroke-width="2"/>
+<text x="56" y="162" font-family="DejaVu Sans Mono" font-size="21" font-weight="400" text-anchor="start" fill="#555850">METHOD</text>
+<text x="285" y="162" font-family="DejaVu Sans Mono" font-size="21" font-weight="400" text-anchor="start" fill="#555850">TOTAL TOKENS</text>
+<text x="1110" y="162" font-family="DejaVu Sans Mono" font-size="21" font-weight="400" text-anchor="end" fill="#555850">TURNS</text>
+<text x="1380" y="162" font-family="DejaVu Sans Mono" font-size="21" font-weight="400" text-anchor="end" fill="#555850">ELAPSED</text>
+<text x="56" y="225" font-family="Liberation Sans" font-size="34" font-weight="700" text-anchor="start" fill="#1d1e1a">Time conversion  /  5 RPCs</text>
+<text x="1380" y="225" font-family="Liberation Sans" font-size="30" font-weight="700" text-anchor="end" fill="#bf3d12">84.7% fewer tokens</text>
+<text x="56" y="296" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#1d1e1a">Standard MCP</text>
+<rect x="285" y="273" width="620.00" height="25" rx="3" fill="#1d1e1a"/>
+<text x="925.0" y="296" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#1d1e1a">2,592</text>
+<text x="1110" y="296" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#1d1e1a">3</text>
+<text x="1380" y="296" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#1d1e1a">44.21 s</text>
+<text x="56" y="367" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#bf3d12">ACTP</text>
+<rect x="285" y="344" width="94.96" height="25" rx="3" fill="#bf3d12"/>
+<text x="399.96141975308643" y="367" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#bf3d12">397</text>
+<text x="1110" y="367" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#bf3d12">1</text>
+<text x="1380" y="367" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#bf3d12">19.90 s</text>
+<path d="M56 418H1384" stroke="#c3c3b7" stroke-width="2"/>
+<text x="56" y="488" font-family="Liberation Sans" font-size="34" font-weight="700" text-anchor="start" fill="#1d1e1a">Log triage  /  500 rows</text>
+<text x="1380" y="488" font-family="Liberation Sans" font-size="30" font-weight="700" text-anchor="end" fill="#bf3d12">92.9% fewer tokens</text>
+<text x="56" y="559" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#1d1e1a">Standard MCP</text>
+<rect x="285" y="536" width="513.32" height="25" rx="3" fill="#1d1e1a"/>
+<text x="818.3179012345679" y="559" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#1d1e1a">2,146</text>
+<text x="1110" y="559" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#1d1e1a">2</text>
+<text x="1380" y="559" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#1d1e1a">22.76 s</text>
+<text x="56" y="630" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#bf3d12">ACTP</text>
+<rect x="285" y="607" width="36.60" height="25" rx="3" fill="#bf3d12"/>
+<text x="341.59722222222223" y="630" font-family="Liberation Sans" font-size="28" font-weight="700" text-anchor="start" fill="#bf3d12">153</text>
+<text x="1110" y="630" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#bf3d12">1</text>
+<text x="1380" y="630" font-family="Liberation Sans" font-size="29" font-weight="700" text-anchor="end" fill="#bf3d12">9.43 s</text>
+<path d="M56 681H1384" stroke="#c3c3b7" stroke-width="2"/>
+<text x="56" y="749" font-family="Liberation Sans" font-size="25" font-weight="400" text-anchor="start" fill="#555850">Total tokens include prompt and completion. Elapsed time includes model and tool calls.</text>
+<text x="56" y="784" font-family="DejaVu Sans Mono" font-size="20" font-weight="400" text-anchor="start" fill="#555850">Source: results/live_mcp_vs_actp_gpt62.json</text>
+</svg>

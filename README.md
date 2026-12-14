@@ -4,8 +4,10 @@
 
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
+**Specification & Standards:** [IETF Internet-Draft](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
+
 <p align="center">
-  <strong>Reference Implementation (v1.2.1): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Reference Implementation: Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -16,16 +18,16 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/Python-SDK-3776AB?logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
   <img src="https://img.shields.io/badge/Security%20Probes-155%2F155%20BLOCKED-2EA043" alt="Security 155/155" />
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
-  <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache 2.0 License" />
+  <img src="https://img.shields.io/badge/License-Apache-blue" alt="Apache License" />
 </p>
 
 **ACTP** (*Algebraic Capability Transport Protocol*) is a reference implementation of a brokered transport layer between LLM agents and external tools. It combines a total-functional pipe IR (`ACTP-IR`) with PC-tainted `branch()`, a 128-bit HMAC-authenticated content-addressed memory bus (`cap://`) with `SQLite` restart recovery, Dual-Lattice Information Flow Control (Biba Integrity × Decentralized Readers) enforced through terminal output, and fail-closed MCP/vaulted transport adapters.
 
-All offline suites are locally reproducible via `python3 benchmarks/run_all.py` (core engine uses Python 3.10+ stdlib; `run_all.py` requires `numpy` for discovery/extensions benchmarks - see `requirements.txt`).
+All offline suites are locally reproducible via `python3 benchmarks/run_all.py` (core engine uses Python stdlib; `run_all.py` requires `numpy` for discovery/extensions benchmarks - see `requirements.txt`).
 
 ---
 
@@ -64,28 +66,27 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## Python SDK 1.2.1
+## Python SDK
 
-The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.1/STABILITY.md)
+The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. [Details](https://github.com/ZanderoDev/ACTP/blob/main/STABILITY.md)
 
 ```bash
-python -m pip install actp==1.2.1
+python -m pip install actp
 ```
 
-## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
+## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
-### What's New in `v1.1.0` (`draft-mufid-actp-02`)
+### Protocol features
 - **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction (`REGISTER_LIMIT_EXCEEDED`) and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` states, `<= 1024` epsilon transitions)**: Replaces rigid syntactic regex bans with compile-time NFA state/epsilon budgets, pre-allocation bounded-repeat explosion protection (`(a{100}){100}` -> `UNSAFE_REGEX`), and visited-set epsilon-closure cycle safety (`(a*)+`), allowing practical patterns (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) in guaranteed `O(|P| * |T|)` linear time.
 - **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JCS arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval iff `control_plane_taint == TRUSTED` and all guards pass.
 
 
-Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP (`2026-07-28` + Legacy `2025-11-25`)**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
+Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
 
 ```bash
 # 1. Diagnostics & initialize ~/.actp/ (0700 dir, 0600 master.key & policies.toml)
 
-**Specification & Standards:** [IETF Internet-Draft (`draft-mufid-actp-02`)](https://datatracker.ietf.org/doc/draft-mufid-actp/) | [ACTP Specification Portal](https://zanderodev.github.io/ACTP/) | Harness Guides: [Claude Code](https://zanderodev.github.io/ACTP/guides/claude-code-mcp.html), [Codex](https://zanderodev.github.io/ACTP/guides/codex-mcp.html), [Hermes](https://zanderodev.github.io/ACTP/guides/hermes-agent-mcp.html), [VS Code](https://zanderodev.github.io/ACTP/guides/vscode-mcp.html)
 actp doctor
 
 # 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)
@@ -123,7 +124,7 @@ actp skillforge generate --output ./skills --yes    # approve & write
 ## ACTP Architecture
 
 <p align="center">
-  <img src="assets/actp-architecture-v1.2.png" alt="ACTP 1.2.1 broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
+  <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/"><img src="assets/actp_architecture.png" alt="ACTP broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" /></a>
 </p>
 
 Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
@@ -139,10 +140,10 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 
 | Evaluation | Measured Result (`results/`) | Scope / Caveat |
 |---|---|---|
-| **Core, Gateway vNext & v1.1.0 Feature Suites** | **16/16** core · **8/8** gateway · **4/4** v1.1.0 PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, `tests/test_v110_features.py` (0 warnings) |
+| **Core, Gateway & Feature Suites** | **16/16** core · **8/8** gateway · **4/4** features PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, [feature tests](tests/) (0 warnings) |
 | **Adversarial Security Probes** | **155/155 BLOCKED (100.0%)** (`results/security_audit_results.json`) | All 155 vectors (22 categories) (State-Budgeted NFA DoS `(a{100}){100}` / `(a*)+`, forged register `$00`, `ValueGuard` bypasses, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
 | **Fuzzing & 20-Thread Concurrency Gate** | **100,020 ops · 0 failures** (`1.13 s`) | Reproducible `benchmarks/bench_fuzz_concurrency.py` (AST/NFA/CAS/register/ValueGuard + 20-thread TOCTOU) |
-| **Rust Reference Parity (`ACTP-RS v1.1.0`)** | **41/41 PASS** (`cargo test --release`, 0 warnings) | 37 conformance/security/v1.1.0 + 4 gateway tests in [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
+| **Rust Reference Parity (`ACTP-RS`)** | **41/41 PASS** (`cargo test --release`, 0 warnings) | 37 conformance/security + 4 gateway tests in [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
 | **Simulated Baselines - Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
 | **Simulated Baselines - Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
 | **Simulated Baselines - Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
@@ -160,14 +161,13 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 ACTP/
 ├── assets/
 │   ├── actp_banner.jpg                  # Repository hero banner
-│   └── actp-architecture-v1.2.png            # ACTP architecture schematic
+│   └── actp_architecture.png           # ACTP architecture schematic
 ├── docs/
 │   ├── paper_actp_en.tex                # Publication-ready English LaTeX paper
-│   ├── SPEC_ACTP_v1_1.md                # Implementation-grounded technical spec
 │   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Security & benchmark audit report
 ├── src/
 │   ├── __init__.py
-│   ├── actp_core.py                     # Core ACTP engine (pure Python 3.10+ stdlib)
+│   ├── actp_core.py                     # Core ACTP engine (pure Python stdlib)
 │   ├── actp_extensions.py               # FuelBoundedAlgebraicVM, ACTP-SGIE, tiered_q_extract, AutoGate
 │   └── baselines.py                     # Simulated baseline runners
 ├── benchmarks/
@@ -186,15 +186,15 @@ ACTP/
 └── README.id.md                         # Indonesian README
 ```
 
-## Live LLM Benchmark: Standard MCP vs. ACTP (`gpt-6.2-astra`, 0 CFG)
+## Live LLM Benchmark: Standard MCP vs. ACTP
 
-![ACTP Benchmark Analysis](assets/actp_benchmark_analysis.png)
+![ACTP and MCP token use, turns and elapsed time](assets/actp_benchmark_analysis.png)
 
 *(Raw evidence: [`results/live_mcp_vs_actp_gpt62.json`](results/live_mcp_vs_actp_gpt62.json); reproduction script: [`benchmarks/bench_live_mcp_vs_actp.py`](benchmarks/bench_live_mcp_vs_actp.py).)*
 
-Real API token usage and end-to-end latency measured live against the official `mcp-server-time` (`stdio`, v2026.11.27) and a 500-row production log triage task (zero retries, zero grammar-constrained decoding):
+Real API token usage and end-to-end latency measured live against the official `mcp-server-time` (`stdio`) and a 500-row production log triage task (zero retries, zero grammar-constrained decoding):
 
-| Live Workload (`gpt-6.2-astra`) | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | ACTP Advantage |
+| Live Workload | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | ACTP Advantage |
 |---|---|---|---|
 | **W1: Live `mcp-server-time` (5 RPCs)** | `2,592 tok` (3 turns, `44.21 s`) | **`397 tok`** (1 turn, `19.90 s`, broker `14.64 ms`) | **6.53× less tokens (-84.7%)**, **2.22× faster** |
 | **W2: 500-Row Log Triage (`ans = 36`)** | `2,146 tok` (2 turns, `22.76 s`) | **`153 tok`** (1 turn, `9.43 s`, broker `5.20 ms`) | **14.03× less tokens (-92.9%)**, **2.41× faster** |
