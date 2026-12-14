@@ -5,7 +5,7 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Implementasi Referensi (v1.2.0): Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Implementasi Referensi (v1.2.1): Eksekusi Alat Total-Functional Tanpa Sandbox • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -72,12 +72,12 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## Python SDK 1.2.0
+## Python SDK 1.2.1
 
-SDK Python menambahkan pemeriksaan tipe, batas kerja per rencana, dan penggabungan filter/count sebagai opsi. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0/STABILITY.md)
+SDK Python menambahkan pemeriksaan tipe, batas kerja per rencana, dan penggabungan filter/count sebagai opsi. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.1/STABILITY.md)
 
 ```bash
-python -m pip install actp==1.2.0
+python -m pip install actp==1.2.1
 ```
 
 ## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
@@ -131,7 +131,7 @@ actp skillforge generate --output ./skills --yes    # setujui & simpan
 ## Arsitektur ACTP
 
 <p align="center">
-  <img src="assets/actp-architecture-v1.2.png" alt="ACTP 1.2.0 broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
+  <img src="assets/actp-architecture-v1.2.png" alt="ACTP 1.2.1 broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
 </p>
 
 Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py` (`v1.1.0` / `draft-mufid-actp-02`):
