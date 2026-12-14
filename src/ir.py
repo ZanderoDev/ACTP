@@ -330,7 +330,8 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
         if isinstance(lhs, bool) or isinstance(rhs, bool) or lhs is None or rhs is None:
             return False
         if isinstance(lhs, (int, float)) and isinstance(rhs, (int, float)):
-            a, b = float(lhs), float(rhs)
+            # Preserve exact integer ordering above 2**53 and avoid float overflow.
+            a, b = lhs, rhs
         elif isinstance(lhs, str) and isinstance(rhs, str):
             a, b = lhs, rhs
         else:
