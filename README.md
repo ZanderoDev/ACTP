@@ -5,7 +5,7 @@
 <h1 align="center">ACTP - Algebraic Capability Transport Protocol</h1>
 
 <p align="center">
-  <strong>Reference Implementation (v1.2.0): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
+  <strong>Reference Implementation (v1.2.1): Sandbox-Free Total-Functional Tool Execution • Dual-Lattice IFC • Capability Memory Bus</strong>
 </p>
 
 > [!NOTE]
@@ -64,12 +64,12 @@ with ACTPBroker(caller_principal="internal_ops") as broker:
 ```
 
 
-## Python SDK 1.2.0
+## Python SDK 1.2.1
 
-The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.0/STABILITY.md)
+The Python SDK adds optional type checks, per-plan budgets and filter/count fusion. [Details](https://github.com/ZanderoDev/ACTP/blob/v1.2.1/STABILITY.md)
 
 ```bash
-python -m pip install actp==1.2.0
+python -m pip install actp==1.2.1
 ```
 
 ## ACTP Gateway vNext (`v1.1.0` - Universal Binding, Dual-Era MCP & SkillForge)
@@ -123,7 +123,7 @@ actp skillforge generate --output ./skills --yes    # approve & write
 ## ACTP Architecture
 
 <p align="center">
-  <img src="assets/actp-architecture-v1.2.png" alt="ACTP 1.2.0 broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
+  <img src="assets/actp-architecture-v1.2.png" alt="ACTP 1.2.1 broker with plan compilation, policy checks, tool adapters, capability storage and caller authorization" width="100%" />
 </p>
 
 Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
