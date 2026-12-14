@@ -42,7 +42,11 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
 ### Protocol features
-- **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction (`REGISTER_LIMIT_EXCEEDED`) and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
+SkillForge omits upstream descriptions from `SKILL.md`. Review the diff before approval. Bind the final HTTP(S) URL directly. The gateway ignores environment proxies and rejects redirects and nonpublic destinations except explicit loopback (`localhost`, `127.0.0.1`, `::1`).
+
+Once all 256 aliases are allocated, new handles still succeed without `reg` and report `register_exhausted: true`. Existing aliases remain valid. Set `strict_registers=True` to receive `REGISTER_LIMIT_EXCEEDED` instead.
+
+- **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` states, `<= 1024` epsilon transitions)**: Replaces rigid syntactic regex bans with compile-time NFA state/epsilon budgets, pre-allocation bounded-repeat explosion protection (`(a{100}){100}` -> `UNSAFE_REGEX`), and visited-set epsilon-closure cycle safety (`(a*)+`), allowing practical patterns (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) in guaranteed `O(|P| * |T|)` linear time.
 - **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JCS arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval iff `control_plane_taint == TRUSTED` and all guards pass.
 
@@ -74,7 +78,7 @@ actp approvals list
 actp approve apr_1234567890ab
 actp reject  apr_1234567890ab
 
-# 6. Generate safe per-namespace SKILL.md (sanitizes UNTRUSTED descriptions + shows diff)
+# 6. Review the per-namespace SKILL.md diff
 actp skillforge bootstrap --output ACTP.md
 actp skillforge generate --output ./skills          # preview unified diff
 actp skillforge generate --output ./skills --yes    # approve & write
@@ -153,7 +157,7 @@ finally:
 
 - **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`)** with pure-Python total-functional `ACTP-IR` (no `eval()`/`exec()`).
 - **State-Budgeted Thompson NFA (`<= 512` states, `<= 1,024` epsilons, `<= 16` depth)** with pre-allocation bounded-repeat explosion checks and guaranteed linear $O(|P| \cdot |T|)$ execution.
-- **128-bit HMAC CAS Bus + Monotonic Session Registers (`$0..$255`)** keeping large payloads off-context with zero silent eviction (`REGISTER_LIMIT_EXCEEDED`) and strict forgery checks (`CAP_FORGERY_DETECTED`).
+- **128-bit HMAC CAS Bus + Monotonic Session Registers (`$0..$255`)** keeping large payloads off-context with zero silent eviction and strict forgery checks (`CAP_FORGERY_DETECTED`).
 - **Dual-Lattice IFC + Declarative `ValueGuard`** enforcing confidentiality `readers`, integrity taint, single-level `$0.field` column projections, and atomic single-use approval tokens.
 
 ## Benchmarks

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import http.client
+import ipaddress
+import socket
 import json
 import re
 import select
@@ -51,7 +54,12 @@ def _validate_upstream_url(url: str) -> str:
     raw = url.strip()
     if any(ch in raw for ch in ("\r", "\n", "\x00")):
         raise ACTPError("INVALID_URL", "Upstream URL contains illegal control characters.")
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+    except ValueError as exc:
+        raise ACTPError("INVALID_URL", "Malformed upstream URL.") from exc
+    if parsed.username is not None or "%" in parsed.netloc or chr(92) in parsed.netloc:
+        raise ACTPError("INVALID_URL", "Invalid upstream authority.")
     if parsed.scheme.lower() not in ("http", "https"):
         raise ACTPError("INVALID_URL", f"Only http/https upstream URLs are allowed, got {parsed.scheme!r}.")
     if not parsed.hostname:
@@ -65,13 +73,64 @@ def _validate_upstream_url(url: str) -> str:
     return raw
 
 
+def _checked_connection(address, timeout, source_address=None):
+    """Check the entire DNS answer and connect only to the checked addresses."""
+    host, port = address
+    local = host.lower() in {"localhost", "127.0.0.1", "::1"}
+    answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    for _, _, _, _, addr in answers:
+        ip = ipaddress.ip_address(addr[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        allowed = ip.is_loopback if local else (ip.is_global and not ip.is_multicast and not ip.is_reserved)
+        if not allowed:
+            raise ACTPError("INVALID_URL", "Non-public upstream destination denied.")
+    last_error = OSError("No upstream address")
+    for family, kind, proto, _, addr in answers:
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(addr)
+            return sock
+        except OSError as exc:
+            sock.close()
+            last_error = exc
+    raise last_error
+
+
+class _CheckedHTTP(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _checked_connection
+
+
+class _CheckedHTTPS(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _checked_connection
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_CheckedHTTP, req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_CheckedHTTPS, req)
+
+
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _validate_upstream_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        fp.close()
+        raise ACTPError("INVALID_URL", "Bind the final MCP URL directly. Redirects are disabled.")
 
 
-_SAFE_HTTP_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+# Keep TLS verification on the original hostname and enforce the address policy locally.
+_SAFE_HTTP_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _HTTPHandler(), _HTTPSHandler(), _SafeRedirectHandler()
+)
 
 
 def _http_post_jsonrpc(

@@ -81,7 +81,11 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
 ### Protocol features
-- **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction (`REGISTER_LIMIT_EXCEEDED`) and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
+SkillForge omits upstream descriptions from `SKILL.md`. Review the diff before approval. Bind the final HTTP(S) URL directly. The gateway ignores environment proxies and rejects redirects and nonpublic destinations except explicit loopback (`localhost`, `127.0.0.1`, `::1`).
+
+Once all 256 aliases are allocated, new handles still succeed without `reg` and report `register_exhausted: true`. Existing aliases remain valid. Set `strict_registers=True` to receive `REGISTER_LIMIT_EXCEEDED` instead.
+
+- **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` states, `<= 1024` epsilon transitions)**: Replaces rigid syntactic regex bans with compile-time NFA state/epsilon budgets, pre-allocation bounded-repeat explosion protection (`(a{100}){100}` -> `UNSAFE_REGEX`), and visited-set epsilon-closure cycle safety (`(a*)+`), allowing practical patterns (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) in guaranteed `O(|P| * |T|)` linear time.
 - **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JCS arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval iff `control_plane_taint == TRUSTED` and all guards pass.
 
@@ -114,7 +118,7 @@ actp approvals list
 actp approve apr_1234567890ab
 actp reject  apr_1234567890ab
 
-# 6. Generate safe per-namespace SKILL.md (sanitizes UNTRUSTED descriptions + shows diff)
+# 6. Review the per-namespace SKILL.md diff
 actp skillforge bootstrap --output ACTP.md
 actp skillforge generate --output ./skills          # preview unified diff
 actp skillforge generate --output ./skills --yes    # approve & write
@@ -134,7 +138,7 @@ actp skillforge generate --output ./skills --yes    # approve & write
 Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 - **Immutable 2-Primitive Kernel (`actp.find`, `actp.run`):** fixed append-only prefix (284 `_TOKEN_RE` / 137 `~4 chars/tok` approx).
 - **Total-Functional `ACTP-IR` & State-Budgeted Thompson NFA:** AST whitelist via `ast.parse` (zero `eval()`/`exec()`), native PC-tainted `branch()`, compile-time State-Budgeted Thompson NFA (`<= 512` states, `<= 1,024` epsilon transitions, `<= 16` group depth, pre-allocation bounded-repeat explosion guard, visited-set epsilon-closure cycle safety for guaranteed $O(|P| \cdot |T|)$ linear time), `safe_template_render()`, and per-plan/handler execution timeouts.
-- **Content-Addressed Bus & Monotonic Session Registers (`CASHeap` + `SQLiteCASBackend`):** 128-bit CID + 128-bit HMAC handles (`cap://<32-cid>.<32-hmac>`) paired with append-only session register aliases (`$0..$255`, returned as `"reg": "$N"`, resolved via `cap("$0")`, zero silent eviction with `REGISTER_LIMIT_EXCEEDED`, strict forgery rejection on leading-zero `$00`); hard RAM/disk/row budgets; full handle recovery across SQLite restarts.
+- **Content-Addressed Bus & Monotonic Session Registers (`CASHeap` + `SQLiteCASBackend`):** 128-bit CID + 128-bit HMAC handles (`cap://<32-cid>.<32-hmac>`) paired with append-only session register aliases (`$0..$255`, returned as `"reg": "$N"`, resolved via `cap("$0")`, zero silent eviction, strict forgery rejection on leading-zero `$00`); hard RAM/disk/row budgets; full handle recovery across SQLite restarts.
 - **Dual-Lattice IFC, Declarative `ValueGuard`, Atomic Idempotency, & Saga:** enforces `readers` on tool arguments, implicit PC branches, AND terminal output (`caller_principal`); declarative loop-free `ValueGuard` predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) with single-level table column projection (`$0.field`), strict JSON type discipline (`GUARD_TYPE_MISMATCH`), and `TRUSTED` RHS checks (`GUARD_UNTRUSTED_REF`) authorizing `ENDORSED -> HIGH_SINK` iff `control_plane_taint == TRUSTED` and `PC == TRUSTED`; atomic per-key idempotency locks; Saga write registration before CAS allocation; full multi-argument single-use approval tokens.
 - **Transport adapters and policy:** `DirectVaultedDriver` (`vault://` + upstream echo scrubbing), `MCPStdioAdapter` (with `select` timeout), minimal `MCPStatelessHTTPAdapter` (JSON-RPC, default `UNTRUSTED`, SHA-256 rug-pull pinning; SSE not yet implemented), and metadata-based `ACTP-AutoGate`.
 

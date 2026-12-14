@@ -89,7 +89,11 @@ AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum men
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
 ### Fitur protokol
-- **Session Register Alias Monotonik (`$0..$255`)**: Alias append-only per sesi untuk handle `cap://<cid>.<tag>` (dikembalikan sebagai `"reg": "$N"` dan diselesaikan lewat `cap("$0")`) tanpa silent eviction (`REGISTER_LIMIT_EXCEEDED`) serta penolakan out-of-bounds (`CAP_FORGERY_DETECTED`).
+SkillForge menghilangkan deskripsi eksternal dari `SKILL.md`. Periksa diff sebelum menyetujui perubahan. Untuk HTTP(S), gunakan URL akhir. Gateway mengabaikan proxy lingkungan dan menolak redirect serta alamat nonpublik, kecuali loopback eksplisit (`localhost`, `127.0.0.1`, `::1`).
+
+Saat 256 alias terpakai, respons baru tetap berhasil tanpa `reg` dan menyertakan `register_exhausted: true`. Alias lama tetap berlaku. Gunakan `strict_registers=True` untuk menerima `REGISTER_LIMIT_EXCEEDED`.
+
+- **Session Register Alias Monotonik (`$0..$255`)**: Alias append-only per sesi untuk handle `cap://<cid>.<tag>` (dikembalikan sebagai `"reg": "$N"` dan diselesaikan lewat `cap("$0")`) tanpa silent eviction serta penolakan out-of-bounds (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` state, `<= 1024` transisi epsilon)**: Mengganti larangan sintaks regex kaku dengan pagar anggaran state/epsilon NFA saat kompilasi, proteksi ledakan repetisi sebelum alokasi memori (`(a{100}){100}` -> `UNSAFE_REGEX`), dan pelacakan siklus epsilon-closure (`(a*)+`), sehingga pola praktis (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) berjalan dalam waktu linear `O(|P| * |T|)`.
 - **Declarative Linear Value Guards (`ValueGuard`)**: Predikat deterministik bebas-loop di sisi broker (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) atas argumen JCS (konstanta statis atau referensi `$ref` berstatus `TRUSTED`, disiplin tipe ketat menolak float/koersi via `GUARD_TYPE_MISMATCH`), yang mengizinkan input `ENDORSED` ke `HIGH_SINK` tanpa approval manual jika dan hanya jika `control_plane_taint == TRUSTED` dan seluruh guard lolos.
 
@@ -122,7 +126,7 @@ actp approvals list
 actp approve apr_1234567890ab
 actp reject  apr_1234567890ab
 
-# 6. Buat SKILL.md per namespace secara aman (sanitasi metadata UNTRUSTED + diff gate)
+# 6. Tinjau diff SKILL.md per namespace
 actp skillforge bootstrap --output ACTP.md
 actp skillforge generate --output ./skills          # pratinjau diff
 actp skillforge generate --output ./skills --yes    # setujui & simpan
@@ -142,7 +146,7 @@ actp skillforge generate --output ./skills --yes    # setujui & simpan
 Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py`:
 - **Kernel 2-Primitif Imutabel (`actp.find`, `actp.run`):** prefix tetap *append-only* untuk efisiensi *prompt cache*.
 - **`ACTP-IR` Total-Functional & State-Budgeted Thompson NFA:** whitelist AST via `ast.parse` (tanpa `eval()`/`exec()`), `branch()` dengan taint PC, kompilator Thompson NFA beranggaran state (`<= 512` state, `<= 1.024` transisi epsilon, kedalaman grup `<= 16`, pengecekan ledakan *bounded-repeat* sebelum alokasi, dan *visited-set epsilon-closure* untuk jaminan waktu linear $O(|P| \cdot |T|)$), `safe_template_render()`, dan timeout per-rencana/handler.
-- **Content-Addressed Bus & Session Register Monotonik (`CASHeap` + `SQLiteCASBackend`):** handle 128-bit CID + 128-bit HMAC (`cap://<32-cid>.<32-hmac>`) dipadukan dengan alias register sesi monotonik (`$0..$255`, dikembalikan sebagai `"reg": "$N"`, diselesaikan via `cap("$0")`, tanpa *eviction* diam-diam dengan `REGISTER_LIMIT_EXCEEDED`, menolak *leading-zero* `$00` sebagai `CAP_FORGERY_DETECTED`).
+- **Content-Addressed Bus & Session Register Monotonik (`CASHeap` + `SQLiteCASBackend`):** handle 128-bit CID + 128-bit HMAC (`cap://<32-cid>.<32-hmac>`) dipadukan dengan alias register sesi monotonik (`$0..$255`, dikembalikan sebagai `"reg": "$N"`, diselesaikan via `cap("$0")`, tanpa *eviction* diam-diam, menolak *leading-zero* `$00` sebagai `CAP_FORGERY_DETECTED`).
 - **Dual-Lattice IFC, `ValueGuard` Deklaratif, Idempotensi Atomik, & Saga:** menegakkan `readers` pada argumen tool, cabang PC implisit, dan output terminal (`caller_principal`); predikat `ValueGuard` bebas-loop (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) dengan proyeksi kolom tabel 1-level (`$0.field`) dan disiplin tipe ketat (`GUARD_TYPE_MISMATCH`, `GUARD_UNTRUSTED_REF`) yang mengotorisasi `ENDORSED -> HIGH_SINK` hanya jika `control_plane_taint == TRUSTED` dan `PC == TRUSTED`; kunci idempotensi atomik; registrasi Saga sebelum alokasi CAS.
 - **Adapter transport dan kebijakan:** `DirectVaultedDriver` (`vault://` + pembersihan gema rahasia), `MCPStdioAdapter`, `MCPStatelessHTTPAdapter` (Dual-Era MCP, *schema pinning* SHA-256), dan klasifikasi berbasis metadata melalui `ACTP-AutoGate`.
 

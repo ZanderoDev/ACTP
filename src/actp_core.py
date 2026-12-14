@@ -1009,7 +1009,7 @@ class ACTPBroker:
         rt_pc_stack: List[CapabilityLabel] = [CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "rt_pc_root")]
         restricted_pc_flag = [False]
         executed_writes: List[Tuple[ToolSpec, Dict[str, Any], Any]] = []
-        cache_info = {}
+        response_info = {}
         completed_caps: Dict[str, str] = {}
 
         def _eval_node(node: ast.AST, *, count_only: bool = False) -> Tuple[Any, CapabilityLabel, Optional[CASEntry]]:
@@ -1365,7 +1365,7 @@ class ACTPBroker:
                                 else:
                                     if gateway_id is not None:
                                         spec.handler(resolved_args, cached=True)
-                                    cache_info["cache_hits"] = cache_info.get("cache_hits", 0) + 1
+                                    response_info["cache_hits"] = response_info.get("cache_hits", 0) + 1
                                     return cached_val, eff_cached_lb, None
                             res_val = self._call_handler_with_timeout(
                                 spec, resolved_args, deadline=deadline, redact_errors=is_restricted_ctx
@@ -1453,7 +1453,7 @@ class ACTPBroker:
                 k: h for k, h in completed_caps.items()
                 if k in env and env[k].label.allows_egress(self.caller_principal)
             }
-            return {**cache_info, "ok": True, "completed_caps": safe_caps}
+            return {**response_info, "ok": True, "completed_caps": safe_caps}
 
         # CRITICAL FIX: Enforce confidentiality `readers` at the terminal broker output boundary!
         if not final_entry.label.allows_egress(self.caller_principal):
@@ -1466,6 +1466,8 @@ class ACTPBroker:
 
         try:
             reg_alias = self._bind_register_for_response(final_entry.handle)
+            if reg_alias is None:
+                response_info["register_exhausted"] = True
         except ACTPError as exc:
             return {"ok": False, "stage": "runtime", "code": exc.code, "error": exc.message}
 
@@ -1475,7 +1477,7 @@ class ACTPBroker:
                 self.taint_audit.append(f"{final_entry.handle} ({final_entry.source})")
                 toks = estimate_tokens(final_val)
                 out_raw: Dict[str, Any] = {
-                    **cache_info, "ok": True, "cap": final_entry.handle, "mode": "raw_tainted_return",
+                    **response_info, "ok": True, "cap": final_entry.handle, "mode": "raw_tainted_return",
                     "control_plane_taint": self.control_plane_taint.name,
                     "val": final_val if toks <= self.inline_cap_tokens else str(final_val)[:500],
                 }
@@ -1485,21 +1487,21 @@ class ACTPBroker:
             fp = self.heap.fingerprint(final_entry)
             if reg_alias is not None:
                 fp["reg"] = reg_alias
-            out_ref_u: Dict[str, Any] = {**cache_info, "ok": True, "mode": "ref", "fp": fp}
+            out_ref_u: Dict[str, Any] = {**response_info, "ok": True, "mode": "ref", "fp": fp}
             if reg_alias is not None:
                 out_ref_u["reg"] = reg_alias
             return out_ref_u
 
         toks = estimate_tokens(final_val)
         if toks <= self.inline_cap_tokens:
-            out_ok: Dict[str, Any] = {**cache_info, "ok": True, "cap": final_entry.handle, "val": final_val}
+            out_ok: Dict[str, Any] = {**response_info, "ok": True, "cap": final_entry.handle, "val": final_val}
             if reg_alias is not None:
                 out_ok["reg"] = reg_alias
             return out_ok
         fp_t = self.heap.fingerprint(final_entry)
         if reg_alias is not None:
             fp_t["reg"] = reg_alias
-        out_ref_t: Dict[str, Any] = {**cache_info, "ok": True, "mode": "ref", "fp": fp_t}
+        out_ref_t: Dict[str, Any] = {**response_info, "ok": True, "mode": "ref", "fp": fp_t}
         if reg_alias is not None:
             out_ref_t["reg"] = reg_alias
         return out_ref_t
