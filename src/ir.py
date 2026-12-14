@@ -56,6 +56,14 @@ class CompiledStep:
     expr: ast.AST
 
 
+class _SignedLiterals(ast.NodeTransformer):
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.AST:
+        if (isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant)
+                and type(node.operand.value) in (int, float)):
+            return ast.copy_location(ast.Constant(value=-node.operand.value), node)
+        return self.generic_visit(node)
+
+
 class ACTPCompiler:
     ALLOWED_PIPES = {"filter", "select", "sort", "group_count", "join", "slice", "lines", "count"}
     ALLOWED_BUILTINS = {"cap", "q_extract", "template", "branch", "get"}
@@ -86,6 +94,10 @@ class ACTPCompiler:
             kids = list(ast.iter_child_nodes(n))
             return d if not kids else max(_ast_depth(c, d + 1) for c in kids)
         _ast_depth(tree)
+
+        # ACTP-IR allows a sign on a numeric literal, not general unary arithmetic.
+        # Count the original nodes before folding and keep bool distinct from int.
+        _SignedLiterals().visit(tree)
 
         func_def = tree.body[0]
         assert isinstance(func_def, ast.FunctionDef)

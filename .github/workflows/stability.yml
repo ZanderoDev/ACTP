@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ZanderoDev/ACTP-RS
-          ref: 2941b7163503b11954bc657f152b532cc96ac888
+          ref: 35c3fa3bc6f6c4816c1f6df1b1278da3ca5bcd64
           path: companion
           persist-credentials: false
       - uses: actions/setup-python@v5
