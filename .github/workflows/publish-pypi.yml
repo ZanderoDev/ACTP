@@ -2,7 +2,6 @@ name: Publish ACTP to PyPI (Trusted Publishing)
 
 on:
   push:
-    branches: [beta]
     tags:
       - "v*"
   release:
@@ -14,7 +13,6 @@ permissions:
 
 jobs:
   verify-and-build:
-    if: github.ref != 'refs/heads/beta' || github.event.head_commit.message == 'Publish ACTP 1.2.2b2'
     name: Verify Suite & Build Distributions
     runs-on: ubuntu-latest
     steps:
