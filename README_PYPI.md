@@ -35,6 +35,10 @@ The Python SDK adds optional type checks, per-plan budgets and filter/count fusi
 python -m pip install actp
 ```
 
+### Python broker policy limits
+
+AutoGate estimates risk from metadata. Review tool permissions before enabling writes. Unknown verbs and egress hints default to HIGH_SINK. LOW_WRITE requires endorsed or trusted input by default. Explicit approvals are single-use. Successful broker responses report cache_hits on reuse.
+
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
 ### Protocol features

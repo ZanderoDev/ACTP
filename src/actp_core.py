@@ -33,7 +33,8 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 
@@ -752,7 +753,10 @@ class ACTPBroker:
                 if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 4095):
                     raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires 12-bit int (0..4095).")
 
-    def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str]) -> float:
+    def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str]) -> Optional[ast.Call]:
+        approved = []
+        if approval_token is not None and not isinstance(approval_token, str):
+            raise ACTPError("INVALID_APPROVAL", "Expected an approval token.")
         static_labels: Dict[str, CapabilityLabel] = {}
         pc_stack: List[CapabilityLabel] = [CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "pc_root")]
         plan_q_entropy = 0.0
@@ -844,6 +848,8 @@ class ACTPBroker:
                         else:
                             static_args = None
                     has_valid_appr = self._has_valid_approval_for_tool(approval_token, tool_name, static_args)
+                    if has_valid_appr:
+                        approved.append(node)
                     arg_labels: List[CapabilityLabel] = []
                     for kw in node.keywords:
                         assert kw.arg is not None
@@ -855,7 +861,7 @@ class ACTPBroker:
                         if not eff_lb.allows_egress(spec.egress_principal):
                             raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Pre-flight blocked secret flow into '{tool_name}.{kw.arg}' (egress='{spec.egress_principal}').")
                         max_i = spec.param_max_integrity.get(
-                            kw.arg, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
+                            kw.arg, spec.risk_level.default_max_integrity
                         )
                         # ACTP v1.1.0: Broker-side ValueGuards can authorize ENDORSED -> HIGH_SINK at runtime
                         # iff control_plane_taint == TRUSTED and PC is TRUSTED (raw UNTRUSTED always blocked).
@@ -873,7 +879,7 @@ class ACTPBroker:
                     cur_pc = CapabilityLabel.combine(pc_stack, "pc")
                     if not cur_pc.allows_egress(spec.egress_principal):
                         raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Implicit PC taint blocked '{tool_name}' (egress='{spec.egress_principal}').")
-                    if spec.risk_level == RiskLevel.HIGH_SINK and cur_pc.integrity > IntegrityLevel.TRUSTED and not has_valid_appr:
+                    if cur_pc.integrity > spec.risk_level.default_max_integrity and not has_valid_appr:
                         raise ACTPError("IFC_INTEGRITY_BLOCK", f"Untrusted PC taint blocked high-risk sink '{tool_name}'.")
                     if spec.risk_level == RiskLevel.HIGH_SINK and self.control_plane_taint >= IntegrityLevel.UNTRUSTED and not has_valid_appr:
                         taint_src = self.taint_audit[-1] if self.taint_audit else "untrusted_session"
@@ -889,7 +895,9 @@ class ACTPBroker:
             lb = _infer_label(step.expr)
             if step.target is not None:
                 static_labels[step.target] = lb
-        return plan_q_entropy
+        if approval_token is not None and len(approved) != 1:
+            raise ACTPError("INVALID_APPROVAL", "Expected exactly one matching unused approval.")
+        return approved[0] if approved else None
 
     def _eval_literal_only(self, node: ast.AST) -> Any:
         if isinstance(node, ast.Constant):
@@ -969,6 +977,7 @@ class ACTPBroker:
         allow_raw_untrusted_return: bool = False,
         rollback_on_error: bool = False,
         idempotency_scope: Optional[str] = None,
+        *, _gateway_approval_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         with self._metrics_lock:
             self.metrics.plans_compiled += 1
@@ -984,7 +993,7 @@ class ACTPBroker:
 
         try:
             steps = self.compiler.compile(plan)
-            self._preflight_verify(steps, approval_token)
+            approved_call = self._preflight_verify(steps, approval_token)
             options.verify(steps)
         except ACTPError as exc:
             with self._metrics_lock:
@@ -1000,6 +1009,7 @@ class ACTPBroker:
         rt_pc_stack: List[CapabilityLabel] = [CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "rt_pc_root")]
         restricted_pc_flag = [False]
         executed_writes: List[Tuple[ToolSpec, Dict[str, Any], Any]] = []
+        cache_info = {}
         completed_caps: Dict[str, str] = {}
 
         def _eval_node(node: ast.AST, *, count_only: bool = False) -> Tuple[Any, CapabilityLabel, Optional[CASEntry]]:
@@ -1285,14 +1295,14 @@ class ACTPBroker:
                         self._evaluate_value_guards(spec, resolved_args)
                         guards_passed = True
 
-                    if spec.risk_level == RiskLevel.HIGH_SINK and rt_pc.integrity > IntegrityLevel.TRUSTED:
+                    if rt_pc.integrity > spec.risk_level.default_max_integrity:
                         needs_approval_reason = ("IFC_INTEGRITY_BLOCK", f"Runtime untrusted PC blocked high-risk sink '{tool_name}'.")
                     for arg_k, lb in arg_labels_map.items():
                         eff_rt_lb = CapabilityLabel.combine([rt_pc, lb], "rt_pc_arg")
                         if not eff_rt_lb.allows_egress(spec.egress_principal):
                             raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Blocked secret egress to '{tool_name}.{arg_k}' (egress='{spec.egress_principal}').")
                         max_i = spec.param_max_integrity.get(
-                            arg_k, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
+                            arg_k, spec.risk_level.default_max_integrity
                         )
                         guard_authorized = (
                             guards_passed
@@ -1312,9 +1322,13 @@ class ACTPBroker:
                             f"Control plane tainted ({taint_src}). High-risk sink '{tool_name}' requires single-use HMAC approval.",
                         )
 
-                    if needs_approval_reason is not None:
+                    if needs_approval_reason is not None or node is approved_call:
                         if not self._consume_approval(approval_token, tool_name, resolved_args):
-                            raise ACTPError(needs_approval_reason[0], needs_approval_reason[1])
+                            raise ACTPError(*(needs_approval_reason or ("INVALID_APPROVAL", "Approval invalid or already consumed.")))
+
+                    gateway_id = _gateway_approval_id if node is approved_call else None
+                    if gateway_id is not None:
+                        spec = replace(spec, handler=partial(spec.handler, approval_id=gateway_id))
 
                     # Phase D: Atomic per-key idempotency lock + Saga registration BEFORE CAS put()!
                     scope_tag = idempotency_scope or "default"
@@ -1345,10 +1359,14 @@ class ACTPBroker:
                                         [cached_entry.label, rt_pc] + list(arg_labels_map.values()),
                                         tool_name,
                                     )
-                                    return cached_val, eff_cached_lb, None
                                 except ACTPError:
                                     with self._idem_guard_lock:
                                         self._idempotency_journal.pop(idem_key, None)
+                                else:
+                                    if gateway_id is not None:
+                                        spec.handler(resolved_args, cached=True)
+                                    cache_info["cache_hits"] = cache_info.get("cache_hits", 0) + 1
+                                    return cached_val, eff_cached_lb, None
                             res_val = self._call_handler_with_timeout(
                                 spec, resolved_args, deadline=deadline, redact_errors=is_restricted_ctx
                             )
@@ -1435,7 +1453,7 @@ class ACTPBroker:
                 k: h for k, h in completed_caps.items()
                 if k in env and env[k].label.allows_egress(self.caller_principal)
             }
-            return {"ok": True, "completed_caps": safe_caps}
+            return {**cache_info, "ok": True, "completed_caps": safe_caps}
 
         # CRITICAL FIX: Enforce confidentiality `readers` at the terminal broker output boundary!
         if not final_entry.label.allows_egress(self.caller_principal):
@@ -1457,7 +1475,7 @@ class ACTPBroker:
                 self.taint_audit.append(f"{final_entry.handle} ({final_entry.source})")
                 toks = estimate_tokens(final_val)
                 out_raw: Dict[str, Any] = {
-                    "ok": True, "cap": final_entry.handle, "mode": "raw_tainted_return",
+                    **cache_info, "ok": True, "cap": final_entry.handle, "mode": "raw_tainted_return",
                     "control_plane_taint": self.control_plane_taint.name,
                     "val": final_val if toks <= self.inline_cap_tokens else str(final_val)[:500],
                 }
@@ -1467,21 +1485,21 @@ class ACTPBroker:
             fp = self.heap.fingerprint(final_entry)
             if reg_alias is not None:
                 fp["reg"] = reg_alias
-            out_ref_u: Dict[str, Any] = {"ok": True, "mode": "ref", "fp": fp}
+            out_ref_u: Dict[str, Any] = {**cache_info, "ok": True, "mode": "ref", "fp": fp}
             if reg_alias is not None:
                 out_ref_u["reg"] = reg_alias
             return out_ref_u
 
         toks = estimate_tokens(final_val)
         if toks <= self.inline_cap_tokens:
-            out_ok: Dict[str, Any] = {"ok": True, "cap": final_entry.handle, "val": final_val}
+            out_ok: Dict[str, Any] = {**cache_info, "ok": True, "cap": final_entry.handle, "val": final_val}
             if reg_alias is not None:
                 out_ok["reg"] = reg_alias
             return out_ok
         fp_t = self.heap.fingerprint(final_entry)
         if reg_alias is not None:
             fp_t["reg"] = reg_alias
-        out_ref_t: Dict[str, Any] = {"ok": True, "mode": "ref", "fp": fp_t}
+        out_ref_t: Dict[str, Any] = {**cache_info, "ok": True, "mode": "ref", "fp": fp_t}
         if reg_alias is not None:
             out_ref_t["reg"] = reg_alias
         return out_ref_t

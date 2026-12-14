@@ -15,6 +15,11 @@
     ["descending","return logs.query() | sort(\"ms\", desc=True) | select(\"id\")",[{"id":3},{"id":2},{"id":4},{"id":1}]],
     ["slice","return logs.query() | slice(1, 3) | select(\"id\")",[{"id":2},{"id":3}]],
     ["binding","a = logs.query(); b = a | filter(ms < 500); return b | count()",1],
-    ["chain","return logs.query() | filter(ms > 20) | filter(ms < 900) | count()",2]
+    ["chain","return logs.query() | filter(ms > 20) | filter(ms < 900) | count()",2],
+    ["bell","return [{\"s\":\"\u0007\"},{\"s\":\"a\"},{\"s\":\"\\\\a\"}] | filter(regex(s, \"\\\\a\")) | select(\"s\")",[{"s":"\u0007"}]],
+    ["bell-class","return [{\"s\":\"\u0007\"},{\"s\":\"a\"},{\"s\":\"\\\\a\"}] | filter(regex(s, \"[\\\\a]\")) | select(\"s\")",[{"s":"\u0007"}]],
+    ["not-bell","return [{\"s\":\"\u0007\"},{\"s\":\"a\"},{\"s\":\"\\\\a\"}] | filter(regex(s, \"[^\\\\a]\")) | select(\"s\")",[{"s":"a"},{"s":"\\a"}]],
+    ["bell-range","return [{\"s\":\"\u0007\"},{\"s\":\"a\"},{\"s\":\"\\\\a\"}] | filter(regex(s, \"[\\\\a-\\\\t]\")) | select(\"s\")",[{"s":"\u0007"}]],
+    ["literal-backslash","return [{\"s\":\"\u0007\"},{\"s\":\"a\"},{\"s\":\"\\\\a\"}] | filter(regex(s, \"\\\\\\\\a\")) | select(\"s\")",[{"s":"\\a"}]]
   ]
 }

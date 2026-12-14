@@ -23,6 +23,10 @@ class RiskLevel(IntEnum):
     LOW_WRITE = 1
     HIGH_SINK = 2
 
+    @property
+    def default_max_integrity(self) -> IntegrityLevel:
+        return (IntegrityLevel.UNTRUSTED, IntegrityLevel.ENDORSED, IntegrityLevel.TRUSTED)[self]
+
 
 @dataclass(frozen=True)
 class CapabilityLabel:

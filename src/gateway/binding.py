@@ -205,7 +205,7 @@ def _classify_tools(
 
         if policy.use_autogate:
             ag_info = autogate_infer_policy(
-                {"name": full_name, "description": raw_desc, "inputSchema": norm_schema}
+                {"name": full_name, "description": raw_desc, "inputSchema": norm_schema, "annotations": item.get("annotations")}
             )
             ag_risk = ag_info.get("risk_level", policy.mcp_default_risk)
             inferred_risk = ag_risk.name if isinstance(ag_risk, RiskLevel) else str(ag_risk)

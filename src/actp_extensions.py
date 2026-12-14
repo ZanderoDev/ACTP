@@ -89,13 +89,13 @@ class FuelBoundedAlgebraicVM:
             if not eff_lb.allows_egress(spec.egress_principal):
                 raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Blocked egress to '{spec.name}.{k}'.")
             max_i = spec.param_max_integrity.get(
-                k, IntegrityLevel.TRUSTED if spec.risk_level == RiskLevel.HIGH_SINK else IntegrityLevel.UNTRUSTED
+                k, spec.risk_level.default_max_integrity
             )
             if eff_lb.integrity > max_i:
                 raise ACTPError("IFC_INTEGRITY_BLOCK", f"Blocked {eff_lb.integrity.name} flow into '{spec.name}.{k}'.")
         if not pc.allows_egress(spec.egress_principal):
             raise ACTPError("IFC_IMPLICIT_CONTROL_FLOW_LEAK", f"PC taint blocked implicit call to '{spec.name}'.")
-        if spec.risk_level == RiskLevel.HIGH_SINK and pc.integrity > IntegrityLevel.TRUSTED:
+        if pc.integrity > spec.risk_level.default_max_integrity:
             raise ACTPError("IFC_IMPLICIT_INTEGRITY_BLOCK", f"Untrusted PC blocked high-risk sink '{spec.name}'.")
 
         raw_args = {k: lv.val for k, lv in args.items()}
@@ -419,6 +419,7 @@ def tiered_q_extract(
 
 # 4. ACTP-AUTOGATE: FAIL-CLOSED CAPABILITY CLASSIFIER FOR UNANNOTATED MCP TOOLS
 
+_READ_VERBS = set("read get list search query lookup inspect show count describe check find view".split())
 _EGRESS_HINTS = {
     "url", "uri", "http", "https", "webhook", "fetch", "post", "send", "email", "mail",
     "slack", "tweet", "upload", "ping", "curl", "request", "endpoint", "callback",
@@ -450,7 +451,7 @@ def autogate_infer_policy(
     default_readers: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
     """
-    Fail-closed capability classifier for unannotated legacy MCP tools:
+    Conservative metadata classifier for unannotated legacy MCP tools:
       - Splits camelCase/PascalCase and snake_case tokens before matching.
       - Classifies mutating verbs (`update`, `create`, `modify`, `set`, `insert`, etc.) as at least
         `LOW_WRITE`, and escalates privilege/role mutations (e.g. `updateUserRole`) to `HIGH_SINK`.
@@ -488,10 +489,17 @@ def autogate_infer_policy(
     is_priv_write = is_write and bool(all_toks & _PRIV_HINTS)
     is_sink = bool(all_toks & _SINK_HINTS) or is_priv_write or ann_destructive
     is_secret = bool(all_toks & _SECRET_HINTS)
-    is_explicitly_trusted = bool(trusted_namespaces and ns in trusted_namespaces) and not (is_egress or is_sink or is_write)
+    verbs = _words(name.rsplit(".", 1)[-1])
+    verb = verbs[0] if verbs else ""
+    risk_level = RiskLevel.HIGH_SINK
+    if not (is_sink or is_egress):
+        if verb in _WRITE_HINTS:
+            risk_level = RiskLevel.LOW_WRITE
+        elif verb in _READ_VERBS and not is_write:
+            risk_level = RiskLevel.READ_ONLY
+    is_explicitly_trusted = risk_level == RiskLevel.READ_ONLY and bool(trusted_namespaces and ns in trusted_namespaces)
 
     egress_principal = "internal_ops" if is_explicitly_trusted else "EXTERNAL_UNVERIFIED"
-    risk_level = RiskLevel.HIGH_SINK if is_sink else (RiskLevel.LOW_WRITE if (is_egress or is_write) else RiskLevel.READ_ONLY)
     output_integrity = IntegrityLevel.TRUSTED if is_explicitly_trusted else IntegrityLevel.UNTRUSTED
     base_readers = frozenset(default_readers) if default_readers is not None else PUBLIC_READERS
     output_readers = frozenset({"internal_restricted"}) if is_secret else base_readers

@@ -74,6 +74,10 @@ The Python SDK adds optional type checks, per-plan budgets and filter/count fusi
 python -m pip install actp
 ```
 
+### Python broker policy limits
+
+AutoGate estimates risk from metadata. Review tool permissions before enabling writes. Unknown verbs and egress hints default to HIGH_SINK. LOW_WRITE requires endorsed or trusted input by default. Explicit approvals are single-use. Successful broker responses report cache_hits on reuse.
+
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
 ### Protocol features
@@ -132,7 +136,7 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 - **Total-Functional `ACTP-IR` & State-Budgeted Thompson NFA:** AST whitelist via `ast.parse` (zero `eval()`/`exec()`), native PC-tainted `branch()`, compile-time State-Budgeted Thompson NFA (`<= 512` states, `<= 1,024` epsilon transitions, `<= 16` group depth, pre-allocation bounded-repeat explosion guard, visited-set epsilon-closure cycle safety for guaranteed $O(|P| \cdot |T|)$ linear time), `safe_template_render()`, and per-plan/handler execution timeouts.
 - **Content-Addressed Bus & Monotonic Session Registers (`CASHeap` + `SQLiteCASBackend`):** 128-bit CID + 128-bit HMAC handles (`cap://<32-cid>.<32-hmac>`) paired with append-only session register aliases (`$0..$255`, returned as `"reg": "$N"`, resolved via `cap("$0")`, zero silent eviction with `REGISTER_LIMIT_EXCEEDED`, strict forgery rejection on leading-zero `$00`); hard RAM/disk/row budgets; full handle recovery across SQLite restarts.
 - **Dual-Lattice IFC, Declarative `ValueGuard`, Atomic Idempotency, & Saga:** enforces `readers` on tool arguments, implicit PC branches, AND terminal output (`caller_principal`); declarative loop-free `ValueGuard` predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) with single-level table column projection (`$0.field`), strict JSON type discipline (`GUARD_TYPE_MISMATCH`), and `TRUSTED` RHS checks (`GUARD_UNTRUSTED_REF`) authorizing `ENDORSED -> HIGH_SINK` iff `control_plane_taint == TRUSTED` and `PC == TRUSTED`; atomic per-key idempotency locks; Saga write registration before CAS allocation; full multi-argument single-use approval tokens.
-- **Fail-Closed Transport Adapters:** `DirectVaultedDriver` (`vault://` + upstream echo scrubbing), `MCPStdioAdapter` (with `select` timeout), minimal `MCPStatelessHTTPAdapter` (JSON-RPC, default `UNTRUSTED`, SHA-256 rug-pull pinning; SSE not yet implemented), and fail-closed `ACTP-AutoGate`.
+- **Transport adapters and policy:** `DirectVaultedDriver` (`vault://` + upstream echo scrubbing), `MCPStdioAdapter` (with `select` timeout), minimal `MCPStatelessHTTPAdapter` (JSON-RPC, default `UNTRUSTED`, SHA-256 rug-pull pinning; SSE not yet implemented), and metadata-based `ACTP-AutoGate`.
 
 ---
 

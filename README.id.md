@@ -82,6 +82,10 @@ SDK Python menambahkan pemeriksaan tipe, batas kerja per rencana, dan penggabung
 python -m pip install actp
 ```
 
+### Batas kebijakan broker Python
+
+AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum mengaktifkan operasi yang mengubah data. Verba asing dan indikasi pengiriman keluar secara bawaan masuk HIGH_SINK. LOW_WRITE memerlukan input ENDORSED atau TRUSTED secara bawaan. Persetujuan eksplisit hanya berlaku sekali. Broker melaporkan cache_hits saat memakai kembali hasil.
+
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
 ### Fitur protokol
@@ -140,7 +144,7 @@ Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py`:
 - **`ACTP-IR` Total-Functional & State-Budgeted Thompson NFA:** whitelist AST via `ast.parse` (tanpa `eval()`/`exec()`), `branch()` dengan taint PC, kompilator Thompson NFA beranggaran state (`<= 512` state, `<= 1.024` transisi epsilon, kedalaman grup `<= 16`, pengecekan ledakan *bounded-repeat* sebelum alokasi, dan *visited-set epsilon-closure* untuk jaminan waktu linear $O(|P| \cdot |T|)$), `safe_template_render()`, dan timeout per-rencana/handler.
 - **Content-Addressed Bus & Session Register Monotonik (`CASHeap` + `SQLiteCASBackend`):** handle 128-bit CID + 128-bit HMAC (`cap://<32-cid>.<32-hmac>`) dipadukan dengan alias register sesi monotonik (`$0..$255`, dikembalikan sebagai `"reg": "$N"`, diselesaikan via `cap("$0")`, tanpa *eviction* diam-diam dengan `REGISTER_LIMIT_EXCEEDED`, menolak *leading-zero* `$00` sebagai `CAP_FORGERY_DETECTED`).
 - **Dual-Lattice IFC, `ValueGuard` Deklaratif, Idempotensi Atomik, & Saga:** menegakkan `readers` pada argumen tool, cabang PC implisit, dan output terminal (`caller_principal`); predikat `ValueGuard` bebas-loop (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) dengan proyeksi kolom tabel 1-level (`$0.field`) dan disiplin tipe ketat (`GUARD_TYPE_MISMATCH`, `GUARD_UNTRUSTED_REF`) yang mengotorisasi `ENDORSED -> HIGH_SINK` hanya jika `control_plane_taint == TRUSTED` dan `PC == TRUSTED`; kunci idempotensi atomik; registrasi Saga sebelum alokasi CAS.
-- **Adapter Transport Fail-Closed:** `DirectVaultedDriver` (`vault://` + pembersihan gema rahasia), `MCPStdioAdapter`, `MCPStatelessHTTPAdapter` (Dual-Era MCP, *schema pinning* SHA-256), dan `ACTP-AutoGate`.
+- **Adapter transport dan kebijakan:** `DirectVaultedDriver` (`vault://` + pembersihan gema rahasia), `MCPStdioAdapter`, `MCPStatelessHTTPAdapter` (Dual-Era MCP, *schema pinning* SHA-256), dan klasifikasi berbasis metadata melalui `ACTP-AutoGate`.
 
 ---
 

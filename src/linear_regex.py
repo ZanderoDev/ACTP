@@ -15,7 +15,9 @@ _UNBOUNDED_QUANT = re.compile(r"(?<!\\)([+*]|\{\d+,\s*\})")
 _BOUNDED_QUANT = re.compile(r"\{(\d*)(?:,(\d*))?\}")
 MAX_REGEX_INPUT_CHARS = 4096
 
-
+_CONTROL_ESCAPES = {"a": "\a", "n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v"}
+# Backslash-b denotes a word boundary outside a character class.
+_CLASS_ESCAPES = {**_CONTROL_ESCAPES, "b": "\b"}
 
 try:
     import re2 as _OPTIONAL_RE2  # Optional C++ linear-time RE2 backend
@@ -298,8 +300,7 @@ class LinearRegexEngine:
             return s, e
         if ch.isdigit():
             raise ValueError("Backreferences are disallowed in linear regex engine.")
-        esc_map = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v"}
-        lit = esc_map.get(ch, ch)
+        lit = _CONTROL_ESCAPES.get(ch, ch)
         e = self._new_state()
         s = self._new_state(pred=lambda c, target=lit: c == target, out=e)
         return s, e
@@ -327,8 +328,7 @@ class LinearRegexEngine:
                 if ec in ("d", "D", "w", "W", "s", "S"):
                     preds.append(self._shorthand_pred(ec))
                     continue
-                esc_map = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v"}
-                val = esc_map.get(ec, ec)
+                val = _CLASS_ESCAPES.get(ec, ec)
             else:
                 val = self._next()
             if self._pos + 1 < self._len and self.pattern[self._pos] == "-" and self.pattern[self._pos + 1] != "]":
@@ -338,7 +338,7 @@ class LinearRegexEngine:
                     if self._pos >= self._len:
                         raise ValueError("Unterminated escape in class range.")
                     ec2 = self._next()
-                    end_ch = {"n": "\n", "t": "\t", "r": "\r"}.get(ec2, ec2)
+                    end_ch = _CLASS_ESCAPES.get(ec2, ec2)
                 if ord(end_ch) < ord(val):
                     raise ValueError(f"Bad character range {val}-{end_ch}")
                 ranges.append((val, end_ch))

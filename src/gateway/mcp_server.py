@@ -12,6 +12,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+import time
+from ..actp_extensions import autogate_infer_policy
 from .. import __version__ as ACTP_VERSION
 from ..actp_core import (
     ACTPBroker,
@@ -164,6 +166,14 @@ class ACTPGatewayEngine:
             return self._custom_invoker(source, raw_name, args)
         return self.binder.invoke_upstream_tool(source, raw_name, args)
 
+    def _effective_risk(self, t: Dict[str, Any]) -> RiskLevel:
+        risk = RiskLevel[t["risk_level"]]
+        if self.policy.use_autogate:
+            ag = autogate_infer_policy({"name": t["tool_name"], "description": t["summary"],
+                                       "inputSchema": t["input_schema"]})
+            risk = max(risk, RiskLevel[ag["risk_level"]])
+        return RiskLevel[self.policy.effective_tool_risk(t["tool_name"], risk.name)]
+
     def _get_or_build_broker(self, principal: PrincipalContext, session_id: str) -> ACTPBroker:
         cur_rev = self.registry.current_revision()
         key = (principal.principal_id, session_id)
@@ -200,7 +210,7 @@ class ACTPGatewayEngine:
                 if not source:
                     continue
 
-                risk_enum = RiskLevel[str(t["risk_level"])]
+                risk_enum = self._effective_risk(t)
                 integ_enum = IntegrityLevel[str(t["integrity_level"])]
                 raw_name = str(t["raw_name"])
                 schema_fp = str(t["schema_fingerprint"])
@@ -213,10 +223,11 @@ class ACTPGatewayEngine:
                     _fp: str,
                     _risk: RiskLevel,
                 ) -> Callable[[Dict[str, Any]], Any]:
-                    def _handler(call_args: Dict[str, Any]) -> Any:
+                    def _handler(call_args: Dict[str, Any], *, approval_id=None, cached=False) -> Any:
                         if _risk == RiskLevel.HIGH_SINK:
                             # Durable journal + atomic approval consumption
                             claimed = self.registry.claim_approved_for_execution(
+                                approval_id=approval_id,
                                 principal_id=principal.principal_id,
                                 session_id=session_id,
                                 source_id=_sid,
@@ -225,6 +236,8 @@ class ACTPGatewayEngine:
                                 schema_fingerprint=_fp,
                                 policy_revision=self.policy.policy_revision,
                             )
+                            if not claimed and approval_id is not None:
+                                raise ACTPError("INVALID_APPROVAL", "Approval no longer valid.")
                             if not claimed:
                                 apr_id = self.registry.create_approval(
                                     principal_id=principal.principal_id,
@@ -242,6 +255,9 @@ class ACTPGatewayEngine:
                                 )
                             aid, jid = claimed
                             try:
+                                if cached:
+                                    self.registry.complete_execution(aid, jid, "CONSUMED", result={"cache_hit": True})
+                                    return None
                                 out = self._invoke_source(_src, _raw, call_args)
                                 self.registry.complete_execution(aid, jid, "CONSUMED", result=out)
                                 return out
@@ -323,16 +339,20 @@ class ACTPGatewayEngine:
                     "content": [{"type": "text", "text": json.dumps({"ok": False, "code": "INVALID_PARAMS", "error": "'plan' must be a non-empty string."})}],
                     "isError": True,
                 }
-            # Pre-seed ACTP core approval token if there is an approved gateway approval matching this principal/session
-            approved_list = self.registry.list_approvals(status="APPROVED")
-            for apr in approved_list:
-                if apr["principal_id"] == principal.principal_id and apr["session_id"] == session_id:
-                    if apr["policy_revision"] == self.policy.policy_revision:
-                        try:
-                            broker.issue_approval(apr["tool_name"], apr["canonical_args"], ttl_sec=60.0)
-                        except Exception:
-                            pass
-            res = broker.run(plan)
+            if "approval_id" in arguments:
+                aid = arguments["approval_id"]
+                apr = self.registry.get_approval(aid) if isinstance(aid, str) else None
+                if (apr and apr["status"] == "APPROVED" and apr["expires_at"] > time.time()
+                        and apr["principal_id"] == principal.principal_id and apr["session_id"] == session_id
+                        and apr["policy_revision"] == self.policy.policy_revision
+                        and apr["tool_name"] in broker.tools
+                        and broker.tools[apr["tool_name"]].risk_level == RiskLevel.HIGH_SINK):
+                    token = broker.issue_approval(apr["tool_name"], apr["canonical_args"])
+                    res = broker.run(plan, token, _gateway_approval_id=aid)
+                else:
+                    res = {"ok": False, "code": "INVALID_APPROVAL", "stage": "preflight", "side_effects": 0}
+            else:
+                res = broker.run(plan)
             # If ACTP core blocked on HIGH_SINK APPROVAL_REQUIRED before hitting handler,
             # create a pending gateway approval if tool + args are resolvable, or return structured error.
             if not res.get("ok") and res.get("code") == "APPROVAL_REQUIRED":
@@ -372,7 +392,7 @@ class ACTPGatewayEngine:
         validate_object_against_schema(arguments, t["input_schema"], tool_name)
 
         session_id = self._resolve_session_id(principal, None)
-        risk = str(t["risk_level"])
+        risk = self._effective_risk(t).name
         schema_fp = str(t["schema_fingerprint"])
         source_id = str(t["source_id"])
 
@@ -547,7 +567,7 @@ class ACTPGatewayEngine:
                     tools_out.append(
                         {
                             "name": tname,
-                            "description": f"{prefix}{t['summary']} (risk={t['risk_level']}, compat per-call enforcement)",
+                            "description": f"{prefix}{t['summary']} (risk={self._effective_risk(t).name}, compat per-call enforcement)",
                             "inputSchema": t["input_schema"],
                         }
                     )
