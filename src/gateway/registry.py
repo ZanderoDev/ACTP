@@ -508,12 +508,12 @@ class GatewayRegistry:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 self._expire_stale_locked(now)
-                # Reuse existing active PENDING approval for identical request to avoid spam
+                # Reuse an identical pending or approved request without consuming it.
                 existing = self._conn.execute(
                     """SELECT approval_id FROM approvals
                        WHERE principal_id=? AND session_id=? AND source_id=? AND tool_name=?
                          AND canonical_args_hash=? AND schema_fingerprint=? AND policy_revision=?
-                         AND status='PENDING' AND expires_at > ?""",
+                         AND status IN ('PENDING','APPROVED') AND expires_at > ?""",
                     (principal_id, session_id, source_id, tool_name, args_hash, schema_fingerprint, policy_revision, now),
                 ).fetchone()
                 if existing:

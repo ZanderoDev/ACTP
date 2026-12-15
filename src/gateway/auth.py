@@ -10,6 +10,7 @@ import secrets
 import stat
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -62,7 +63,21 @@ class TokenManager:
         self._lock = threading.RLock()
         self._records: Dict[str, Dict[str, Any]] = {}
         self._file_sig: Optional[Tuple[int, int, int]] = None
-        self._load()
+        with self._writer_lock() if initialize else nullcontext():
+            self._load()
+
+    @contextmanager
+    def _writer_lock(self):
+        # Lock a stable sibling because atomic replacement changes the token file inode.
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        with self._lock, os.fdopen(os.open(self.home_dir / "tokens.lock", flags, 0o600), "r+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            yield  # Closing the handle releases the lock, including on error.
 
     def _stat_sig(self) -> Optional[Tuple[int, int, int]]:
         try:
@@ -138,11 +153,13 @@ class TokenManager:
         principal_clean = principal_id.strip()
         if not harness_clean or not principal_clean:
             raise ValueError("harness_name and principal_id must be non-empty.")
-        with self._lock:
+        with self._writer_lock():
             self._reload_if_changed(fail_closed=False)
             token_id = f"tok_{secrets.token_hex(6)}"
             raw_token = f"actp_gw_{secrets.token_urlsafe(32)}"
             scope_list = sorted(set(["mcp:native", "mcp:compat"] if scopes is None else scopes))
+            if set(scope_list) - {"mcp:native", "mcp:compat"}:
+                raise ValueError("Scopes must be mcp:native or mcp:compat.")
             self._records[token_id] = {
                 "token_id": token_id,
                 "harness_name": harness_clean,
@@ -156,7 +173,7 @@ class TokenManager:
             return token_id, raw_token
 
     def revoke_token(self, token_id: str) -> bool:
-        with self._lock:
+        with self._writer_lock():
             self._reload_if_changed(fail_closed=False)
             rec = self._records.get(token_id)
             if not rec:

@@ -88,7 +88,7 @@ NATIVE_TOOLS_SCHEMA: List[Dict[str, Any]] = [
             "properties": {
                 "plan": {"type": "string", "description": "ACTP-IR program string"},
                 "session_handle": {"type": "string", "description": "Optional principal-scoped session handle"},
-                "approval_id": {"type": "string", "description": "Optional approved apr_* ID for retry-match"},
+                "approval_id": {"type": ["string", "null"], "description": "Optional approved apr_* ID for retry-match"},
             },
             "required": ["plan"],
         },
@@ -115,6 +115,41 @@ def _jsonrpc_err(req_id: Any, code: int, message: str, data: Optional[Dict[str, 
     return {"jsonrpc": "2.0", "id": req_id, "error": err}
 
 
+def _extract_fields(data, schema):
+    """Offline gateway extraction requires explicit, unambiguous field values."""
+    if isinstance(data, dict) and isinstance(data.get("structuredContent"), dict):
+        data = data["structuredContent"]
+    elif isinstance(data, dict) and isinstance(data.get("content"), list):
+        content = data["content"]
+        if len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
+            data = content[0].get("text")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            fields = {}
+            for line in data.splitlines():
+                pair = re.fullmatch(r"\s*([\w.-]+)\s*[:=]\s*(.*?)\s*", line)
+                if not pair or pair[1] in fields:
+                    raise ACTPError("Q_EXTRACT_VIOLATION", "Expected unique field assignments.")
+                fields[pair[1]] = pair[2]
+            data = fields
+    if not isinstance(data, dict):
+        raise ACTPError("Q_EXTRACT_VIOLATION", "Expected structured fields or an extraction callback.")
+    result = {}
+    for name, domain in schema.items():
+        if name not in data:
+            raise ACTPError("Q_EXTRACT_VIOLATION", "Missing requested field.")
+        value = data[name]
+        if isinstance(value, str):
+            if domain == "bool" and value.lower() in ("true", "false"):
+                value = value.lower() == "true"
+            elif domain == "int" and re.fullmatch(r"[0-9]{1,4}", value):
+                value = int(value)
+        result[name] = value
+    return result  # The broker validates every output against its finite domain.
+
+
 class ACTPGatewayEngine:
     """Core execution engine shared by `/mcp` (Native), `/mcp/compat` (Compat), and Stdio."""
 
@@ -123,6 +158,7 @@ class ACTPGatewayEngine:
         *,
         home_dir: Optional[Path] = None,
         gateway_id: str = "local",
+        q_llm_extractor: Optional[Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = None,
         upstream_invoker: Optional[Callable[[Dict[str, Any], str, Dict[str, Any]], Any]] = None,
     ) -> None:
         self.home_dir = Path(home_dir) if home_dir else None
@@ -133,6 +169,10 @@ class ACTPGatewayEngine:
         self.registry = GatewayRegistry(self.home_dir)
         self.binder = UpstreamBinder(self.registry, self.policy)
         self._custom_invoker = upstream_invoker
+        self._extractor = q_llm_extractor or _extract_fields
+        self._last_use = {}
+        self._active = {}
+        self._principal_limit = 32
         self._lock = threading.RLock()
         self._brokers: Dict[Tuple[str, str], Tuple[ACTPBroker, int]] = {}
         self._cas_backend: Optional[SQLiteCASBackend] = None
@@ -156,19 +196,25 @@ class ACTPGatewayEngine:
 
     def reload_policy(self) -> PolicyConfig:
         with self._lock:
-            updated = load_policies(self.home_dir)
+            updated = load_policies(self.home_dir, initialize=False)
             if updated.cas_mode != self.policy.cas_mode:
                 raise ValueError("Restart gateway to change cas_mode")
             if updated.policy_revision != self.policy.policy_revision:
                 self._brokers.clear()
+                self._last_use.clear()
             self.policy = updated
             self.binder.policy = self.policy
             return self.policy
 
     def _resolve_session_id(self, principal: PrincipalContext, session_handle: Optional[str]) -> str:
         """Bind session_id strictly under principal_id so harnesses cannot cross-contaminate."""
-        if session_handle and isinstance(session_handle, str) and session_handle.strip():
-            clean = session_handle.strip()[:64]
+        if session_handle is not None and (not isinstance(session_handle, str) or not session_handle.strip()
+                                           or session_handle != session_handle.strip()):
+            raise ACTPError("INVALID_PARAMS", "Expected a non-empty session handle without outer whitespace.")
+        if session_handle:
+            clean = session_handle
+            if len(clean) > 64:
+                raise ACTPError("INVALID_PARAMS", "Session handle exceeds 64 characters.")
             return f"{principal.principal_id}:{clean}"
         return f"{principal.principal_id}:default"
 
@@ -196,8 +242,18 @@ class ACTPGatewayEngine:
         cur_rev = self.registry.current_revision()
         key = (principal.principal_id, session_id)
         with self._lock:
+            now = time.monotonic()
+            for old_key, last in list(self._last_use.items()):
+                if now - last >= max(3600, self.policy.cas_ttl_sec) and not self._active.get(old_key):
+                    old = self._brokers.get(old_key)
+                    if old and not old[0]._writes_in_flight:
+                        del self._brokers[old_key]
+                        del self._last_use[old_key]
             cached = self._brokers.get(key)
+            if cached is None and sum(k[0] == key[0] for k in self._brokers) >= self._principal_limit:
+                raise ACTPError("SESSION_LIMIT", "Principal session capacity reached.")
             if cached is not None and cached[1] == cur_rev:
+                self._last_use[key] = now
                 return cached[0]
 
             if cached is None and len(self._brokers) >= 256:
@@ -213,6 +269,9 @@ class ACTPGatewayEngine:
                 session_id=session_id,
                 session_secret=session_secret,
                 storage_backend=self._cas_backend,
+                q_llm_extractor=self._extractor,
+                plan_timeout_sec=60.0,
+                handler_timeout_sec=45.0,
             )
 
             # A retired broker can still serve an in-flight call. Its spill directory
@@ -322,6 +381,7 @@ class ACTPGatewayEngine:
                 broker.register_tool(spec, allow_overwrite=True)
 
             self._brokers[key] = (broker, cur_rev)
+            self._last_use[key] = now
             return broker
 
     def _call_native_tool(
@@ -331,8 +391,21 @@ class ACTPGatewayEngine:
         arguments: Dict[str, Any],
     ) -> Dict[str, Any]:
         session_id = self._resolve_session_id(principal, arguments.get("session_handle"))
-        broker = self._get_or_build_broker(principal, session_id)
+        key = (principal.principal_id, session_id)
+        with self._lock:
+            broker = self._get_or_build_broker(principal, session_id)
+            self._active[key] = self._active.get(key, 0) + 1
+        try:
+            return self._run_native(principal, tool_name, arguments, session_id, broker)
+        finally:
+            with self._lock:
+                self._active[key] -= 1
+                if not self._active[key]:
+                    del self._active[key]
+                if key in self._brokers:
+                    self._last_use[key] = time.monotonic()
 
+    def _run_native(self, principal, tool_name, arguments, session_id, broker):
         if tool_name == "actp.find":
             def _strict_int(val: Any, name: str, lo: int, hi: int) -> int:
                 if isinstance(val, bool) or not isinstance(val, int):
@@ -379,7 +452,7 @@ class ACTPGatewayEngine:
                     "content": [{"type": "text", "text": json.dumps({"ok": False, "code": "INVALID_PARAMS", "error": "'plan' must be a non-empty string."})}],
                     "isError": True,
                 }
-            if "approval_id" in arguments:
+            if arguments.get("approval_id") is not None:
                 aid = arguments["approval_id"]
                 apr = self.registry.get_approval(aid) if isinstance(aid, str) else None
                 if (apr and apr["status"] == "APPROVED" and apr["expires_at"] > time.time()
@@ -405,9 +478,12 @@ class ACTPGatewayEngine:
                 res = broker.run(plan, _request_approval=request_approval)
             if not res.get("ok") and res.get("code") == "APPROVAL_REQUIRED":
                 match = re.search(r"\bapr_[A-Za-z0-9_-]+", res.get("error", ""))
+                res["hint"] = "Approve the request, then retry the same plan with approval_id."
                 if match:
                     res["approval_id"] = match.group()
-                res["hint"] = "Use `actp approvals list` and `actp approve <id>` to authorize HIGH_SINK actions."
+                    approval = self.registry.get_approval(match.group())
+                    if approval and approval["status"] == "APPROVED":
+                        res["hint"] = "Already approved. Retry the same plan with approval_id."
             res["session_handle"] = session_id[len(principal.principal_id) + 1:]
             return {
                 "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
@@ -589,6 +665,14 @@ class ACTPGatewayEngine:
             if method in ("notifications/initialized", "notifications/cancelled"):
                 return 202, None
             return 202, None
+
+        if method == "ping":
+            return 200, _jsonrpc_ok(req_id, {}, protocol_version=proto_ver)
+        if method in ("tools/list", "tools/call"):
+            try:
+                self.reload_policy()
+            except (ValueError, OSError, RecursionError):
+                return 503, _jsonrpc_err(req_id, -32603, "Invalid gateway policy. Tool access suspended.")
 
         # 1. Modern 2026-07-28 mandatory discovery RPC
         if method == "server/discover":

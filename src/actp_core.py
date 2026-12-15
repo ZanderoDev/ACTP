@@ -279,7 +279,8 @@ class ACTPBroker:
         self.idempotency_ttl_sec = 3600.0
         self._idem_guard_lock = threading.Lock()
         self._idem_key_locks: 'OrderedDict[str, List[Any]]' = OrderedDict()
-        self._idempotency_journal: 'OrderedDict[str, Tuple[CASEntry, float]]' = OrderedDict()
+        self._idempotency_journal: 'OrderedDict[str, Tuple[Optional[CASEntry], float]]' = OrderedDict()
+        self._writes_in_flight: Set[str] = set()
         self._q_llm = q_llm_extractor or self._default_q_llm_extractor
         self._semantic_scorer = semantic_scorer
         self._metrics_lock = threading.Lock()
@@ -709,10 +710,12 @@ class ACTPBroker:
             if not isinstance(field_name, str) or not field_name:
                 raise ACTPError("UNSAFE_Q_SCHEMA", "q_extract schema field names must be non-empty strings.")
             if isinstance(domain, list):
-                matched = next((opt for opt in domain if str(opt).lower() in low), domain[0])
+                matched = next((opt for opt in domain if re.search(
+                    r"(?<!\w)" + re.escape(str(opt).lower()) + r"(?!\w)", low)), domain[0])
                 extracted[field_name] = matched
             elif domain == "bool":
-                extracted[field_name] = ("error" in low or "crash" in low or "true" in low)
+                extracted[field_name] = bool(re.search(r"\b(?:errors?|crash|true)\b", low)) and not re.search(
+                    r"\b(?:no errors?|errors?\s*[:=]\s*(?:none|false|0))\b", low)
             elif domain == "int":
                 m = re.search(r"\b(\d+)\b", text)
                 extracted[field_name] = min(4095, max(0, int(m.group(1)))) if m else 0
@@ -955,6 +958,14 @@ class ACTPBroker:
             if deadline is not None and time.perf_counter() > deadline:
                 raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
             return res
+
+    def _remember_write(self, key: str, entry: Optional[CASEntry], expiry: float) -> None:
+        # None records a dispatched write whose result cannot safely be replayed.
+        with self._idem_guard_lock:
+            self._idempotency_journal[key] = (entry, expiry)
+            self._idempotency_journal.move_to_end(key)
+            while len(self._idempotency_journal) > self.max_idempotency_entries:
+                self._idempotency_journal.popitem(last=False)
 
     def _call_handler_with_timeout(
         self,
@@ -1353,9 +1364,14 @@ class ACTPBroker:
                             now_ts = time.time()
                             cached_entry: Optional[CASEntry] = None
                             with self._idem_guard_lock:
+                                if idem_key in self._writes_in_flight:
+                                    raise ACTPError("EXECUTION_OUTCOME_UNKNOWN", "Write is still running. Do not retry.")
                                 cached_pair = self._idempotency_journal.get(idem_key)
                                 if cached_pair is not None and (now_ts <= cached_pair[1]):
                                     cached_entry = cached_pair[0]
+                                    if cached_entry is None:
+                                        raise ACTPError("CACHED_RESULT_UNAVAILABLE",
+                                                        "Prior write has no usable result. Reconcile before retry.")
                                     self._idempotency_journal.move_to_end(idem_key)
                             if cached_entry is not None:
                                 try:
@@ -1372,21 +1388,36 @@ class ACTPBroker:
                                         spec.handler(resolved_args, cached=True)
                                     response_info["cache_hits"] = response_info.get("cache_hits", 0) + 1
                                     return cached_val, eff_cached_lb, None
-                            res_val = self._call_handler_with_timeout(
-                                spec, resolved_args, deadline=deadline, redact_errors=is_restricted_ctx
-                            )
-                            executed_writes.append((spec, resolved_args, res_val, idem_key, now_ts + eff_idem_ttl))
+                            # Retain the reservation until the worker exits, even after a caller timeout.
+                            def dispatch_write(handler=spec.handler, args=resolved_args, key=idem_key):
+                                with self._idem_guard_lock:
+                                    self._writes_in_flight.add(key)
+                                try:
+                                    return handler(args)
+                                finally:
+                                    with self._idem_guard_lock:
+                                        self._writes_in_flight.discard(key)
+
+                            try:
+                                res_val = self._call_with_timeout(dispatch_write, tool_name, deadline=deadline)
+                            except ACTPError as exc:
+                                if exc.code not in {"EXECUTION_TIMEOUT", "HANDLER_TIMEOUT", "EXECUTION_OUTCOME_UNKNOWN"}:
+                                    raise
+                                self._remember_write(idem_key, None, time.time() + max(eff_idem_ttl, 1.0))
+                                raise ACTPError("EXECUTION_OUTCOME_UNKNOWN",
+                                                "Write outcome uncertain. Do not retry automatically.") from exc
+                            expiry = time.time() + eff_idem_ttl
+                            executed_writes.append((spec, resolved_args, res_val, idem_key, expiry))
+                            if eff_idem_ttl > 0:
+                                self._remember_write(idem_key, None, expiry)
                             self._check_row_budget(res_val, tool_name)
                             out_lb = CapabilityLabel.combine(
                                 [tool_out_base, rt_pc] + list(arg_labels_map.values()),
                                 tool_name,
                             )
                             entry = self.heap.put(res_val, label=out_lb, source=tool_name)
-                            if eff_idem_ttl > 0.0:
-                                with self._idem_guard_lock:
-                                    self._idempotency_journal[idem_key] = (entry, now_ts + eff_idem_ttl)
-                                    while len(self._idempotency_journal) > self.max_idempotency_entries:
-                                        self._idempotency_journal.popitem(last=False)
+                            if eff_idem_ttl > 0:
+                                self._remember_write(idem_key, entry, expiry)
                             return res_val, out_lb, entry
                     else:
                         res_val = self._call_handler_with_timeout(
@@ -1452,7 +1483,7 @@ class ACTPBroker:
                     "error": safe_error,
                     "completed_caps": completed_caps,
                     "rolled_back": rolled_back,
-                    "recoverable": True,
+                    "recoverable": code not in {"EXECUTION_OUTCOME_UNKNOWN", "CACHED_RESULT_UNAVAILABLE"} and not executed_writes,
                 }
                 if rollback_errors:
                     res_err["rollback_errors"] = rollback_errors

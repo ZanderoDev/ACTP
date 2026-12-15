@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import os
 from dataclasses import dataclass, field
@@ -107,6 +108,12 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
     path = ensure_default_policies(base) if initialize else base / "policies.toml"
     raw = path.read_text(encoding="utf-8")
     data = tomllib.loads(raw)
+    def reject_unknown(table, supported, section):
+        unknown = set(table) - supported
+        if unknown:
+            raise ValueError(f"Unknown {section} settings: {sorted(unknown)}")
+
+    reject_unknown(data, {"gateway", "defaults", "namespaces", "tools"}, "policy")
     gw = data.get("gateway", {})
     df = data.get("defaults", {})
     namespaces = data.get("namespaces", {})
@@ -114,6 +121,8 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
 
     if not isinstance(gw, dict) or not isinstance(df, dict):
         raise ValueError("gateway and defaults must be tables")
+    reject_unknown(gw, {"host", "port", "cas_mode", "cas_ttl_sec", "approval_ttl_sec"}, "gateway")
+    reject_unknown(df, {"mcp_default_risk", "use_autogate", "default_integrity", "egress_principal"}, "defaults")
     for key in ("port", "cas_ttl_sec", "approval_ttl_sec"):
         if key in gw and (type(gw[key]) is not int or gw[key] <= 0):
             raise ValueError(f"gateway.{key} must be a positive integer")
@@ -140,14 +149,20 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
         for k, v in mapping.items():
             if not isinstance(v, dict):
                 raise ValueError(f"Policy [{scope_name}.{k}] must be a table.")
+            name_pattern = r"[a-zA-Z][a-zA-Z0-9_-]{0,47}"
+            fields = {"allowed_principals", "denied_principals", "risk_level"}
+            if scope_name == "tools":
+                name_pattern += r"\.[a-zA-Z_][a-zA-Z0-9_]{0,63}"
+                fields.add("value_guards")
+            if not re.fullmatch(name_pattern, k):
+                raise ValueError(f"Invalid {scope_name} key {k!r}. Quote qualified tool names.")
+            reject_unknown(v, fields, f"{scope_name}.{k}")
             for field_name in ("allowed_principals", "denied_principals"):
                 entries = v.get(field_name, [])
                 if not isinstance(entries, list) or any(
                     not isinstance(x, str) or not x.strip() for x in entries
                 ):
                     raise ValueError(f"{scope_name}.{k}.{field_name} must be a list of principal IDs")
-            if scope_name == "namespaces" and "value_guards" in v:
-                raise ValueError("Value guards require a per-tool policy")
             if "risk_level" in v and (not isinstance(v["risk_level"], str) or v["risk_level"] not in VALID_RISK_LEVELS):
                 raise ValueError(f"Invalid risk_level in [{scope_name}.{k}]: {v['risk_level']}")
 

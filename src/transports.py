@@ -259,11 +259,24 @@ class MCPStdioAdapter:
                 if not isinstance(resp, dict):
                     continue
                 resp_id = resp.get("id")
-                if "id" not in resp or isinstance(resp_id, bool) or resp_id != expected_id:
+                # Peer requests use an independent ID space, even during initialization.
+                if "method" in resp:
+                    if "id" in resp:
+                        reply = {"jsonrpc": "2.0", "id": resp_id}
+                        if resp["method"] == "ping":
+                            reply["result"] = {}
+                        else:
+                            reply["error"] = {"code": -32601, "message": "Method not found"}
+                        self._proc.stdin.write((json.dumps(reply) + "\n").encode())
+                        self._proc.stdin.flush()
+                    continue
+                if type(resp_id) is not int or resp_id != expected_id:
                     continue
                 if resp.get("error") is not None:
                     raise RuntimeError(f"MCP RPC error: {resp['error']}")
-                return resp.get("result", {})
+                if not isinstance(resp.get("result"), dict):
+                    raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Missing or invalid stdio result.")
+                return resp["result"]
 
     def _notify(self, method: str, params: Dict[str, Any]) -> None:
         with self._io_lock:
