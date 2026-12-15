@@ -149,12 +149,17 @@ class CASHeap:
 
     def close(self) -> None:
         with self._lock:
-            if self._backend is not None:
-                self._backend.close()
+            # Caller owns the optional backend, which can serve multiple sessions.
             self._spill_dir.cleanup()
+
+    def _expire_all(self):
+        if self.ttl_sec is not None:
+            for handle in list(self._entries):
+                self._expire(handle)
 
     def handles(self) -> List[str]:
         with self._lock:
+            self._expire_all()
             return list(self._entries.keys())
 
     def _serialize(self, value: Any) -> bytes:
@@ -168,7 +173,7 @@ class CASHeap:
         return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()[:32]  # 128-bit HMAC tag
 
     def _verify_handle(self, handle: str) -> str:
-        if not handle.startswith("cap://") or "." not in handle[6:]:
+        if not isinstance(handle, str) or not handle.isascii() or not handle.startswith("cap://") or "." not in handle[6:]:
             raise ACTPError("CAP_FORGERY_DETECTED", f"Malformed capability handle '{handle}'.")
         cid, tag = handle[6:].split(".", 1)
         expected = self._sign_cid(cid)
@@ -276,6 +281,9 @@ class CASHeap:
             return entry
 
     def _ensure_ram_budget(self, incoming: int) -> None:
+        if self._ram_used + incoming <= self.max_ram_bytes:
+            return
+        self._expire_all()
         for _, entry in list(self._entries.items()):
             if self._ram_used + incoming <= self.max_ram_bytes:
                 break
@@ -306,6 +314,9 @@ class CASHeap:
             self._backend.put_meta(self.session_id, entry)
 
     def _ensure_disk_budget(self, incoming: int) -> None:
+        if self._disk_used + incoming <= self.max_disk_bytes:
+            return
+        self._expire_all()
         for h, entry in list(self._entries.items()):
             if self._disk_used + incoming <= self.max_disk_bytes:
                 break

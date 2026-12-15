@@ -17,7 +17,6 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import time
 from ..schema import ValueGuard, check_static_guards
-from ..actp_extensions import autogate_infer_policy
 from .. import __version__ as ACTP_VERSION
 from ..actp_core import (
     ACTPBroker,
@@ -150,6 +149,10 @@ def _extract_fields(data, schema):
     return result  # The broker validates every output against its finite domain.
 
 
+class _PolicyBusy(ValueError):
+    pass
+
+
 class ACTPGatewayEngine:
     """Core execution engine shared by `/mcp` (Native), `/mcp/compat` (Compat), and Stdio."""
 
@@ -200,6 +203,8 @@ class ACTPGatewayEngine:
             if updated.cas_mode != self.policy.cas_mode:
                 raise ValueError("Restart gateway to change cas_mode")
             if updated.policy_revision != self.policy.policy_revision:
+                if self._active or any(b._writes_in_flight for b, _ in self._brokers.values()):
+                    raise _PolicyBusy("Policy transition pending active requests")
                 self._brokers.clear()
                 self._last_use.clear()
             self.policy = updated
@@ -230,13 +235,11 @@ class ACTPGatewayEngine:
             raise UpstreamTransportUncertainError("Result could not be serialized") from exc
         self.registry.complete_execution(aid, jid, "CONSUMED", result=out)
 
-    def _effective_risk(self, t: Dict[str, Any]) -> RiskLevel:
-        risk = RiskLevel[t["risk_level"]]
-        if self.policy.use_autogate:
-            ag = autogate_infer_policy({"name": t["tool_name"], "description": t["summary"],
-                                       "inputSchema": t["input_schema"]})
-            risk = max(risk, RiskLevel[ag["risk_level"]])
-        return RiskLevel[self.policy.effective_tool_risk(t["tool_name"], risk.name)]
+    def _effective_risk(self, t: Dict[str, Any], policy=None) -> RiskLevel:
+        policy = policy or self.policy
+        # Pre-migration rows lack the original annotations. Require approval until sync.
+        base = (t.get("inferred_risk") or "HIGH_SINK") if policy.use_autogate else policy.mcp_default_risk
+        return RiskLevel[policy.effective_tool_risk(t["tool_name"], base)]
 
     def _get_or_build_broker(self, principal: PrincipalContext, session_id: str) -> ACTPBroker:
         cur_rev = self.registry.current_revision()
@@ -256,6 +259,8 @@ class ACTPGatewayEngine:
                 self._last_use[key] = now
                 return cached[0]
 
+            if cached and (self._active.get(key) or cached[0]._writes_in_flight):
+                raise ACTPError("REGISTRY_CHANGED", "Retry after outstanding calls complete.")
             if cached is None and len(self._brokers) >= 256:
                 raise ACTPError("SESSION_LIMIT", "Gateway session capacity reached.")
             _, session_secret = self.keyring.derive_secret(
@@ -312,7 +317,7 @@ class ACTPGatewayEngine:
                             raise ACTPError("POLICY_CHANGED", "Policy changed. Submit a new plan.")
                         if _risk == RiskLevel.HIGH_SINK:
                             # Durable journal + atomic approval consumption
-                            claimed = self.registry.claim_approved_for_execution(
+                            claimed = None if approval_id is None else self.registry.claim_approved_for_execution(
                                 approval_id=approval_id,
                                 principal_id=principal.principal_id,
                                 session_id=session_id,
@@ -414,6 +419,10 @@ class ACTPGatewayEngine:
                     raise ACTPError("INVALID_PARAMS", f"Parameter '{name}' out of range [{lo}, {hi}].")
                 return val
 
+            if (not isinstance(arguments.get("query", "*"), str)
+                    or arguments.get("detail", "compact") not in ("compact", "full", "catalog")
+                    or ("namespace" in arguments and not isinstance(arguments["namespace"], str))):
+                raise ACTPError("INVALID_PARAMS", "Invalid discovery parameters.")
             if "since_rev" in arguments and arguments["since_rev"] is not None:
                 delta = self.registry.get_changes_since(
                     _strict_int(arguments["since_rev"], "since_rev", 0, 10**9),
@@ -505,10 +514,11 @@ class ACTPGatewayEngine:
         and HIGH_SINK approval, but does NOT provide full end-to-end pipeline IFC because
         raw upstream tool outputs are returned directly to the calling model.
         """
+        policy = self.policy
         t = self.registry.get_tool(tool_name)
         if not t:
             raise ACTPError("UNKNOWN_TOOL", f"Tool '{tool_name}' is not registered.")
-        if not self.policy.is_principal_allowed(principal.principal_id, tool_name):
+        if not policy.is_principal_allowed(principal.principal_id, tool_name):
             raise ACTPError("FORBIDDEN", f"Principal '{principal.principal_id}' is not authorized for '{tool_name}'.")
 
         source = self.registry.get_source_by_id(str(t["source_id"]))
@@ -517,10 +527,10 @@ class ACTPGatewayEngine:
 
         # Validate arguments against pinned input_schema
         validate_object_against_schema(tool_name, arguments, t["input_schema"])
-        check_static_guards([ValueGuard(**g) for g in self.policy.effective_value_guards(tool_name)], arguments)
+        check_static_guards([ValueGuard(**g) for g in policy.effective_value_guards(tool_name)], arguments)
 
         session_id = self._resolve_session_id(principal, None)
-        risk = self._effective_risk(t).name
+        risk = self._effective_risk(t, policy).name
         schema_fp = str(t["schema_fingerprint"])
         source_id = str(t["source_id"])
 
@@ -532,7 +542,7 @@ class ACTPGatewayEngine:
                 tool_name=tool_name,
                 canonical_args=arguments,
                 schema_fingerprint=schema_fp,
-                policy_revision=self.policy.policy_revision,
+                policy_revision=policy.policy_revision,
             )
             if not claimed:
                 apr_id = self.registry.create_approval(
@@ -542,8 +552,8 @@ class ACTPGatewayEngine:
                     tool_name=tool_name,
                     canonical_args=arguments,
                     schema_fingerprint=schema_fp,
-                    policy_revision=self.policy.policy_revision,
-                    ttl_sec=float(self.policy.approval_ttl_sec),
+                    policy_revision=policy.policy_revision,
+                    ttl_sec=float(policy.approval_ttl_sec),
                 )
                 payload = {
                     "ok": False,
@@ -604,7 +614,7 @@ class ACTPGatewayEngine:
         except Exception:
             request = kwargs.get("req")
             rid = request.get("id") if isinstance(request, dict) else None
-            return 200, _jsonrpc_err(rid if type(rid) in (int, str) else None, -32603, "Gateway error")
+            return 200, _jsonrpc_err(rid if type(rid) in (int, str) or (type(rid) is float and math.isfinite(rid)) else None, -32603, "Gateway error")
 
     def _dispatch_jsonrpc(
         self,
@@ -617,6 +627,8 @@ class ACTPGatewayEngine:
         header_name: Optional[str] = None,
     ) -> Tuple[int, Optional[Dict[str, Any]]]:
         """Process a single JSON-RPC 2.0 request/notification. Returns `(http_status, response_dict_or_None)`."""
+        if mode not in ("native", "compat"):
+            return 400, _jsonrpc_err(None, -32602, "Invalid gateway mode.")
         if not isinstance(req, dict) or req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
             return 400, _jsonrpc_err(None, -32600, "Invalid JSON-RPC 2.0 request.")
 
@@ -671,6 +683,8 @@ class ACTPGatewayEngine:
         if method in ("tools/list", "tools/call"):
             try:
                 self.reload_policy()
+            except _PolicyBusy:
+                return 503, _jsonrpc_err(req_id, -32603, "Policy change pending active calls. Retry later.")
             except (ValueError, OSError, RecursionError):
                 return 503, _jsonrpc_err(req_id, -32603, "Invalid gateway policy. Tool access suspended.")
 
@@ -713,16 +727,18 @@ class ACTPGatewayEngine:
             else:
                 if "mcp:compat" not in principal.scopes:
                     return 403, _jsonrpc_err(req_id, -32001, "Token lacks 'mcp:compat' scope.")
+                policy = self.policy
                 tools_out: List[Dict[str, Any]] = []
                 for t in self.registry.list_tools(include_deleted=False):
                     tname = str(t["tool_name"])
-                    if not self.policy.is_principal_allowed(principal.principal_id, tname):
+                    if not policy.is_principal_allowed(principal.principal_id, tname):
                         continue
+                    summary = "".join(c if c.isprintable() else " " for c in t["summary"])
                     prefix = "[UNTRUSTED] " if t["untrusted_metadata"] else ""
                     tools_out.append(
                         {
                             "name": tname,
-                            "description": f"{prefix}{t['summary']} (risk={self._effective_risk(t).name}, compat per-call enforcement)",
+                            "description": f"{prefix}{summary} (risk={self._effective_risk(t, policy).name}, compat per-call enforcement)",
                             "inputSchema": t["input_schema"],
                         }
                     )
@@ -767,6 +783,8 @@ class _UnixThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServ
 
     def server_bind(self) -> None:
         self.socket.bind(self.server_address)
+        if os.name == "posix":
+            os.chmod(self.server_address, 0o600)
         self.server_name = "localhost"
         self.server_port = 0
 
@@ -843,7 +861,7 @@ class ACTPHTTPGateway:
 
             def _security_preflight(self) -> bool:
                 if any(len(self.headers.get_all(h, [])) > 1 for h in
-                       ("Host", "Origin", "Content-Length", "Authorization")) or "Transfer-Encoding" in self.headers:
+                       ("Host", "Origin", "Content-Length", "Authorization", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name")) or "Transfer-Encoding" in self.headers:
                     self.close_connection = True
                     self._send_json(400, _jsonrpc_err(None, -32600, "Ambiguous headers"))
                     return False
@@ -901,6 +919,9 @@ class ACTPHTTPGateway:
             def do_POST(self) -> None:
                 if not self._security_preflight():
                     return
+                if self.requestline.split()[1].startswith("//"):
+                    self._send_json(404, {"error": "Not found"})
+                    return
                 if self.path == "/mcp":
                     mode = "native"
                 elif self.path == "/mcp/compat":
@@ -935,17 +956,24 @@ class ACTPHTTPGateway:
                     return
 
                 try:
-                    length = int(self.headers.get("Content-Length", "0"))
+                    cl = self.headers.get("Content-Length", "")
+                    if not cl.isascii() or not cl.isdigit():
+                        raise ValueError("Invalid length")
+                    length = int(cl)
                 except ValueError:
+                    self.close_connection = True
                     self._send_json(400, _jsonrpc_err(None, -32700, "Invalid Content-Length."))
                     return
                 if length <= 0 or length > MAX_HTTP_BODY_BYTES:
+                    self.close_connection = True
                     self._send_json(413 if length > MAX_HTTP_BODY_BYTES else 400, _jsonrpc_err(None, -32700, "Invalid body size."))
                     return
 
                 raw = self.rfile.read(length)
                 try:
-                    req = json.loads(raw.decode("utf-8"))
+                    if len(raw) != length:
+                        raise ValueError("Incomplete body")
+                    req = _load_request(raw.decode("utf-8"))
                 except Exception:
                     self._send_json(400, _jsonrpc_err(None, -32700, "Parse error: invalid JSON."))
                     return
@@ -974,13 +1002,12 @@ class ACTPHTTPGateway:
                 raise FileExistsError(f"UDS path already exists: {sock_path}")
             self._server = _UnixThreadingHTTPServer(str(sock_path), handler)
             self._uds_stat = sock_path.lstat()
-            if os.name == "posix":
-                os.chmod(sock_path, 0o600)
             return str(sock_path), 0
         server_cls = _IPv6ThreadingHTTPServer if ":" in self.host else _TCPThreadingHTTPServer
         self._server = server_cls((self.host, self.port), handler)
         addr, actual_port = self._server.server_address[:2]
-        return str(addr), int(actual_port)
+        self.port = int(actual_port)
+        return str(addr), self.port
 
     def serve_forever(self) -> None:
         if self._server is None:
@@ -1002,6 +1029,11 @@ class ACTPHTTPGateway:
                     pass
 
 
+def _load_request(text):
+    from ..transports import _finite_float
+    return json.loads(text, parse_float=_finite_float, parse_constant=_finite_float)
+
+
 def serve_stdio_mcp(
     engine: ACTPGatewayEngine,
     *,
@@ -1011,6 +1043,8 @@ def serve_stdio_mcp(
     stdout: Any = None,
 ) -> int:
     """Serve Dual-Era MCP JSON-RPC 2.0 over newline-delimited stdin/stdout."""
+    if mode not in ("native", "compat"):
+        raise ValueError("Invalid gateway mode")
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
     principal = PrincipalContext(
@@ -1036,7 +1070,7 @@ def serve_stdio_mcp(
         if not s:
             continue
         try:
-            req = json.loads(s)
+            req = _load_request(s)
         except (ValueError, RecursionError):
             out_stream.write(json.dumps(_jsonrpc_err(None, -32700, "Parse error.")) + "\n")
             out_stream.flush()

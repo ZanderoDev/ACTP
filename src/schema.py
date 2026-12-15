@@ -17,11 +17,21 @@ def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
         raise ACTPError("SCHEMA_VIOLATION", "Malformed or too deeply nested property schema.")
     out: Dict[str, Any] = {}
     for k, v in raw_prop.items():
-        if k == "enum":
+        if k in {"anyOf", "oneOf", "allOf", "not", "$ref", "if", "then", "else",
+                 "patternProperties", "unevaluatedProperties", "dependentRequired",
+                 "dependentSchemas", "propertyNames", "prefixItems", "contains",
+                 "uniqueItems", "multipleOf", "minProperties", "maxProperties"}:
+            raise ACTPError("SCHEMA_VIOLATION", f"Unsupported schema constraint {k}.")
+        if k == "additionalProperties":
+            if isinstance(v, bool):
+                out[k] = v
+            elif isinstance(v, dict):
+                out[k] = _normalize_prop_schema(v, _depth + 1)
+        elif k == "enum":
             if isinstance(v, list):
                 out[k] = v
-        elif k in ("minimum", "maximum"):
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        elif k in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and (type(v) is int or math.isfinite(v)):
                 out[k] = v
         elif k in ("minLength", "maxLength", "minItems", "maxItems"):
             if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
@@ -85,7 +95,9 @@ class ValueGuard:
     def __post_init__(self) -> None:
         if not isinstance(self.arg, str) or not self.arg:
             raise ACTPError("INVALID_VALUE_GUARD", "ValueGuard.arg must be a non-empty string.")
-        if self.op not in VALID_VALUE_GUARD_OPS:
+        if self.ref_key is not None and (not self.ref or not isinstance(self.ref_key, str) or not self.ref_key.strip()):
+            raise ACTPError("INVALID_VALUE_GUARD", "ref_key requires a reference and a non-empty key.")
+        if not isinstance(self.op, str) or self.op not in VALID_VALUE_GUARD_OPS:
             raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{self.op}'.")
         if self.ref is not None and self.value is not None:
             raise ACTPError("INVALID_VALUE_GUARD", "ValueGuard cannot specify both 'value' and 'ref'.")
@@ -93,10 +105,12 @@ class ValueGuard:
             raise ACTPError("INVALID_VALUE_GUARD", f"ValueGuard op '{self.op}' requires a non-null 'value' or 'ref'.")
 
 
-def _reject_float_value(val: Any, context: str) -> None:
+def _reject_float_value(val: Any, context: str, depth=0) -> None:
+    if depth > 128 or (isinstance(val, dict) and any(not isinstance(k, str) for k in val)):
+        raise ACTPError("GUARD_TYPE_MISMATCH", "Invalid guard nesting or object key.")
     if isinstance(val, (dict, list, tuple, set, frozenset)):
         for child in (val.values() if isinstance(val, dict) else val):
-            _reject_float_value(child, context)
+            _reject_float_value(child, context, depth + 1)
     if isinstance(val, float):
         raise ACTPError(
             "GUARD_TYPE_MISMATCH",
@@ -121,11 +135,13 @@ def _strict_json_equal(a: Any, b: Any, *, membership: bool = False) -> bool:
     return bool(a == b)
 
 
-def _enum_equal(a, b):
+def _enum_equal(a, b, depth=0):
+    if depth > 128:
+        raise ACTPError("SCHEMA_VIOLATION", "Excessive nesting.")
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_enum_equal(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(_enum_equal(a[k], b[k], depth + 1) for k in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_enum_equal(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(_enum_equal(x, y, depth + 1) for x, y in zip(a, b))
     return isinstance(a, bool) == isinstance(b, bool) and a == b
 
 
@@ -203,10 +219,13 @@ class ToolSpec:
             self.schema_hash = self.compute_hash()
 
     def compute_hash(self) -> str:
-        canonical = json.dumps(
-            {"name": self.name, "summary": self.summary, "input_schema": self.input_schema},
-            sort_keys=True, separators=(",", ":"),
-        ).encode("utf-8")
+        try:
+            canonical = json.dumps(
+                {"name": self.name, "summary": self.summary, "input_schema": self.input_schema},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise ACTPError("SCHEMA_VIOLATION", "Invalid JSON schema data.") from exc
         return hashlib.sha256(canonical).hexdigest()[:16]
 
     def compact_signature(self) -> str:
@@ -238,11 +257,30 @@ class ToolSpec:
         return f"{safe_name}({','.join(parts)})->{self.return_type} !{rk}{tag}"
 
 
+def _validate_tree(value, depth=0):
+    if depth > 128:
+        raise ACTPError("SCHEMA_VIOLATION", "Excessive JSON nesting.")
+    if isinstance(value, dict):
+        if any(not isinstance(k, str) for k in value):
+            raise ACTPError("SCHEMA_VIOLATION", "Object keys must be strings.")
+        value = value.values()
+    elif not isinstance(value, (list, tuple)):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ACTPError("SCHEMA_VIOLATION", "Non-finite number.")
+        return
+    for child in value:
+        _validate_tree(child, depth + 1)
+
+
 def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: Dict[str, Any], prefix: str = "") -> None:
     """Validates required keys, additionalProperties: False, types, enums, numeric & string bounds."""
     if not isinstance(obj, dict) or not all(isinstance(k, str) for k in obj):
         raise ACTPError("SCHEMA_VIOLATION", "Expected object with string keys.")
+    _validate_tree(obj)
     schema = _normalize_input_schema(schema)
+    if ("const" in schema and not _enum_equal(obj, schema["const"])) or (
+            "enum" in schema and not any(_enum_equal(obj, x) for x in schema["enum"])):
+        raise ACTPError("SCHEMA_VIOLATION", "Object violates const or enum.")
     props = schema.get("properties", {})
     req = set(schema.get("required", []))
     missing = req - set(obj.keys())
@@ -253,8 +291,10 @@ def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: 
         if extra:
             raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{'.' + prefix if prefix else ''}' forbids additionalProperties: {sorted(extra)}")
     for k, val in obj.items():
-        if k in props:
-            validate_arg_against_schema(tool_name, f"{prefix}.{k}" if prefix else k, val, {f"{prefix}.{k}" if prefix else k: props[k]})
+        prop = props.get(k, schema.get("additionalProperties"))
+        if isinstance(prop, dict):
+            path = f"{prefix}.{k}" if prefix else k
+            validate_arg_against_schema(tool_name, path, val, {path: prop})
 
 
 def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: Dict[str, Any]) -> None:
@@ -264,6 +304,12 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
     if not isinstance(raw_p, dict):
         raise ACTPError("SCHEMA_VIOLATION", "Malformed property schema.")
     p_schema = _normalize_prop_schema(raw_p)
+    if "const" in p_schema and not _enum_equal(val, p_schema["const"]):
+        raise ACTPError("SCHEMA_VIOLATION", "Value differs from const.")
+    if type(val) in (int, float) and (
+            ("exclusiveMinimum" in p_schema and val <= p_schema["exclusiveMinimum"])
+            or ("exclusiveMaximum" in p_schema and val >= p_schema["exclusiveMaximum"])):
+        raise ACTPError("SCHEMA_VIOLATION", "Value outside exclusive bounds.")
     if "enum" in raw_p and not isinstance(raw_p["enum"], list):
         raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'enum' constraint in schema for '{tool_name}.{arg_name}'.")
     if "enum" in p_schema:
@@ -293,7 +339,7 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
             if "maximum" in p_schema and val > p_schema["maximum"]:
                 raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
         elif et == "number":
-            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
+            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and (type(val) is int or math.isfinite(val))):
                 raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires finite number.")
             if "minimum" in p_schema and val < p_schema["minimum"]:
                 raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
@@ -333,8 +379,7 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
         elif et == "object":
             if not isinstance(val, dict):
                 raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
-            if "properties" in p_schema or "required" in p_schema or p_schema.get("additionalProperties") is False:
-                validate_object_against_schema(tool_name, val, p_schema, prefix=arg_name)
+            validate_object_against_schema(tool_name, val, p_schema, prefix=arg_name)
 
     if isinstance(expected_t, list):
         matched_any = False

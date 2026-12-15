@@ -82,6 +82,10 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 
 ### Gateway behavior in this checkout
 
+- After upgrading an existing registry, run `actp sync` to refresh AutoGate classifications. With AutoGate enabled, tools missing the original classification require approval until sync unless an explicit policy applies. Removing an override restores the inferred risk or the configured default when AutoGate is off.
+- Unbinding or replacing a source invalidates its outstanding approvals. Submit one approved action per native plan with its explicit `approval_id`. Resolve dynamic arguments before other writes. During a policy change, the gateway may return HTTP 503 until active native calls finish.
+- The schema validator enforces `const`, exclusive numeric bounds and schema-valued `additionalProperties`. Unsupported composition keywords such as `anyOf`, `oneOf`, `allOf`, `not` and `$ref` stop registration. Simplify the upstream schema before binding.
+- If you supply a shared `SQLiteCASBackend`, close it after closing all brokers that use it.
 - Tool policies use `[[tools."demo.record".value_guards]]` with `arg`, `op` and either `value` or `ref`. Only the named argument is guarded. Compat and the standalone VM reject reference guards because they have no trusted session registers. Gateway HIGH_SINK approval still applies. After discovery, submit literal arguments for review and retry the same native plan with the approved `approval_id`.
 - Native sessions are limited to 32 per principal and 256 per engine. Idle sessions expire after the longer of one hour and `cas_ttl_sec`. Session handles must be 1–64 characters without outer whitespace. Reuse the handle to retain registers.
 - The gateway validates policies before listing or calling tools. Unknown settings, missing policy files and invalid policies suspend access. Quote tool names in TOML. Restart for changes to `cas_mode`, listening address or port.

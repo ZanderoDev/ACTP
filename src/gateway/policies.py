@@ -179,6 +179,11 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
                 if not isinstance(item, dict) or ("value" in item) == ("ref" in item):
                     raise ValueError("Specify exactly one guard value or reference")
                 guard = ValueGuard(**item)
+                if guard.ref is None and (
+                        (guard.op in ("<", ">", "<=", ">=") and type(guard.value) is not int)
+                        or (guard.op == "startswith" and not isinstance(guard.value, str))
+                        or (guard.op == "in" and not isinstance(guard.value, list))):
+                    raise ValueError("Wrong static guard operand type")
                 if guard.ref_key is not None and (not guard.ref or not isinstance(guard.ref_key, str)):
                     raise ValueError("Invalid guard ref_key")
                 _reject_float_value(guard.value, "policy")

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TextIO
@@ -25,7 +26,7 @@ from .gateway import (
     serve_stdio_mcp,
     sync_skills,
 )
-from .gateway.installers import SUPPORTED_CLIENTS
+from .gateway.installers import SUPPORTED_CLIENTS, _write_config
 
 _RESET = "\033[0m"
 _BOLD = "\033[1m"
@@ -163,18 +164,22 @@ def _print_json(obj: Any, *, no_color: bool = False) -> None:
         print(raw)
 
 
+def _no_color(argv):
+    return "--no-color" in (argv[:argv.index("--")] if "--" in argv else argv)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     from http.client import HTTPException
     try:
         return _main(argv)
-    except (OSError, ValueError, HTTPException, ACTPError) as exc:
-        _print_json({"ok": False, "error": str(exc)})
+    except (OSError, ValueError, OverflowError, sqlite3.Error, HTTPException, ACTPError) as exc:
+        _print_json({"ok": False, "error": str(exc)}, no_color=_no_color(sys.argv[1:] if argv is None else argv))
         return 1
 
 
 def _main(argv: Optional[List[str]] = None) -> int:
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
-    pre_no_color = "--no-color" in raw_argv
+    pre_no_color = _no_color(raw_argv)
 
     parser = _ColorArgumentParser(
         prog="actp",
@@ -248,6 +253,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     p_sf_gen.add_argument("--output", default=".", help="Target skills directory")
     p_sf_gen.add_argument("--yes", action="store_true", help="Approve writing/updating SKILL.md files")
     p_sf_boot = sf_sub.add_parser("bootstrap", help="Print or write universal ACTP.md")
+    p_sf_boot.add_argument("--gateway-url", default="http://127.0.0.1:1400")
     p_sf_boot.add_argument("--output", default=None, help="Write ACTP.md to path (default: stdout)")
 
     # Client Installers
@@ -275,7 +281,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             parse_argv = parse_argv[:dash_idx]
 
     args = parser.parse_args(parse_argv)
-    home_dir = Path(args.home) if args.home else None
+    home_dir = Path(args.home).expanduser() if args.home else None
     no_color = bool(args.no_color)
 
     if args.cmd == "run":
@@ -325,7 +331,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             raw_rest = list(bind_stdio_tail)
             is_http = bool(args.target and args.target.lower().startswith(("http://", "https://")))
             try:
-                if is_http and not raw_rest:
+                if is_http and "--" in raw_argv:
+                    raise ValueError("HTTP binding cannot include stdio arguments")
+                if is_http:
                     res = binder.bind_http(args.target, args.name)
                 else:
                     stdio_cmd: List[str] = []
@@ -396,7 +404,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 return serve_stdio_mcp(engine, principal_id=args.principal, mode=args.mode)
             host = args.host or engine.policy.host
             port = args.port if args.port is not None else engine.policy.port
-            gw = ACTPHTTPGateway(engine, host=host, port=port, uds_path=args.uds)
+            gw = ACTPHTTPGateway(engine, host=host, port=port, uds_path=os.path.expanduser(args.uds) if args.uds else None)
             bound_addr, bound_port = gw.start()
             err_color = _color_enabled(sys.stderr, no_color)
             tag = _paint("[actp-gateway]", f"{_BOLD}{_CYAN}", err_color)
@@ -463,9 +471,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "skillforge":
         if args.sf_cmd == "bootstrap":
-            text = generate_actp_md()
+            text = generate_actp_md(args.gateway_url)
             if args.output:
-                Path(args.output).write_text(text, encoding="utf-8")
+                target = Path(args.output).expanduser()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _write_config(target, text)
                 _print_json({"ok": True, "path": args.output}, no_color=no_color)
             else:
                 print(text)
@@ -473,7 +483,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.sf_cmd == "generate":
             reg = GatewayRegistry(home_dir)
             try:
-                res = sync_skills(reg, Path(args.output), namespace=args.namespace, auto_approve=args.yes)
+                res = sync_skills(reg, Path(args.output).expanduser(), namespace=args.namespace, auto_approve=args.yes)
                 if args.namespace and not res:
                     _print_json({"ok": False, "code": "NAMESPACE_NOT_FOUND"}, no_color=no_color)
                     return 1
@@ -493,7 +503,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 gateway_url=args.gateway_url,
                 mode=args.mode,
                 principal_id=args.principal,
-                output_path=Path(args.output) if args.output else None,
+                output_path=Path(args.output).expanduser() if args.output else None,
                 apply=args.apply,
             )
         except (ValueError, OSError) as exc:

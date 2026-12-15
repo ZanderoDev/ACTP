@@ -62,13 +62,7 @@ def _infer(node: ast.AST, env: dict) -> Optional[type]:
     if isinstance(node, (ast.List, ast.Tuple, ast.Dict)):
         for child in ast.iter_child_nodes(node):
             _infer(child, env)
-        return (
-            dict
-            if isinstance(node, ast.Dict)
-            else list
-            if isinstance(node, ast.List)
-            else tuple
-        )
+        return dict if isinstance(node, ast.Dict) else list
     if isinstance(node, ast.Call):
         args = [_infer(arg, env) for arg in node.args]
         for kw in node.keywords:
@@ -76,19 +70,32 @@ def _infer(node: ast.AST, env: dict) -> Optional[type]:
         if isinstance(node.func, ast.Name):
             if node.func.id == "template":
                 return str
-            if node.func.id == "branch" and args[1] == args[2]:
-                return args[1]
+            if node.func.id == "get" and args[0] not in (dict, None):
+                raise ACTPError("TYPE_ERROR", "get() requires an object.")
+            if node.func.id == "branch":
+                if args[1] == args[2]:
+                    return args[1]
+                if isinstance(node.args[0], ast.Constant):
+                    return args[1] if node.args[0].value else args[2]
+                if None not in args[1:]:
+                    return frozenset(t for a in args[1:] for t in (a if isinstance(a, frozenset) else [a]))
         return None
     if isinstance(node, ast.BinOp):
         source = _infer(node.left, env)
         call = node.right
         op = call.func.id
-        if source is not None and op in _INPUTS and source not in _INPUTS[op]:
-            raise ACTPError("TYPE_ERROR", f"{op}() cannot consume {source.__name__}.")
+        kinds = source if isinstance(source, frozenset) else (source,)
+        if op in _INPUTS and any(t is not None and t not in _INPUTS[op] for t in kinds):
+            raise ACTPError("TYPE_ERROR", f"{op}() cannot consume this input type.")
         if op != "filter":
             args = [_infer(arg, env) for arg in call.args]
             for kw in call.keywords:
-                _infer(kw.value, env)
+                kind = _infer(kw.value, env)
+                if op == "sort" and kw.arg == "desc" and kind not in (bool, None):
+                    raise ACTPError("TYPE_ERROR", "sort desc must be boolean.")
+            if op in ("lines", "slice") and any(
+                    t not in (int, None) and not (i == 1 and t is type(None)) for i, t in enumerate(args)):
+                raise ACTPError("TYPE_ERROR", "Expected integer bounds.")
             if op == "join" and args[0] not in (list, None):
                 raise ACTPError("TYPE_ERROR", "join() requires a list on the right.")
         return {

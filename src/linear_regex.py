@@ -168,6 +168,8 @@ class LinearRegexEngine:
         frag_s, frag_e = self._parse_atom()
         if self._pos < self._len and self._peek() in ("*", "+", "?", "{"):
             ch = self._peek()
+            if self.states[frag_s].anchor or self.pattern.startswith("{,}", self._pos):
+                raise ValueError("Invalid repetition.")
             if ch == "*":
                 self._next()
                 if self._peek() == "?":
@@ -291,7 +293,10 @@ class LinearRegexEngine:
         if ch.isdigit():
             raise ValueError("Numeric escapes disallowed.")
         if ch not in ("x", "u", "U"):
-            return (_CLASS_ESCAPES if in_class else _CONTROL_ESCAPES).get(ch, ch)
+            escapes = _CLASS_ESCAPES if in_class else _CONTROL_ESCAPES
+            if ch.isalpha() and ch not in escapes:
+                raise ValueError("Unknown alphabetic escape.")
+            return escapes.get(ch, ch)
         width = {"x": 2, "u": 4, "U": 8}[ch]
         digits = self.pattern[self._pos:self._pos + width]
         if len(digits) != width or any(c not in "0123456789abcdefABCDEF" for c in digits):
@@ -410,7 +415,7 @@ class LinearRegexEngine:
             e = self._new_state()
             s = self._new_state(out=e, anchor="$")
             return s, e
-        if ch in ("*", "+", "?"):
+        if ch in ("*", "+", "?") or (ch == "{" and re.match(r"\d*(?:,\d*)?\}", self.pattern[self._pos:])):
             raise ValueError(f"Nothing to repeat before '{ch}'.")
         e = self._new_state()
         s = self._new_state(pred=lambda c, target=ch: c == target, out=e)
@@ -492,7 +497,7 @@ def validate_safe_regex(pattern: str) -> None:
       - Permits practical regular patterns (e.g. a+b+, \w+@\w+\.com, (foo|bar)+) executed in
         guaranteed O(|P| * |T|) non-backtracking Thompson NFA time.
     """
-    if len(pattern) > 128:
+    if not isinstance(pattern, str) or len(pattern) > 128:
         raise ACTPError("UNSAFE_REGEX", "Regex pattern exceeds 128-character safety limit.")
     try:
         # Always enforce deterministic Thompson NFA state/epsilon budget at compile time

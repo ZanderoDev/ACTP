@@ -9,18 +9,22 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set
 
 from .labels import ACTPError
+from .schema import _enum_equal
 from .linear_regex import MAX_REGEX_INPUT_CHARS, linear_regex_search, validate_safe_regex
 
 
-_SAFE_TEMPLATE_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+_SAFE_TEMPLATE_PLACEHOLDER = re.compile(r"\{\{|\}\}|\{([^{}]*)\}")
 _IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 MAX_TEMPLATE_OUTPUT_CHARS = 65_536
 
 
 def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
+    # Protect doubled braces while scanning placeholders. Substituted values
+    # are never interpreted again.
     matches = list(_SAFE_TEMPLATE_PLACEHOLDER.finditer(fmt))
-    if len(matches) > 32:
-        raise ACTPError("BUDGET_EXCEEDED", f"template() has {len(matches)} placeholders (max 32).")
+    count = sum(m.group(1) is not None for m in matches)
+    if count > 32:
+        raise ACTPError("BUDGET_EXCEEDED", f"template() has {count} placeholders (max 32).")
     out_parts: List[str] = []
     total_len = 0
     last_end = 0
@@ -29,7 +33,12 @@ def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
         total_len += len(lit)
         out_parts.append(lit)
         key = m.group(1)
-        if not _IDENT_RE.match(key):
+        if key is None:
+            out_parts.append(m.group(0)[0])
+            total_len += 1
+            last_end = m.end()
+            continue
+        if not _IDENT_RE.fullmatch(key) or key.startswith("__"):
             raise ACTPError(
                 "UNSAFE_TEMPLATE",
                 f"Template placeholder '{{{key}}}' disallowed (no attribute/index/format-spec traversal).",
@@ -171,7 +180,7 @@ class ACTPCompiler:
                 if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
                     raise ACTPError("COMPILE_ERROR", "template() requires exactly 1 literal format string positional arg.")
                 for m in _SAFE_TEMPLATE_PLACEHOLDER.finditer(node.args[0].value):
-                    if not _IDENT_RE.match(m.group(1)):
+                    if m.group(1) is not None and (not _IDENT_RE.fullmatch(m.group(1)) or m.group(1).startswith("__")):
                         raise ACTPError("UNSAFE_TEMPLATE", f"Disallowed template placeholder '{{{m.group(1)}}}'.")
             elif node.func.id == "get":
                 if len(node.args) != 2 or node.keywords or not isinstance(node.args[1], ast.Constant) or not isinstance(node.args[1].value, str):
@@ -256,6 +265,8 @@ class ACTPCompiler:
             self._validate_expr(kw.value, defined)
 
     def _validate_predicate(self, node: ast.AST) -> None:
+        if any(isinstance(n, ast.Name) and n.id.startswith("__") for n in ast.walk(node)):
+            raise ACTPError("COMPILE_ERROR", "Dunder identifiers are forbidden in filters.")
         if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
             for v in node.values:
                 self._validate_predicate(v)
@@ -310,7 +321,10 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
     if isinstance(pred, ast.UnaryOp) and isinstance(pred.op, ast.Not):
         return not _eval_predicate(pred.operand, row, regex_budget)
     if isinstance(pred, ast.Call) and isinstance(pred.func, ast.Name):
-        field_val = str(_val(pred.args[0]))
+        raw = _val(pred.args[0])
+        if raw is None:
+            return False
+        field_val = str(raw)
         pat = str(pred.args[1].value)
         if pred.func.id == "contains":
             return pat in field_val
@@ -327,16 +341,16 @@ def _eval_predicate(pred: ast.AST, row: Any, regex_budget: Optional[List[int]] =
         rhs = _val(pred.comparators[0])
         op = pred.ops[0]
         if isinstance(op, ast.Eq):
-            return lhs == rhs and (type(lhs) is bool) == (type(rhs) is bool)
+            return _enum_equal(lhs, rhs)
         if isinstance(op, ast.NotEq):
-            return lhs != rhs or (type(lhs) is bool) != (type(rhs) is bool)
+            return not _enum_equal(lhs, rhs)
         if isinstance(op, (ast.In, ast.NotIn)):
             if isinstance(rhs, str):
                 contained = isinstance(lhs, str) and (lhs in rhs)
             elif isinstance(rhs, (list, tuple, set, frozenset)):
-                contained = any(lhs == item and (type(lhs) is bool) == (type(item) is bool) for item in rhs)
+                contained = any(_enum_equal(lhs, item) for item in rhs)
             elif isinstance(rhs, dict):
-                contained = any(lhs == k and (type(lhs) is bool) == (type(k) is bool) for k in rhs.keys())
+                contained = any(_enum_equal(lhs, k) for k in rhs.keys())
             else:
                 contained = False
             return contained if isinstance(op, ast.In) else (not contained)

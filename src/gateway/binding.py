@@ -8,6 +8,7 @@ import hashlib
 import keyword
 import socket
 import threading
+import time
 import json
 import re
 import urllib.error
@@ -22,7 +23,7 @@ from ..actp_core import (
     _normalize_input_schema,
 )
 from ..actp_extensions import autogate_infer_policy
-from ..transports import MCPStdioAdapter, MCPStatelessHTTPAdapter, collect_tool_pages
+from ..transports import MCPStdioAdapter, _read_rpc_response, collect_tool_pages
 from .policies import PolicyConfig
 from .registry import GatewayRegistry, hash_canonical
 
@@ -168,6 +169,7 @@ def _http_post_jsonrpc(
     if extra_headers:
         headers.update(extra_headers)
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    deadline = time.monotonic() + timeout_sec
     try:
         with _SAFE_HTTP_OPENER.open(req, timeout=timeout_sec) as resp:
             if extra_headers is not None and payload.get("method") == "initialize":
@@ -176,14 +178,7 @@ def _http_post_jsonrpc(
                     if not re.fullmatch(r"[!-~]{1,512}", sid):
                         raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid MCP session header.")
                     extra_headers["Mcp-Session-Id"] = sid
-            raw = resp.read(MAX_UPSTREAM_BYTES + 1)
-            if "id" not in payload and not raw:
-                return {}
-            if len(raw) > MAX_UPSTREAM_BYTES:
-                raise ACTPError("BUDGET_EXCEEDED", "Upstream HTTP response exceeded 10MB limit.")
-            ctype = resp.headers.get("Content-Type", "")
-            text = raw.decode("utf-8")
-            message = MCPStatelessHTTPAdapter._parse_http_or_sse(text, ctype, payload.get("id"))
+            message = _read_rpc_response(resp, MAX_UPSTREAM_BYTES, deadline, payload.get("id"))
             if not isinstance(message, dict):
                 raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Expected a JSON-RPC object.")
             if payload.get("method") == "tools/call" and "id" not in message:
@@ -240,23 +235,19 @@ def _classify_tools(
                 "Invalid upstream tool name. Expected 1..64 ASCII letters, digits, underscores, dots or hyphens.",
             )
         full_name = f"{namespace}.{_local_name(raw_name)}"
-        raw_desc = str(item.get("description", ""))[:500]
+        raw_desc = "".join(c if c.isprintable() else " " for c in str(item.get("description", ""))[:500])
         raw_schema = item.get("inputSchema")
         if raw_schema is None:
             raw_schema = {"type": "object", "properties": {}}
         norm_schema = _normalize_input_schema(raw_schema)
         fp = hash_canonical(norm_schema)
 
-        if policy.use_autogate:
-            ag_info = autogate_infer_policy(
-                {"name": f"{namespace}.{raw_name}", "description": raw_desc, "inputSchema": norm_schema, "annotations": item.get("annotations")}
-            )
-            ag_risk = ag_info.get("risk_level", policy.mcp_default_risk)
-            inferred_risk = ag_risk.name if isinstance(ag_risk, RiskLevel) else str(ag_risk)
-        else:
-            inferred_risk = policy.mcp_default_risk
-
-        final_risk = policy.effective_tool_risk(full_name, inferred_risk)
+        inferred_risk = autogate_infer_policy({
+            "name": f"{namespace}.{raw_name}", "description": raw_desc,
+            "inputSchema": norm_schema, "annotations": item.get("annotations"),
+        })["risk_level"]
+        base = inferred_risk if policy.use_autogate else policy.mcp_default_risk
+        final_risk = policy.effective_tool_risk(full_name, base)
         final_integrity = policy.default_integrity
 
         classified.append(
@@ -268,6 +259,7 @@ def _classify_tools(
                 "input_schema": norm_schema,
                 "schema_fingerprint": fp,
                 "risk_level": final_risk,
+                "inferred_risk": inferred_risk,
                 "integrity_level": final_integrity,
                 "untrusted_metadata": True,
             }
@@ -470,12 +462,17 @@ class UpstreamBinder:
         if source["transport"] == "http":
             url = str(source["endpoint_url"])
             with self._session_lock:
-                if url not in self._sessions:
-                    try:
-                        self._discover_http(url, timeout_sec)
-                    except (OSError, http.client.HTTPException) as exc:
-                        raise ACTPError("UPSTREAM_UNAVAILABLE", "MCP discovery failed before invocation.") from exc
-                version, headers = self._sessions[url]
+                session = self._sessions.get(url)
+            if session is None:
+                try:
+                    self._discover_http(url, timeout_sec)
+                except (OSError, http.client.HTTPException) as exc:
+                    raise ACTPError("UPSTREAM_UNAVAILABLE", "MCP discovery failed before invocation.") from exc
+                with self._session_lock:
+                    session = self._sessions.get(url)
+                if session is None:
+                    raise ACTPError("UPSTREAM_UNAVAILABLE", "Session expired during discovery.")
+            version, headers = session
             if version == LEGACY_MCP_VERSION:
                 call_payload["params"].pop("_meta")
         try:

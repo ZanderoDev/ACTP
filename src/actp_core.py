@@ -242,6 +242,8 @@ class ACTPBroker:
         strict_registers: bool = False,
         plan_options: Optional[PlanOptions] = None,
     ):
+        if type(max_registers) is not int or not 0 <= max_registers <= 256:
+            raise ACTPError("INVALID_PARAMS", "max_registers must be an integer in 0..256.")
         self.plan_options = PlanOptions() if plan_options is None else plan_options
         self.session_id = session_id or f"sess_{secrets.token_hex(6)}"
         self._session_secret = session_secret or secrets.token_bytes(32)
@@ -341,8 +343,8 @@ class ACTPBroker:
         if not isinstance(ref, str):
             raise ACTPError("CAP_FORGERY_DETECTED", "Capability reference must be a string.")
         if ref.startswith("$"):
-            m = self._REGISTER_RE.match(ref)
-            if not m:
+            m = self._REGISTER_RE.fullmatch(ref)
+            if not m or len(ref) > 4:
                 raise ACTPError("CAP_FORGERY_DETECTED", f"Malformed session register alias '{ref}'.")
             idx = int(m.group(1))
             with self._register_lock:
@@ -414,7 +416,7 @@ class ACTPBroker:
 
     @classmethod
     def _validate_tool_name(cls, name: Any) -> str:
-        if not isinstance(name, str) or not cls._VALID_TOOL_NAME_RE.match(name):
+        if not isinstance(name, str) or not cls._VALID_TOOL_NAME_RE.fullmatch(name):
             raise ACTPError(
                 "INVALID_TOOL_NAME",
                 f"Invalid tool name {name!r}: must match 'namespace.tool' using valid identifiers.",
@@ -444,7 +446,7 @@ class ACTPBroker:
         ns = name.split(".", 1)[0]
 
         def _decorator(fn: Callable[[Dict[str, Any]], Any]) -> Callable[[Dict[str, Any]], Any]:
-            desc = summary or (fn.__doc__.strip().splitlines()[0] if fn.__doc__ else name)
+            desc = summary or (fn.__doc__.strip().splitlines()[0] if fn.__doc__ and fn.__doc__.strip() else name)
             self.register_tool(
                 ToolSpec(
                     name=name,
@@ -469,6 +471,8 @@ class ACTPBroker:
             self._validate_tool_name(spec.name)
         elif not isinstance(spec.name, str) or not spec.name.strip():
             raise ACTPError("INVALID_TOOL_NAME", "Tool name must be a non-empty string.")
+        elif spec.name.split(".", 1)[0].lower() == "actp":
+            self._validate_tool_name(spec.name)
         existing = self.tools.get(spec.name)
         if existing is not None and not allow_overwrite:
             if spec.untrusted_metadata and not existing.untrusted_metadata:
@@ -590,6 +594,10 @@ class ACTPBroker:
 
     def find(self, query: str, detail: str = "compact", k: int = 5,
              *, namespace: Optional[str] = None) -> Dict[str, Any]:
+        if (not isinstance(query, str) or type(k) is not int
+                or detail not in ("catalog", "compact", "full")
+                or (namespace is not None and not isinstance(namespace, str))):
+            raise ACTPError("INVALID_PARAMS", "Invalid discovery parameters.")
         spec_list = [spec for spec in self.tools.values() if namespace is None or spec.namespace == namespace]
         if query.strip() == "*" or detail == "catalog":
             ns_map: Dict[str, List[str]] = {}
@@ -655,7 +663,9 @@ class ACTPBroker:
             def _sanitize_untrusted_schema(obj: Any) -> Any:
                 if isinstance(obj, dict):
                     return {
-                        k: _sanitize_untrusted_schema(v)
+                        k: ({name: _sanitize_untrusted_schema(prop) for name, prop in v.items()}
+                            if k == "properties" and isinstance(v, dict) else
+                            v if k in ("const", "enum") else _sanitize_untrusted_schema(v))
                         for k, v in obj.items()
                         if k not in {"description", "title", "examples", "$comment"}
                     }
@@ -719,7 +729,7 @@ class ACTPBroker:
                     r"\b(?:no errors?|errors?\s*[:=]\s*(?:none|false|0))\b", low)
             elif domain == "int":
                 m = re.search(r"\b(\d+)\b", text)
-                extracted[field_name] = min(4095, max(0, int(m.group(1)))) if m else 0
+                extracted[field_name] = min(4095, max(0, int(m.group(1).lstrip("0")[:5] or "0"))) if m else 0
             else:
                 raise ACTPError("UNSAFE_Q_SCHEMA", f"q_extract domain for '{field_name}' must be finite enum, 'bool', or 'int'.")
         return extracted
@@ -762,6 +772,7 @@ class ACTPBroker:
 
     def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str], request_approval=None) -> Optional[ast.Call]:
         approved = []
+        writes_seen = False
         if approval_token is not None and not isinstance(approval_token, str):
             raise ACTPError("INVALID_APPROVAL", "Expected an approval token.")
         static_labels: Dict[str, CapabilityLabel] = {}
@@ -769,7 +780,7 @@ class ACTPBroker:
         plan_q_entropy = 0.0
 
         def _infer_label(node: ast.AST) -> CapabilityLabel:
-            nonlocal plan_q_entropy
+            nonlocal plan_q_entropy, writes_seen
             if isinstance(node, ast.Constant):
                 return CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "lit")
             if isinstance(node, ast.Name):
@@ -894,6 +905,10 @@ class ACTPBroker:
                             "IFC_CONTROL_PLANE_BLOCK",
                             f"Pre-flight blocked high-risk sink '{tool_name}' because control plane is tainted ({taint_src}).",
                         )
+                    if has_valid_appr and static_args is None and writes_seen:
+                        raise ACTPError("INVALID_APPROVAL", "Resolve dynamic approval arguments before other writes.")
+                    if spec.risk_level != RiskLevel.READ_ONLY:
+                        writes_seen = True
                     tool_out = CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")
                     return CapabilityLabel.combine([tool_out] + arg_labels + [cur_pc], tool_name)
             return CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "unknown")
@@ -909,7 +924,7 @@ class ACTPBroker:
     def _eval_literal_only(self, node: ast.AST) -> Any:
         if isinstance(node, ast.Constant):
             return node.value
-        if isinstance(node, ast.List):
+        if isinstance(node, (ast.List, ast.Tuple)):
             return [self._eval_literal_only(e) for e in node.elts]
         if isinstance(node, ast.Dict):
             out: Dict[Any, Any] = {}
@@ -1009,7 +1024,18 @@ class ACTPBroker:
         try:
             steps = self.compiler.compile(plan)
             approved_call = self._preflight_verify(steps, approval_token, _request_approval)
+            if _gateway_approval_id is not None:
+                for step in steps:
+                    for call in ast.walk(step.expr):
+                        if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                                and call is not approved_call):
+                            tool = self.tools.get(f"{call.func.value.id}.{call.func.attr}")
+                            if tool and tool.risk_level == RiskLevel.HIGH_SINK:
+                                raise ACTPError("INVALID_APPROVAL", "Split separately approved calls into individual plans.")
             options.verify(steps)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            return {"ok": False, "stage": "preflight", "code": "SCHEMA_VIOLATION",
+                    "error": "Invalid plan arguments.", "side_effects": 0}
         except ACTPError as exc:
             with self._metrics_lock:
                 self.metrics.preflight_rejects += 1
@@ -1027,6 +1053,24 @@ class ACTPBroker:
         response_info = {}
         completed_caps: Dict[str, str] = {}
 
+        def _rollback():
+            rolled_back: List[str] = []
+            rollback_errors: List[str] = []
+            if rollback_on_error:
+                for w_spec, w_args, w_res, w_key, w_expiry in reversed(executed_writes):
+                    if w_spec.compensate is not None:
+                        try:
+                            with self._acquire_idem_lock(w_key):
+                                w_spec.compensate(w_args, w_res)
+                                with self._idem_guard_lock:
+                                    current = self._idempotency_journal.get(w_key)
+                                    if current and current[1] == w_expiry:
+                                        del self._idempotency_journal[w_key]
+                            rolled_back.append(w_spec.name)
+                        except Exception as comp_exc:
+                            rollback_errors.append(f"{w_spec.name}:{type(comp_exc).__name__}")
+            return rolled_back, rollback_errors
+
         def _eval_node(node: ast.AST, *, count_only: bool = False) -> Tuple[Any, CapabilityLabel, Optional[CASEntry]]:
             _check_deadline()
             if isinstance(node, ast.Constant):
@@ -1041,7 +1085,7 @@ class ACTPBroker:
                 for elt in node.elts:
                     v, lb, _ = _eval_node(elt)
                     vals.append(v); lbs.append(lb)
-                return (vals if isinstance(node, ast.List) else tuple(vals)), CapabilityLabel.combine(lbs, "seq"), None
+                return vals, CapabilityLabel.combine(lbs, "seq"), None
             if isinstance(node, ast.Dict):
                 out_d, lbs = {}, []
                 for k_n, v_n in zip(node.keys, node.values):
@@ -1451,21 +1495,7 @@ class ACTPBroker:
                     final_val = val
             except Exception as exc:
                 code = exc.code if isinstance(exc, ACTPError) else type(exc).__name__
-                rolled_back: List[str] = []
-                rollback_errors: List[str] = []
-                if rollback_on_error:
-                    for w_spec, w_args, w_res, w_key, w_expiry in reversed(executed_writes):
-                        if w_spec.compensate is not None:
-                            try:
-                                with self._acquire_idem_lock(w_key):
-                                    w_spec.compensate(w_args, w_res)
-                                    with self._idem_guard_lock:
-                                        current = self._idempotency_journal.get(w_key)
-                                        if current and current[1] == w_expiry:
-                                            del self._idempotency_journal[w_key]
-                                rolled_back.append(w_spec.name)
-                            except Exception as comp_exc:
-                                rollback_errors.append(f"{w_spec.name}:{type(comp_exc).__name__}")
+                rolled_back, rollback_errors = _rollback()
                 if restricted_pc_flag[0]:
                     res_redacted: Dict[str, Any] = {
                         "ok": False,
@@ -1501,7 +1531,9 @@ class ACTPBroker:
 
         # CRITICAL FIX: Enforce confidentiality `readers` at the terminal broker output boundary!
         if not final_entry.label.allows_egress(self.caller_principal):
+            rolled, errors = _rollback()
             return {
+                "rolled_back": rolled, "rollback_errors": errors,
                 "ok": False,
                 "stage": "runtime",
                 "code": "IFC_TERMINAL_CONFIDENTIALITY_BLOCK",
@@ -1513,7 +1545,9 @@ class ACTPBroker:
             if reg_alias is None:
                 response_info["register_exhausted"] = True
         except ACTPError as exc:
-            return {"ok": False, "stage": "runtime", "code": exc.code, "error": exc.message}
+            rolled, errors = _rollback()
+            return {"ok": False, "stage": "runtime", "code": exc.code, "error": exc.message,
+                    "rolled_back": rolled, "rollback_errors": errors}
 
         if final_entry.label.integrity >= IntegrityLevel.UNTRUSTED:
             if allow_raw_untrusted_return:

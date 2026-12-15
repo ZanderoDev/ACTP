@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import hashlib
 import hmac
 import json
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-from .crypto import DEFAULT_HOME_DIR, atomic_write_secret, ensure_secure_dir
+from .crypto import secret_lock, DEFAULT_HOME_DIR, atomic_write_secret, ensure_secure_dir
 
 
 LOOPBACK_HOSTS: Set[str] = {"127.0.0.1", "localhost", "::1", "[::1]"}
@@ -62,27 +63,19 @@ class TokenManager:
         self.token_path = self.home_dir / "tokens.json"
         self._lock = threading.RLock()
         self._records: Dict[str, Dict[str, Any]] = {}
-        self._file_sig: Optional[Tuple[int, int, int]] = None
+        self._file_sig: Optional[Tuple[int, ...]] = None
         with self._writer_lock() if initialize else nullcontext():
             self._load()
 
     @contextmanager
     def _writer_lock(self):
-        # Lock a stable sibling because atomic replacement changes the token file inode.
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-        with self._lock, os.fdopen(os.open(self.home_dir / "tokens.lock", flags, 0o600), "r+b") as lock:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            yield  # Closing the handle releases the lock, including on error.
+        with self._lock, secret_lock(self.home_dir / "tokens.lock"):
+            yield
 
-    def _stat_sig(self) -> Optional[Tuple[int, int, int]]:
+    def _stat_sig(self) -> Optional[Tuple[int, ...]]:
         try:
             st = os.stat(self.token_path)
-            return (st.st_ino, st.st_mtime_ns, st.st_size)
+            return (st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_ctime_ns)
         except FileNotFoundError:
             return None
 
@@ -103,7 +96,7 @@ class TokenManager:
                     )
             data = json.loads(self.token_path.read_text(encoding="utf-8"))
             self._records = _token_records(data)
-            self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+            self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_ctime_ns)
 
     def _reload_if_changed(self, *, fail_closed: bool = True) -> None:
         with self._lock:
@@ -128,7 +121,7 @@ class TokenManager:
                         )
                 data = json.loads(self.token_path.read_text(encoding="utf-8"))
                 self._records = _token_records(data)
-                self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+                self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_ctime_ns)
             except (OSError, ValueError, RecursionError):
                 if fail_closed:
                     self._records = {}
@@ -217,7 +210,7 @@ class TokenManager:
             matched: Optional[Dict[str, Any]] = None
             for rec in self._records.values():
                 stored_hash = str(rec.get("token_hash", ""))
-                if hmac.compare_digest(candidate_hash, stored_hash):
+                if stored_hash.isascii() and hmac.compare_digest(candidate_hash, stored_hash):
                     matched = rec
             if not matched or matched.get("revoked"):
                 return None
@@ -236,7 +229,7 @@ def validate_host_header(
     """Validate HTTP Host header against loopback/explicit allowlist (anti-DNS-rebinding)."""
     if not host_header or not isinstance(host_header, str):
         return False
-    allowed = allowed_hosts if allowed_hosts is not None else LOOPBACK_HOSTS
+    allowed = {h.lower() for h in allowed_hosts} if allowed_hosts is not None else LOOPBACK_HOSTS
     raw = host_header.strip().lower()
     if not raw or "@" in raw or "/" in raw or " " in raw or "\t" in raw or "\r" in raw or "\n" in raw:
         return False
@@ -286,7 +279,8 @@ def validate_origin_header(
         return False
     try:
         parsed = urlparse(raw)
-        _ = parsed.port  # Validates numeric port 0..65535
+        if parsed.port == 0:
+            return False
     except ValueError:
         return False
     if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
@@ -315,7 +309,7 @@ def redact_sensitive(obj: Any) -> Any:
     if isinstance(obj, list):
         return [redact_sensitive(x) for x in obj]
     if isinstance(obj, str):
-        if "actp_gw_" in obj or obj.lower().startswith("bearer "):
+        if "actp_gw_" in obj or re.search(r"(?i)\bbearer\s+\S", obj):
             return "[REDACTED]"
         return obj
     return obj

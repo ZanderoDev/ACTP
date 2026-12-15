@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .registry import GatewayRegistry
 from .binding import NAMESPACE_RE
-from .installers import _write_config
+from .installers import _write_config, validate_gateway_url
 
 
 def sanitize_untrusted_description(raw: str, max_len: int = 240) -> str:
@@ -28,6 +28,7 @@ def _identifier(value: object) -> str:
 
 def generate_actp_md(gateway_url: str = "http://127.0.0.1:1400") -> str:
     """Generate universal `ACTP.md` bootstrap instructions for any AI agent harness."""
+    validate_gateway_url(gateway_url)
     return f"""# ACTP - Universal Agent Execution Layer (`ACTP.md`)
 
 You are connected to **ACTP Gateway** (`{gateway_url}`).
@@ -126,6 +127,8 @@ def sync_skills(
     auto_approve: bool = False,
 ) -> List[Dict[str, Any]]:
     """Generate/update `actp-<ns>/SKILL.md` files with unified diff and approval gate."""
+    if output_dir.exists() and not output_dir.is_dir():
+        raise ValueError("Skill output must be a directory")
     cur_rev = registry.current_revision()
     sources = (
         [registry.get_source_by_name(namespace)]
@@ -145,11 +148,18 @@ def sync_skills(
         skill_dir = output_dir / f"actp-{ns}"
         skill_file = skill_dir / "SKILL.md"
 
-        if (skill_dir.is_symlink() or skill_file.is_symlink()
+        if ((skill_dir.exists() and not skill_dir.is_dir())
+                or (skill_file.exists() and not skill_file.is_file())
+                or skill_dir.is_symlink() or skill_file.is_symlink()
                 or skill_file.resolve().parent.parent != output_dir.resolve()):
             raise ValueError("Unsafe skill output path")
         existing_text = skill_file.read_text(encoding="utf-8") if skill_file.exists() else None
-        previous = registry.get_skill_state(ns)
+        state_key = ns + ":" + hashlib.sha256(str(skill_file.resolve()).encode()).hexdigest()
+        previous = registry.get_skill_state(state_key)
+        if previous is None:
+            legacy = registry.get_skill_state(ns)
+            if legacy and Path(legacy["skill_path"]).resolve() == skill_file.resolve():
+                previous = legacy
         if previous and existing_text is not None:
             # Compare with the revision already approved for these exact contents.
             if existing_text == generate_namespace_skill(ns, tools, previous["last_synced_rev"]):
@@ -188,7 +198,7 @@ def sync_skills(
 
         skill_dir.mkdir(parents=True, exist_ok=True)
         _write_config(skill_file, content)
-        registry.upsert_skill_state(ns, cur_rev, str(skill_file), content_hash)
+        registry.upsert_skill_state(state_key, cur_rev, str(skill_file), content_hash)
         results.append(
             {
                 "namespace": ns,

@@ -16,11 +16,16 @@ from .registry import GatewayRegistry
 
 
 def _check_mode(path: Path, expected_mask: int, label: str) -> Dict[str, Any]:
-    if not path.exists():
-        return {"check": label, "ok": False, "detail": f"Missing: {path}"}
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        return {"check": label, "ok": False, "detail": str(exc)}
+    check_type = stat.S_ISDIR if expected_mask == 0o700 else stat.S_ISREG
+    if not check_type(info.st_mode):
+        return {"check": label, "ok": False, "detail": "Wrong file type or symbolic link"}
     if os.name != "posix":
         return {"check": label, "ok": True, "detail": "Non-POSIX platform (skipped chmod check)"}
-    mode = stat.S_IMODE(path.stat().st_mode)
+    mode = stat.S_IMODE(info.st_mode)
     ok = (mode & 0o077) == 0 and mode == expected_mask
     return {
         "check": label,
@@ -92,6 +97,9 @@ def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> 
         if initialize:
             GatewayRegistry(base).close()
         uri = (base / "registry.db").resolve().as_uri() + "?mode=ro"
+        wal = base / "registry.db-wal"
+        if not os.access(base, os.W_OK) and (not wal.exists() or not wal.stat().st_size):
+            uri += "&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as db:
             integ = db.execute("PRAGMA integrity_check").fetchone()[0]
             sources = db.execute("SELECT count(*) FROM sources WHERE status='active'").fetchone()[0]

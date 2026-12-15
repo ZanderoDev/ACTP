@@ -15,6 +15,7 @@ import json
 import os
 import secrets
 import stat
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -82,6 +83,20 @@ def hkdf_sha256(ikm: bytes, *, salt: bytes, info: bytes, length: int = 32) -> by
     return hkdf_expand(prk, info, length)
 
 
+@contextmanager
+def secret_lock(path):
+    # Lock a stable sibling because atomic replacement changes the secret file inode.
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "r+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield  # Closing the handle releases the lock, including on error.
+
+
 class KeyRing:
     """Versioned master key ring stored atomically at `<home>/master.key` (0600).
 
@@ -96,7 +111,8 @@ class KeyRing:
         self.key_path = self.home_dir / "master.key"
         self._active_key_id: str = ""
         self._keys: Dict[str, bytes] = {}
-        self._load_or_init()
+        with secret_lock(self.home_dir / "master.lock") if initialize else nullcontext():
+            self._load_or_init()
 
     def _load_or_init(self) -> None:
         if not self.key_path.exists():
@@ -135,17 +151,25 @@ class KeyRing:
 
     def rotate_key(self) -> str:
         """Generate a new active master key while keeping older keys for migration."""
+        with secret_lock(self.home_dir / "master.lock"):
+            if not self.key_path.exists():
+                raise FileNotFoundError(self.key_path)
+            self._load_or_init()
+            return self._rotate_locked()
+
+    def _rotate_locked(self):
         idx = len(self._keys) + 1
         while f"k{idx}" in self._keys:
             idx += 1
         new_id = f"k{idx}"
-        self._keys[new_id] = secrets.token_bytes(32)
-        self._active_key_id = new_id
+        keys = {**self._keys, new_id: secrets.token_bytes(32)}
         payload = {
-            "active_key_id": self._active_key_id,
-            "keys": {k: v.hex() for k, v in self._keys.items()},
+            "active_key_id": new_id,
+            "keys": {k: v.hex() for k, v in keys.items()},
         }
         atomic_write_secret(self.key_path, json.dumps(payload, indent=2).encode("utf-8"))
+        self._keys = keys
+        self._active_key_id = new_id
         return new_id
 
     def derive_secret(

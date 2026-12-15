@@ -90,6 +90,10 @@ AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum men
 
 ### Perilaku gateway pada kode di branch ini
 
+- Setelah memperbarui registry lama, jalankan `actp sync` untuk memperbarui klasifikasi AutoGate. Saat AutoGate aktif, tool tanpa klasifikasi awal memerlukan persetujuan sampai sinkronisasi kecuali ada kebijakan eksplisit. Menghapus override memulihkan hasil inferensi atau nilai default jika AutoGate nonaktif.
+- Melepas atau mengganti sumber membatalkan persetujuan yang belum digunakan. Ajukan satu aksi yang memerlukan persetujuan per plan native dengan `approval_id` yang sesuai. Selesaikan argumen dinamis sebelum operasi tulis lain. Saat kebijakan berubah, gateway dapat mengembalikan HTTP 503 sampai panggilan native yang aktif selesai.
+- Validator menerapkan `const`, batas angka eksklusif dan `additionalProperties` berbentuk skema. Registrasi ditolak jika skema memakai konstruksi yang belum didukung seperti `anyOf`, `oneOf`, `allOf`, `not` atau `$ref`. Sederhanakan skema upstream sebelum bind.
+- Jika memakai `SQLiteCASBackend` bersama, tutup backend setelah semua broker yang memakainya ditutup.
 - Atur guard per tool lewat `[[tools."demo.record".value_guards]]` dengan `arg`, `op` dan salah satu dari `value` atau `ref`. Guard hanya berlaku untuk argumen yang disebut. Compat dan VM mandiri menolak guard referensi karena tidak memiliki register sesi tepercaya. Gateway tetap mewajibkan persetujuan HIGH_SINK. Setelah discovery, ajukan argumen literal lalu ulangi plan native yang sama dengan `approval_id` yang disetujui.
 - Sesi native dibatasi 32 per principal dan 256 per engine. Sesi menganggur kedaluwarsa setelah satu jam atau `cas_ttl_sec`, mana yang lebih lama. Gunakan kembali handle sepanjang 1–64 karakter tanpa spasi di awal atau akhir untuk mempertahankan register.
 - Gateway memvalidasi kebijakan sebelum menampilkan atau menjalankan tool. Pengaturan tak dikenal, file hilang, dan kebijakan tidak valid menghentikan akses tool. Gunakan tanda kutip untuk nama tool di TOML. Perubahan `cas_mode`, alamat server, dan port memerlukan restart.

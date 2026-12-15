@@ -17,6 +17,16 @@ from .binding import MODERN_MCP_VERSION
 SUPPORTED_CLIENTS = ("hermes", "claude", "codex", "vscode")
 
 
+def validate_gateway_url(gateway_url: str) -> None:
+    if not isinstance(gateway_url, str) or any(
+            not c.isprintable() or c.isspace() or c in ('"', chr(92), chr(96), "<", ">") for c in gateway_url):
+        raise ValueError("Invalid gateway URL")
+    parsed = urlsplit(gateway_url)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+            or parsed.query or parsed.fragment or parsed.port == 0):
+        raise ValueError("Expected HTTP(S) gateway URL")
+
+
 def generate_client_config(
     client: str,
     *,
@@ -30,12 +40,9 @@ def generate_client_config(
         raise ValueError(f"Unsupported client '{client}'. Choose from: {', '.join(SUPPORTED_CLIENTS)}")
     if mode not in ("native", "compat"):
         raise ValueError("Unknown MCP mode")
-    if any(not ch.isprintable() or ch.isspace() or ch in ('"', "\\") for ch in gateway_url + bearer_token):
+    validate_gateway_url(gateway_url)
+    if any(not ch.isprintable() or ch.isspace() or ch in ('"', "\\") for ch in bearer_token):
         raise ValueError("Invalid gateway URL or token")
-    parsed = urlsplit(gateway_url)
-    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
-            or parsed.query or parsed.fragment or parsed.port == 0):
-        raise ValueError("Expected HTTP(S) gateway URL")
     endpoint = f"{gateway_url.rstrip('/')}/mcp" if mode == "native" else f"{gateway_url.rstrip('/')}/mcp/compat"
 
     if c == "hermes":
@@ -107,42 +114,69 @@ def _merge_config(client: str, original: str, snippet: str, template: str) -> st
     from .policies import tomllib
     if not original.strip():
         return snippet
-    pattern = re.escape(template).replace(re.escape("Bearer "), "Bearer actp_gw_[A-Za-z0-9_-]+")
-    if re.fullmatch(pattern, original):
-        return snippet
-    if client == "codex":
+    toml = client == "codex"
+    if toml:
         parse = tomllib.loads
-        merged = original.rstrip("\n") + "\n\n" + snippet
     else:
         try:
             import yaml
         except ImportError as exc:
             raise ValueError("For existing Hermes YAML install actp[hermes] or use a separate --output.") from exc
 
+        class UniqueLoader(yaml.SafeLoader):
+            def construct_mapping(self, node, deep=False):
+                mapping = super().construct_mapping(node, deep)
+                if len(mapping) != len(node.value):
+                    raise ValueError("Duplicate YAML key")
+                return mapping
+
         def parse(text):
             try:
-                return yaml.safe_load(text)
-            except yaml.YAMLError as exc:
+                return yaml.load(text, Loader=UniqueLoader)
+            except (yaml.YAMLError, RecursionError) as exc:
                 raise ValueError("Cannot safely merge Hermes YAML. Use a separate --output.") from exc
 
-        header = re.search(r"(?m)^mcp_servers:[ \t]*(?:#.*)?$", original)
-        if header:
-            merged = original[:header.end()] + "\n" + snippet.split("\n", 1)[1] + original[header.end():]
-        else:
-            merged = original.rstrip("\n") + "\n\n" + snippet
-
     before = parse(original)
-    if not isinstance(before, dict) or not isinstance(before.get("mcp_servers", {}), dict):
-        raise ValueError("Expected a client configuration mapping. Use a separate --output.")
+    if not toml and before is None:
+        before = {}
+    if not isinstance(before, dict):
+        raise ValueError("Expected a client configuration mapping.")
+    if not toml and before.get("mcp_servers") is None:
+        before["mcp_servers"] = {}
     servers = before.setdefault("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("Expected an MCP servers mapping.")
+
+    header = re.search(r"(?m)^mcp_servers:[ \t]*(?:\{[ \t]*\}[ \t]*)?(?:#.*)?$", original)
+    indent = 2
+    if not toml and header:
+        first = re.search(r"(?m)^( +)[^ #\n]", original[header.end():])
+        if first:
+            indent = len(first[1])
+
+    def block(text):
+        if toml:
+            return text
+        body = text.split("\n", 1)[1]
+        return "".join(" " * indent + line[2:] for line in body.splitlines(keepends=True))
+
     if "actp" in servers:
-        # Only replace a previously generated block. Preserve adjacent user settings.
-        block = template if client == "codex" else template.split("\n", 1)[1]
-        replacement = snippet if client == "codex" else snippet.split("\n", 1)[1]
-        block_pattern = re.escape(block).replace(re.escape("Bearer "), "Bearer actp_gw_[A-Za-z0-9_-]+")
-        merged, count = re.subn("(?m)^" + block_pattern, lambda _: replacement, original)
+        old = servers["actp"]
+        if not isinstance(old, dict) or not isinstance(old.get("url"), str):
+            raise ValueError("Existing ACTP configuration differs. Use a separate --output.")
+        url = parse(template)["mcp_servers"]["actp"]["url"]
+        previous = block(template).replace(url, old["url"]).rstrip("\n")
+        pattern = re.escape(previous).replace(re.escape("Bearer "), "Bearer actp_gw_[A-Za-z0-9_-]+")
+        merged, count = re.subn("(?m)^" + pattern + "$", lambda _: block(snippet).rstrip("\n"), original)
         if count != 1:
             raise ValueError("Existing ACTP configuration differs. Use a separate --output.")
+    elif not toml and header:
+        line = re.sub(r"^mcp_servers:\s*\{[ \t]*\}", "mcp_servers:", header[0])
+        merged = original[:header.start()] + line + "\n" + block(snippet) + original[header.end():]
+    else:
+        if toml:
+            original = re.sub(r"(?m)^mcp_servers[ \t]*=[ \t]*\{[ \t]*\}[ \t]*(?=#|$)", "", original)
+        merged = original.rstrip("\n") + "\n\n" + snippet
     servers["actp"] = parse(snippet)["mcp_servers"]["actp"]
     if parse(merged) != before:
         raise ValueError("Cannot merge without changing other settings. Use a separate --output.")
@@ -168,7 +202,10 @@ def install_client(
         raw_out = Path(output_path)
         if ".." in raw_out.parts:
             raise ValueError(f"Refusing path traversal in output_path: {output_path}")
-        resolved = raw_out.expanduser().resolve()
+        raw_out = raw_out.expanduser().absolute()
+        if any(path.is_symlink() for path in (raw_out, *raw_out.parents)):
+            raise ValueError("Refusing symbolic links in output path")
+        resolved = raw_out.resolve()
         allowed_roots = (Path.home().resolve(), Path.cwd().resolve())
         if not any(resolved == r or r in resolved.parents for r in allowed_roots):
             raise ValueError(

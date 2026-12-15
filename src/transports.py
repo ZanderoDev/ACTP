@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import select
 import subprocess
 import threading
@@ -13,7 +14,7 @@ import urllib.request
 from typing import Any, Callable, Dict, FrozenSet, List, Optional
 
 from .labels import ACTPError, IntegrityLevel, PUBLIC_READERS, RiskLevel
-from .schema import ToolSpec, _normalize_input_schema
+from .schema import ToolSpec, _normalize_input_schema, _validate_tree
 
 
 def _finite_float(value):
@@ -38,6 +39,55 @@ def _rpc_json(text):
         return obj
     except (ValueError, RecursionError) as exc:
         raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid JSON response.") from exc
+
+
+def _read_rpc_response(resp, limit, deadline, expected_id):
+    """Bound the entire body read, including streams that never reach EOF."""
+    ctype = resp.headers.get("Content-Type", "")
+    stream = "text/event-stream" in ctype.lower()
+    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+    read = getattr(resp, "read1", None) or resp.read
+    buf = bytearray()
+    consumed = start = scan = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("MCP HTTP deadline exceeded")
+        if sock is not None and sock.fileno() >= 0:
+            sock.settimeout(remaining)
+        chunk = read(min(65536, limit + 1 - consumed))
+        if time.monotonic() >= deadline:
+            raise TimeoutError("MCP HTTP deadline exceeded")
+        if not chunk:
+            break
+        consumed += len(chunk)
+        if consumed > limit:
+            raise ACTPError("OBJECT_TOO_LARGE", "MCP HTTP response exceeded byte limit.")
+        buf.extend(chunk)
+        if stream:
+            for match in _EVENT_END.finditer(buf, scan):
+                event = buf[start:match.start()].decode("utf-8")
+                start = match.end()
+                result = MCPStatelessHTTPAdapter._parse_http_or_sse(event, ctype, expected_id, partial=True)
+                if result is not None:
+                    return result
+            scan = max(start, len(buf) - 3)
+    if not buf and expected_id is None:
+        return {}
+    return MCPStatelessHTTPAdapter._parse_http_or_sse(buf[start:].decode("utf-8"), ctype, expected_id)
+
+
+_EVENT_END = re.compile(rb"\r\n\r\n|\n\n|\r\r|\r\n\n|\n\r\n")
+
+
+def _tool_text(text):
+    try:
+        value = json.loads(text, parse_float=_finite_float, parse_constant=_finite_float)
+        _validate_tree(value)
+        return value
+    except (ACTPError, ValueError, RecursionError):
+        # Text content is permitted to be plain text.
+        return text
 
 
 def _tool_content(res):
@@ -68,7 +118,9 @@ class BrokerCredentialVault:
                 raise ACTPError("VAULT_SECRET_MISSING", f"Secret '{vault_uri}' not found in broker vault.")
             return self._secrets[vault_uri]
 
-    def scrub_value(self, value: Any) -> Any:
+    def scrub_value(self, value: Any, _depth=0) -> Any:
+        if _depth > 128:
+            raise ACTPError("BUDGET_EXCEEDED", "Vault value nesting limit exceeded.")
         with self._lock:
             secrets_snapshot = sorted(self._secrets.values(), key=len, reverse=True)
         if not secrets_snapshot:
@@ -80,9 +132,9 @@ class BrokerCredentialVault:
                     out = out.replace(sec, "[REDACTED_VAULT_SECRET]")
             return out
         if isinstance(value, (set, frozenset)):
-            return type(value)(self.scrub_value(x) for x in value)
+            return type(value)(self.scrub_value(x, _depth + 1) for x in value)
         if isinstance(value, bytearray):
-            return bytearray(self.scrub_value(bytes(value)))
+            return bytearray(self.scrub_value(bytes(value), _depth + 1))
         if isinstance(value, bytes):
             out_b = value
             for sec in secrets_snapshot:
@@ -91,11 +143,11 @@ class BrokerCredentialVault:
                     out_b = out_b.replace(sec_b, b"[REDACTED_VAULT_SECRET]")
             return out_b
         if isinstance(value, list):
-            return [self.scrub_value(x) for x in value]
+            return [self.scrub_value(x, _depth + 1) for x in value]
         if isinstance(value, tuple):
-            return tuple(self.scrub_value(x) for x in value)
+            return tuple(self.scrub_value(x, _depth + 1) for x in value)
         if isinstance(value, dict):
-            return {self.scrub_value(k): self.scrub_value(v) for k, v in value.items()}
+            return {self.scrub_value(k, _depth + 1): self.scrub_value(v, _depth + 1) for k, v in value.items()}
         return value
 
 
@@ -227,6 +279,10 @@ class MCPStdioAdapter:
                 raise
 
     def close(self) -> None:
+        with self._io_lock:
+            self._close_locked()
+
+    def _close_locked(self):
         if self._proc is not None:
             for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
                 if stream is not None and not stream.closed:
@@ -286,7 +342,7 @@ class MCPStdioAdapter:
                 resp_id = resp.get("id")
                 # Peer requests use an independent ID space, even during initialization.
                 if "method" in resp:
-                    if "id" in resp:
+                    if resp_id is not None:
                         reply = {"jsonrpc": "2.0", "id": resp_id}
                         if resp["method"] == "ping":
                             reply["result"] = {}
@@ -360,10 +416,7 @@ class MCPStdioAdapter:
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
             if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
-                try:
-                    return json.loads(txt, parse_constant=lambda _c: (_ for _ in ()).throw(ValueError("Non-finite JSON constant")))
-                except (json.JSONDecodeError, ValueError, RecursionError):
-                    return txt
+                return _tool_text(txt)
             return content
         return _call
 
@@ -438,7 +491,7 @@ class MCPStatelessHTTPAdapter:
                 raise
 
     @staticmethod
-    def _parse_http_or_sse(raw_text: str, content_type: str, expected_id: Optional[int] = None) -> Dict[str, Any]:
+    def _parse_http_or_sse(raw_text: str, content_type: str, expected_id: Optional[int] = None, *, partial=False) -> Optional[Dict[str, Any]]:
         if "text/event-stream" not in content_type.lower() and not raw_text.lstrip().startswith(("data:", "event:")):
             return _rpc_json(raw_text)
         lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -456,6 +509,8 @@ class MCPStatelessHTTPAdapter:
                     continue
                 if expected_id is None or (type(obj.get("id")) is type(expected_id) and obj["id"] == expected_id):
                     return obj
+        if partial:
+            return None
         raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "No matching SSE result.")
 
     def _rpc(self, method: str, params: Dict[str, Any], _retry_init: bool = True) -> Dict[str, Any]:
@@ -485,6 +540,7 @@ class MCPStatelessHTTPAdapter:
             headers=headers,
             method="POST",
         )
+        deadline = time.monotonic() + self.rpc_timeout_sec
         try:
             resp_ctx = urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec)
         except urllib.error.HTTPError as exc:
@@ -510,19 +566,17 @@ class MCPStatelessHTTPAdapter:
                 with self._session_lock:
                     if self._session_id == session and (method == "initialize" or not self._needs_init):
                         self._session_id = sid
-            ctype = resp.headers.get("Content-Type", "application/json")
-            raw_bytes = resp.read(self.max_response_bytes + 1)
-            if len(raw_bytes) > self.max_response_bytes:
-                raise ACTPError("OBJECT_TOO_LARGE", "MCP HTTP response exceeded max_response_bytes.")
-            payload = self._parse_http_or_sse(raw_bytes.decode("utf-8", errors="replace"), ctype, expected_id=expected_id)
+            payload = _read_rpc_response(resp, self.max_response_bytes, deadline, expected_id)
         if not isinstance(payload, dict):
             raise RuntimeError("Invalid MCP HTTP JSON-RPC response (expected object).")
         resp_id = payload.get("id")
-        if "id" not in payload or isinstance(resp_id, bool) or resp_id != expected_id:
+        if type(resp_id) is not int or resp_id != expected_id or "method" in payload:
             raise RuntimeError(f"MCP HTTP JSON-RPC response id mismatch (expected {expected_id}).")
         if payload.get("error") is not None:
             raise RuntimeError(f"MCP Streamable HTTP error: {payload['error']}")
-        return payload.get("result", {})
+        if not isinstance(payload.get("result"), dict):
+            raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Missing or invalid HTTP result.")
+        return payload["result"]
 
     def discover_tools(self, use_autogate: bool = True, allow_new_tools: bool = False, default_risk: RiskLevel = RiskLevel.HIGH_SINK) -> List[ToolSpec]:
         raw_tools = collect_tool_pages(lambda params: self._rpc("tools/list", params))
@@ -571,9 +625,6 @@ class MCPStatelessHTTPAdapter:
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
             if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
-                try:
-                    return json.loads(txt, parse_constant=lambda _c: (_ for _ in ()).throw(ValueError("Non-finite JSON constant")))
-                except (json.JSONDecodeError, ValueError, RecursionError):
-                    return txt
+                return _tool_text(txt)
             return content
         return _call

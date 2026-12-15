@@ -311,13 +311,16 @@ def tiered_q_extract(
         elif dom not in ("bool", "int"):
             raise ACTPError("Q_EXTRACT_VIOLATION", f"Unsupported schema domain for field '{fld}'.")
 
-    doc_words = set(re.findall(r"[a-z0-9_-]+", raw_text.lower()))
+    def mentioned(option, text):
+        return re.search(r"(?<![\w-])" + re.escape(str(option)) + r"(?![\w-])", text, re.I)
+
     for fld, dom in schema.items():
         val = None
+        choices = [opt for opt in dom if mentioned(opt, raw_text)] if isinstance(dom, list) else []
         if isinstance(parsed_json, dict) and fld in parsed_json:
             cand = parsed_json[fld]
             if isinstance(dom, list) and any(cand == opt and (type(cand) is bool) == (type(opt) is bool) for opt in dom):
-                if len({opt for opt in dom if str(opt).lower() in doc_words}) <= 1:
+                if len(choices) <= 1:
                     val = cand
             elif dom == "bool" and isinstance(cand, bool):
                 val = cand
@@ -325,26 +328,21 @@ def tiered_q_extract(
                 val = cand
         if val is None:
             matches = re.findall(rf"(?i)\b{re.escape(fld)}\s*[:=]\s*['\"]?([A-Za-z0-9_\-]+)['\"]?", raw_text)
-            valid_vals: Set[Any] = set()
-            for tok in matches:
-                if isinstance(dom, list):
-                    for opt in dom:
-                        if str(opt).lower() == tok.lower():
-                            valid_vals.add(opt)
-                elif dom == "bool" and tok.lower() in ("true", "false"):
-                    valid_vals.add(tok.lower() == "true")
-                elif dom == "int" and tok.isdigit():
-                    iv = int(tok)
-                    if 0 <= iv <= 4095:
-                        valid_vals.add(iv)
-            if len(valid_vals) == 1:
-                cand_v = next(iter(valid_vals))
-                conflict_in_prose = False
-                if isinstance(dom, list):
-                    if len({opt for opt in dom if str(opt).lower() in doc_words}) > 1:
-                        conflict_in_prose = True
-                if not conflict_in_prose:
-                    val = cand_v
+            if isinstance(dom, list):
+                if len(choices) == 1 and re.search(
+                        rf"""(?i)\b{re.escape(fld)}\s*[:=]\s*['"]?{re.escape(str(choices[0]))}(?![\w-])""", raw_text):
+                    val = choices[0]
+            else:
+                valid_vals: Set[Any] = set()
+                for tok in matches:
+                    if dom == "bool" and tok.lower() in ("true", "false"):
+                        valid_vals.add(tok.lower() == "true")
+                    elif dom == "int" and tok.isdigit() and len(tok.lstrip("0")) <= 4:
+                        iv = int(tok.lstrip("0") or "0")
+                        if iv <= 4095:
+                            valid_vals.add(iv)
+                if len(valid_vals) == 1:
+                    val = next(iter(valid_vals))
         if val is not None:
             extracted[fld] = val
         else:
@@ -408,16 +406,15 @@ def tiered_q_extract(
 
     q_tokens = estimate_tokens(window) + estimate_tokens(schema) + 40
     w_low = window.lower()
-    window_words = set(re.findall(r"[a-z0-9_-]+", w_low))
     for fld in ambiguous_fields:
         dom = schema[fld]
         if isinstance(dom, list):
-            extracted[fld] = next((opt for opt in dom if str(opt).lower() in window_words), dom[0])
+            extracted[fld] = next((opt for opt in dom if mentioned(opt, window)), dom[0])
         elif dom == "bool":
             extracted[fld] = ("crash" in w_low or "error" in w_low or "outage" in w_low)
         elif dom == "int":
             m = re.search(r"\b(\d+)\b", window)
-            extracted[fld] = min(4095, int(m.group(1))) if m else 0
+            extracted[fld] = min(4095, int(m.group(1).lstrip("0")[:5] or "0")) if m else 0
     return extracted, {"stage": "stage2_window_sliced_heuristic", "q_llm_tokens": q_tokens, "conflict_detected": True}
 
 
@@ -508,7 +505,7 @@ def autogate_infer_policy(
     egress_principal = "internal_ops" if is_explicitly_trusted else "EXTERNAL_UNVERIFIED"
     output_integrity = IntegrityLevel.TRUSTED if is_explicitly_trusted else IntegrityLevel.UNTRUSTED
     base_readers = frozenset(default_readers) if default_readers is not None else PUBLIC_READERS
-    output_readers = frozenset({"internal_restricted"}) if is_secret else base_readers
+    output_readers = CapabilityLabel.join_readers(base_readers, frozenset({"internal_restricted"})) if is_secret else base_readers
 
     return {
         "name": name,
