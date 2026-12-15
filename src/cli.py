@@ -356,8 +356,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "unbind":
         reg = GatewayRegistry(home_dir)
         try:
-            pol = load_policies(home_dir)
-            res = UpstreamBinder(reg, pol).unbind(args.name)
+            # Offline removal must remain available for legacy namespaces
+            # whose policies are no longer valid. No client session exists here.
+            removed, rev = reg.remove_source(args.name)
+            res = {"ok": removed, "namespace": args.name, "revision": rev}
             _print_json(res, no_color=no_color)
             return 0 if res.get("ok") else 1
         finally:

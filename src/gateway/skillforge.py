@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .registry import GatewayRegistry
-from .binding import NAMESPACE_RE
+from .policies import validate_namespace
 from .installers import _write_config, validate_gateway_url
 
 
@@ -140,8 +140,7 @@ def sync_skills(
         if not src:
             continue
         ns = str(src["name"])
-        if not NAMESPACE_RE.fullmatch(ns):
-            raise ValueError("Invalid skill namespace")
+        validate_namespace(ns)
         tools = registry.list_tools(namespace=ns, include_deleted=False)
         content = generate_namespace_skill(ns, tools, cur_rev)
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()

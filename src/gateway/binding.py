@@ -24,14 +24,14 @@ from ..actp_core import (
 )
 from ..actp_extensions import autogate_infer_policy
 from ..transports import MCPStdioAdapter, _read_rpc_response, collect_tool_pages
-from .policies import PolicyConfig
+from .policies import NAMESPACE_RE as NAMESPACE_RE, PolicyConfig, validate_namespace
 from .registry import GatewayRegistry, hash_canonical
 
 
 MODERN_MCP_VERSION = "2026-07-28"
 LEGACY_MCP_VERSION = "2025-11-25"
 MAX_UPSTREAM_BYTES = 10 * 1024 * 1024
-NAMESPACE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")
+LEGACY_MCP_VERSIONS = (LEGACY_MCP_VERSION, "2025-06-18", "2025-03-26")
 
 
 class UpstreamTransportUncertainError(Exception):
@@ -39,12 +39,7 @@ class UpstreamTransportUncertainError(Exception):
 
 
 def _validate_namespace(name: str) -> str:
-    clean = name.strip()
-    if not NAMESPACE_RE.match(clean):
-        raise ValueError(f"Invalid namespace '{name}': must match {NAMESPACE_RE.pattern}")
-    if clean.lower() == "actp":
-        raise ValueError("Namespace 'actp' is reserved for Native ACTP primitives.")
-    return clean
+    return validate_namespace(name)
 
 
 UPSTREAM_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
@@ -224,6 +219,7 @@ def _classify_tools(
     policy: PolicyConfig,
 ) -> List[Dict[str, Any]]:
     """Validate schemas, compute SHA-256 fingerprints, and apply AutoGate + policy overrides."""
+    validate_namespace(namespace)
     classified: List[Dict[str, Any]] = []
     for item in raw_tools:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
@@ -242,10 +238,11 @@ def _classify_tools(
         norm_schema = _normalize_input_schema(raw_schema)
         fp = hash_canonical(norm_schema)
 
-        inferred_risk = autogate_infer_policy({
+        inferred = autogate_infer_policy({
             "name": f"{namespace}.{raw_name}", "description": raw_desc,
             "inputSchema": norm_schema, "annotations": item.get("annotations"),
-        })["risk_level"]
+        })
+        inferred_risk = inferred["risk_level"]
         base = inferred_risk if policy.use_autogate else policy.mcp_default_risk
         final_risk = policy.effective_tool_risk(full_name, base)
         final_integrity = policy.default_integrity
@@ -260,6 +257,7 @@ def _classify_tools(
                 "schema_fingerprint": fp,
                 "risk_level": final_risk,
                 "inferred_risk": inferred_risk,
+                "autogate_ifc": {k: inferred[k] for k in ("output_readers", "egress_principal")},
                 "integrity_level": final_integrity,
                 "untrusted_metadata": True,
             }
@@ -308,8 +306,9 @@ class UpstreamBinder:
             reply = _http_post_jsonrpc(url, init, protocol_version=version,
                                        timeout_sec=timeout_sec, extra_headers=headers)
             info = reply.get("result")
-            if not isinstance(info, dict) or info.get("protocolVersion", version) != version:
+            if not isinstance(info, dict) or info.get("protocolVersion", version) not in LEGACY_MCP_VERSIONS:
                 raise ACTPError("UPSTREAM_ERROR", "Legacy MCP initialization failed.")
+            version = info.get("protocolVersion", version)
             notice = {"jsonrpc": "2.0", "method": "notifications/initialized"}
             ack = _http_post_jsonrpc(url, notice, protocol_version=version,
                                      timeout_sec=timeout_sec, extra_headers=headers)
@@ -406,6 +405,7 @@ class UpstreamBinder:
                 continue
             ns = str(src["name"])
             try:
+                validate_namespace(ns)
                 if src["transport"] == "http":
                     raw_tools = self._discover_http(str(src["endpoint_url"]))
                 else:
@@ -473,7 +473,7 @@ class UpstreamBinder:
                 if session is None:
                     raise ACTPError("UPSTREAM_UNAVAILABLE", "Session expired during discovery.")
             version, headers = session
-            if version == LEGACY_MCP_VERSION:
+            if version in LEGACY_MCP_VERSIONS:
                 call_payload["params"].pop("_meta")
         try:
             if source["transport"] == "http":

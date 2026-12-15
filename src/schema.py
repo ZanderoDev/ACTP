@@ -121,6 +121,10 @@ def _reject_float_value(val: Any, context: str, depth=0) -> None:
 def _strict_json_equal(a: Any, b: Any, *, membership: bool = False) -> bool:
     _reject_float_value(a, "lhs")
     _reject_float_value(b, "rhs")
+    return _compare_checked(a, b, membership)
+
+
+def _compare_checked(a, b, membership):
     if type(a) is not type(b):
         if membership:
             return False
@@ -128,10 +132,18 @@ def _strict_json_equal(a: Any, b: Any, *, membership: bool = False) -> bool:
             "GUARD_TYPE_MISMATCH",
             f"ValueGuard strict type mismatch: {type(a).__name__} vs {type(b).__name__}.",
         )
+    # Visit every shared position, even when equality is already false.
+    # A different value must never mask a type error in another field.
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(_strict_json_equal(a[k], b[k], membership=membership) for k in a)
+        equal = a.keys() == b.keys()
+        for key in sorted(a.keys() & b.keys()):
+            equal &= _compare_checked(a[key], b[key], membership)
+        return equal
     if isinstance(a, (list, tuple)):
-        return len(a) == len(b) and all(_strict_json_equal(x, y, membership=membership) for x, y in zip(a, b))
+        equal = len(a) == len(b)
+        for x, y in zip(a, b):
+            equal &= _compare_checked(x, y, membership)
+        return equal
     return bool(a == b)
 
 
@@ -189,7 +201,7 @@ def _eval_value_guard_predicate(guard: ValueGuard, lhs: Any, rhs: Any) -> bool:
             )
         # Validate the entire domain even if an early candidate matches.
         _reject_float_value(rhs, "rhs")
-        return any(_strict_json_equal(lhs, item, membership=True) for item in rhs)
+        return any(_compare_checked(lhs, item, membership=True) for item in rhs)
     raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{op}'.")
 
 

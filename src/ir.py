@@ -18,13 +18,30 @@ _IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 MAX_TEMPLATE_OUTPUT_CHARS = 65_536
 
 
+def _template_parts(fmt: str):
+    end = 0
+    count = 0
+    for match in _SAFE_TEMPLATE_PLACEHOLDER.finditer(fmt):
+        literal = fmt[end:match.start()]
+        if "{" in literal or "}" in literal:
+            raise ACTPError("UNSAFE_TEMPLATE", "Unbalanced or nested template braces.")
+        key = match.group(1)
+        if key is not None:
+            if not _IDENT_RE.fullmatch(key) or key.startswith("__"):
+                raise ACTPError("UNSAFE_TEMPLATE", "Expected a simple placeholder name.")
+            count += 1
+            if count > 32:
+                raise ACTPError("BUDGET_EXCEEDED", "template() permits at most 32 placeholders.")
+        end = match.end()
+        yield match
+    if "{" in fmt[end:] or "}" in fmt[end:]:
+        raise ACTPError("UNSAFE_TEMPLATE", "Unbalanced template braces.")
+
+
 def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
     # Protect doubled braces while scanning placeholders. Substituted values
     # are never interpreted again.
-    matches = list(_SAFE_TEMPLATE_PLACEHOLDER.finditer(fmt))
-    count = sum(m.group(1) is not None for m in matches)
-    if count > 32:
-        raise ACTPError("BUDGET_EXCEEDED", f"template() has {count} placeholders (max 32).")
+    matches = list(_template_parts(fmt))
     out_parts: List[str] = []
     total_len = 0
     last_end = 0
@@ -38,11 +55,6 @@ def safe_template_render(fmt: str, kv_vals: Dict[str, Any]) -> str:
             total_len += 1
             last_end = m.end()
             continue
-        if not _IDENT_RE.fullmatch(key) or key.startswith("__"):
-            raise ACTPError(
-                "UNSAFE_TEMPLATE",
-                f"Template placeholder '{{{key}}}' disallowed (no attribute/index/format-spec traversal).",
-            )
         if key not in kv_vals:
             raise ACTPError("TEMPLATE_KEY_ERROR", f"Missing template variable '{key}'.")
         rep = str(kv_vals[key])
@@ -179,9 +191,9 @@ class ACTPCompiler:
             if node.func.id == "template":
                 if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
                     raise ACTPError("COMPILE_ERROR", "template() requires exactly 1 literal format string positional arg.")
-                for m in _SAFE_TEMPLATE_PLACEHOLDER.finditer(node.args[0].value):
-                    if m.group(1) is not None and (not _IDENT_RE.fullmatch(m.group(1)) or m.group(1).startswith("__")):
-                        raise ACTPError("UNSAFE_TEMPLATE", f"Disallowed template placeholder '{{{m.group(1)}}}'.")
+                for m in _template_parts(node.args[0].value):
+                    if m[1] is not None and not any(kw.arg == m[1] for kw in node.keywords):
+                        raise ACTPError("TEMPLATE_KEY_ERROR", f"Missing template variable '{m[1]}'.")
             elif node.func.id == "get":
                 if len(node.args) != 2 or node.keywords or not isinstance(node.args[1], ast.Constant) or not isinstance(node.args[1].value, str):
                     raise ACTPError("COMPILE_ERROR", "get(obj, 'key') requires 2 positional args (target, string literal key) and no keywords.")

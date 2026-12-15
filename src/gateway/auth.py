@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import re
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
+import re
 import secrets
 import stat
 import threading
@@ -238,6 +239,10 @@ def validate_host_header(
         end = raw.find("]")
         if end == -1:
             return False
+        try:
+            ipaddress.IPv6Address(raw[1:end])
+        except ValueError:
+            return False
         hostname = raw[: end + 1]
         rest = raw[end + 1 :]
         if rest:
@@ -245,6 +250,8 @@ def validate_host_header(
                 return False
             port_str = rest[1:]
     else:
+        if "[" in raw or "]" in raw:
+            return False
         if ":" in raw:
             hostname, port_str = raw.split(":", 1)
         else:
@@ -279,13 +286,19 @@ def validate_origin_header(
         return False
     try:
         parsed = urlparse(raw)
-        if parsed.port == 0:
+        if parsed.port == 0 or parsed.netloc.endswith(":"):
+            return False
+        if parsed.netloc.startswith("["):
+            if not re.fullmatch(r"\[[^]]+\](?::[0-9]+)?", parsed.netloc):
+                return False
+            ipaddress.IPv6Address(parsed.hostname)
+        if raw.partition("://")[2] != parsed.netloc:
             return False
     except ValueError:
         return False
     if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
         return False
-    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+    if parsed.path or parsed.params or parsed.query or parsed.fragment:
         return False
     host = (parsed.hostname or "").lower()
     if allowed_origins is not None:

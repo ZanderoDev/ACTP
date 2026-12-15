@@ -660,18 +660,21 @@ class ACTPBroker:
         top = [] if k <= 0 else [s for _, s in scored[:k]]
 
         if detail == "full":
-            def _sanitize_untrusted_schema(obj: Any) -> Any:
-                if isinstance(obj, dict):
-                    return {
-                        k: ({name: _sanitize_untrusted_schema(prop) for name, prop in v.items()}
-                            if k == "properties" and isinstance(v, dict) else
-                            v if k in ("const", "enum") else _sanitize_untrusted_schema(v))
-                        for k, v in obj.items()
-                        if k not in {"description", "title", "examples", "$comment"}
-                    }
-                if isinstance(obj, list):
-                    return [_sanitize_untrusted_schema(x) for x in obj]
-                return obj
+            def _sanitize_untrusted_schema(obj: Dict[str, Any]) -> Dict[str, Any]:
+                # Expose structural constraints only. The pinned validation
+                # schema retains all values, including enum and const.
+                safe = {k: v for k, v in obj.items() if k in {
+                    "type", "required", "minimum", "maximum", "exclusiveMinimum",
+                    "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems",
+                }}
+                if "properties" in obj:
+                    safe["properties"] = {key: _sanitize_untrusted_schema(prop)
+                                          for key, prop in obj["properties"].items()}
+                for key in ("items", "additionalProperties"):
+                    if key in obj:
+                        value = obj[key]
+                        safe[key] = _sanitize_untrusted_schema(value) if isinstance(value, dict) else value
+                return safe
 
             full_items: List[Dict[str, Any]] = []
             saw_untrusted = False

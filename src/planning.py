@@ -54,7 +54,13 @@ _INPUTS = {
 }
 
 
-def _infer(node: ast.AST, env: dict) -> Optional[type]:
+def _accepts(kind, allowed):
+    """Unknown outputs defer to runtime. All known alternatives must fit."""
+    kinds = kind if isinstance(kind, frozenset) else (kind,)
+    return all(t is None or t in allowed for t in kinds)
+
+
+def _infer(node: ast.AST, env: dict) -> Optional[type | frozenset[type]]:
     if isinstance(node, ast.Constant):
         return type(node.value)
     if isinstance(node, ast.Name):
@@ -70,7 +76,7 @@ def _infer(node: ast.AST, env: dict) -> Optional[type]:
         if isinstance(node.func, ast.Name):
             if node.func.id == "template":
                 return str
-            if node.func.id == "get" and args[0] not in (dict, None):
+            if node.func.id == "get" and not _accepts(args[0], (dict,)):
                 raise ACTPError("TYPE_ERROR", "get() requires an object.")
             if node.func.id == "branch":
                 if args[1] == args[2]:
@@ -84,19 +90,18 @@ def _infer(node: ast.AST, env: dict) -> Optional[type]:
         source = _infer(node.left, env)
         call = node.right
         op = call.func.id
-        kinds = source if isinstance(source, frozenset) else (source,)
-        if op in _INPUTS and any(t is not None and t not in _INPUTS[op] for t in kinds):
+        if op in _INPUTS and not _accepts(source, _INPUTS[op]):
             raise ACTPError("TYPE_ERROR", f"{op}() cannot consume this input type.")
         if op != "filter":
             args = [_infer(arg, env) for arg in call.args]
             for kw in call.keywords:
                 kind = _infer(kw.value, env)
-                if op == "sort" and kw.arg == "desc" and kind not in (bool, None):
+                if op == "sort" and kw.arg == "desc" and not _accepts(kind, (bool,)):
                     raise ACTPError("TYPE_ERROR", "sort desc must be boolean.")
             if op in ("lines", "slice") and any(
-                    t not in (int, None) and not (i == 1 and t is type(None)) for i, t in enumerate(args)):
+                    not _accepts(t, (int, type(None)) if i == 1 else (int,)) for i, t in enumerate(args)):
                 raise ACTPError("TYPE_ERROR", "Expected integer bounds.")
-            if op == "join" and args[0] not in (list, None):
+            if op == "join" and not _accepts(args[0], (list,)):
                 raise ACTPError("TYPE_ERROR", "join() requires a list on the right.")
         return {
             "count": int,

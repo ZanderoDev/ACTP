@@ -42,6 +42,13 @@ def _rpc_json(text):
 
 
 def _read_rpc_response(resp, limit, deadline, expected_id):
+    try:
+        return _read_rpc_body(resp, limit, deadline, expected_id)
+    except UnicodeDecodeError as exc:
+        raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid UTF-8 response.") from exc
+
+
+def _read_rpc_body(resp, limit, deadline, expected_id):
     """Bound the entire body read, including streams that never reach EOF."""
     ctype = resp.headers.get("Content-Type", "")
     stream = "text/event-stream" in ctype.lower()

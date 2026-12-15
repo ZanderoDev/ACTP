@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 import hashlib
 import re
 import json
@@ -16,6 +17,16 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib
 
 from .crypto import DEFAULT_HOME_DIR, ensure_secure_dir
+
+
+NAMESPACE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,47}")
+
+
+def validate_namespace(name: str) -> str:
+    if (not isinstance(name, str) or not NAMESPACE_RE.fullmatch(name)
+            or keyword.iskeyword(name) or name.lower() == "actp"):
+        raise ValueError(f"Invalid namespace {name!r}. Use 1–48 ASCII letters, digits or underscores, starting with a letter. Python keywords and actp are reserved.")
+    return name
 
 
 DEFAULT_POLICIES_TOML = """# ACTP Gateway Policies (policies.toml)
@@ -149,7 +160,8 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
         for k, v in mapping.items():
             if not isinstance(v, dict):
                 raise ValueError(f"Policy [{scope_name}.{k}] must be a table.")
-            name_pattern = r"[a-zA-Z][a-zA-Z0-9_-]{0,47}"
+            validate_namespace(k.split(".", 1)[0])
+            name_pattern = NAMESPACE_RE.pattern
             fields = {"allowed_principals", "denied_principals", "risk_level"}
             if scope_name == "tools":
                 name_pattern += r"\.[a-zA-Z_][a-zA-Z0-9_]{0,63}"

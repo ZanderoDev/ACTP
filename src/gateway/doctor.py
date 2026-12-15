@@ -34,6 +34,16 @@ def _check_mode(path: Path, expected_mask: int, label: str) -> Dict[str, Any]:
     }
 
 
+def _readonly_database(path: Path):
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Expected a regular database file")
+    uri = path.absolute().as_uri() + "?mode=ro"
+    wal = path.with_name(path.name + "-wal")
+    if not os.access(path.parent, os.W_OK) and (not wal.exists() or not wal.stat().st_size):
+        uri += "&immutable=1"
+    return closing(sqlite3.connect(uri, uri=True))
+
+
 def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> Dict[str, Any]:
     base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
     checks: List[Dict[str, Any]] = []
@@ -71,6 +81,7 @@ def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> 
     except Exception as exc:
         checks.append({"check": "tokens_configured", "ok": False, "detail": str(exc)})
 
+    pol = None
     # 3. Policy config & loopback binding
     try:
         pol = load_policies(base, initialize=initialize)
@@ -96,11 +107,7 @@ def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> 
     try:
         if initialize:
             GatewayRegistry(base).close()
-        uri = (base / "registry.db").resolve().as_uri() + "?mode=ro"
-        wal = base / "registry.db-wal"
-        if not os.access(base, os.W_OK) and (not wal.exists() or not wal.stat().st_size):
-            uri += "&immutable=1"
-        with closing(sqlite3.connect(uri, uri=True)) as db:
+        with _readonly_database(base / "registry.db") as db:
             integ = db.execute("PRAGMA integrity_check").fetchone()[0]
             sources = db.execute("SELECT count(*) FROM sources WHERE status='active'").fetchone()[0]
             counts = dict(db.execute("SELECT status, count(*) FROM approvals GROUP BY status"))
@@ -114,6 +121,23 @@ def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> 
         })
     except Exception as exc:
         checks.append({"check": "registry_db_integrity", "ok": False, "detail": str(exc)})
+
+    if pol is not None and pol.cas_mode == "persistent":
+        path = base / "cas.db"
+        try:
+            if initialize and not os.path.lexists(path):
+                from ..cas import SQLiteCASBackend
+                SQLiteCASBackend(str(path)).close()
+                if os.name == "posix":
+                    path.chmod(0o600)
+            with _readonly_database(path) as db:
+                result = db.execute("PRAGMA integrity_check").fetchone()[0]
+                db.execute("SELECT session_id, cid, payload FROM cas_objects LIMIT 0")
+                db.execute("SELECT handle, session_id, cid FROM cas_meta LIMIT 0")
+            checks.append({"check": "cas_db_integrity", "ok": result == "ok", "detail": result})
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            checks.append({"check": "cas_db_integrity", "ok": False, "detail": str(exc)})
+        checks.append(_check_mode(path, 0o600, "cas.db_permissions"))
 
     for name in ("policies.toml", "registry.db"):
         checks.append(_check_mode(base / name, 0o600, name + "_permissions"))

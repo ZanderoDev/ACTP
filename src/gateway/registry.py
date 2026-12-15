@@ -143,7 +143,10 @@ class GatewayRegistry:
         """Reconcile abandoned claims without interrupting another live gateway."""
         self._conn.execute("BEGIN IMMEDIATE")
         try:
-            if "inferred_risk" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(tools)")}:
+            tool_columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(tools)")}
+            if "autogate_ifc_json" not in tool_columns:
+                self._conn.execute("ALTER TABLE tools ADD COLUMN autogate_ifc_json TEXT")
+            if "inferred_risk" not in tool_columns:
                 self._conn.execute("ALTER TABLE tools ADD COLUMN inferred_risk TEXT")
             columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(execution_journal)")}
             if "owner_pid" not in columns:
@@ -232,7 +235,7 @@ class GatewayRegistry:
                     )
 
                 prev_rows = self._conn.execute(
-                    "SELECT tool_name, raw_name, schema_fingerprint, risk_level, inferred_risk, summary, deleted, integrity_level, untrusted_metadata FROM tools WHERE source_id = ?",
+                    "SELECT tool_name, raw_name, schema_fingerprint, risk_level, inferred_risk, autogate_ifc_json, summary, deleted, integrity_level, untrusted_metadata FROM tools WHERE source_id = ?",
                     (source_id,),
                 ).fetchall()
                 prev_map = {str(r["tool_name"]): dict(r) for r in prev_rows}
@@ -254,14 +257,15 @@ class GatewayRegistry:
                     schema_json = canonical_json(t["input_schema"])
                     fp = str(t["schema_fingerprint"])
                     inferred = t.get("inferred_risk", t["risk_level"])
+                    ifc = canonical_json(t["autogate_ifc"]) if t.get("autogate_ifc") is not None else None
                     if prev is None:
                         added += 1
                         self._conn.execute(
                             """INSERT INTO tools(
                                 tool_name, source_id, namespace, raw_name, summary,
-                                input_schema_json, schema_fingerprint, risk_level, inferred_risk,
+                                input_schema_json, schema_fingerprint, risk_level, inferred_risk, autogate_ifc_json,
                                 integrity_level, untrusted_metadata, added_rev, updated_rev, deleted
-                               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
                             (
                                 tname,
                                 source_id,
@@ -270,7 +274,7 @@ class GatewayRegistry:
                                 str(t["summary"]),
                                 schema_json,
                                 fp,
-                                str(t["risk_level"]), inferred,
+                                str(t["risk_level"]), inferred, ifc,
                                 str(t["integrity_level"]),
                                 1 if t.get("untrusted_metadata", True) else 0,
                                 rev,
@@ -283,12 +287,15 @@ class GatewayRegistry:
                             or prev["raw_name"] != str(t["raw_name"])
                             or prev["schema_fingerprint"] != fp
                             or prev["inferred_risk"] != inferred
+                            or prev["autogate_ifc_json"] != ifc
                             or prev["risk_level"] != str(t["risk_level"])
                             or prev["integrity_level"] != str(t["integrity_level"])
                             or bool(prev["untrusted_metadata"]) != bool(t.get("untrusted_metadata", True))
                             or prev["summary"] != str(t["summary"])
                         )
                         if changed:
+                            if prev["schema_fingerprint"] != fp or prev["raw_name"] != t["raw_name"]:
+                                self._revoke_tool(source_id, tname)
                             if prev["deleted"]:
                                 added += 1
                             else:
@@ -296,7 +303,7 @@ class GatewayRegistry:
                             self._conn.execute(
                                 """UPDATE tools
                                    SET raw_name=?, summary=?, input_schema_json=?, schema_fingerprint=?,
-                                       risk_level=?, inferred_risk=?, integrity_level=?, untrusted_metadata=?,
+                                       risk_level=?, inferred_risk=?, autogate_ifc_json=?, integrity_level=?, untrusted_metadata=?,
                                        added_rev=CASE WHEN deleted=1 THEN ? ELSE added_rev END, updated_rev=?, deleted=0
                                    WHERE tool_name=?""",
                                 (
@@ -304,7 +311,7 @@ class GatewayRegistry:
                                     str(t["summary"]),
                                     schema_json,
                                     fp,
-                                    str(t["risk_level"]), inferred,
+                                    str(t["risk_level"]), inferred, ifc,
                                     str(t["integrity_level"]),
                                     1 if t.get("untrusted_metadata", True) else 0,
                                     rev, rev,
@@ -315,6 +322,7 @@ class GatewayRegistry:
                 for old_name, prev in prev_map.items():
                     if old_name not in seen_names and prev["deleted"] == 0:
                         removed += 1
+                        self._revoke_tool(source_id, old_name)
                         self._conn.execute(
                             "UPDATE tools SET deleted=1, updated_rev=? WHERE tool_name=?",
                             (rev, old_name),
@@ -352,6 +360,10 @@ class GatewayRegistry:
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
+
+    def _revoke_tool(self, source_id, name):
+        self._conn.execute("UPDATE approvals SET status='REJECTED' WHERE source_id=? AND tool_name=? "
+                           "AND status IN ('PENDING','APPROVED')", (source_id, name))
 
     def _revoke_source(self, source_id):
         self._conn.execute("UPDATE approvals SET status='REJECTED' WHERE source_id=? AND status IN ('PENDING','APPROVED')",

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import time
+from ..actp_extensions import autogate_infer_policy
 from ..schema import ValueGuard, check_static_guards
 from .. import __version__ as ACTP_VERSION
 from ..actp_core import (
@@ -38,6 +39,7 @@ from .auth import (
 )
 from .binding import (
     LEGACY_MCP_VERSION,
+    LEGACY_MCP_VERSIONS,
     MODERN_MCP_VERSION,
     UpstreamBinder,
     UpstreamTransportUncertainError,
@@ -47,12 +49,7 @@ from .policies import PolicyConfig, load_policies
 from .registry import GatewayRegistry
 
 
-SUPPORTED_MCP_VERSIONS: Tuple[str, ...] = (
-    MODERN_MCP_VERSION,
-    LEGACY_MCP_VERSION,
-    "2025-06-18",
-    "2025-03-26",
-)
+SUPPORTED_MCP_VERSIONS: Tuple[str, ...] = (MODERN_MCP_VERSION, *LEGACY_MCP_VERSIONS)
 MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB per JSON-RPC request
 
 
@@ -69,8 +66,8 @@ NATIVE_TOOLS_SCHEMA: List[Dict[str, Any]] = [
                 "query": {"type": "string", "description": "Search query or '*' for all tools"},
                 "detail": {"type": "string", "enum": ["compact", "full", "catalog"]},
                 "k": {"type": "integer", "minimum": 1, "maximum": 100},
-                "since_rev": {"type": "integer", "minimum": 0},
-                "namespace": {"type": "string"},
+                "since_rev": {"type": ["integer", "null"], "minimum": 0},
+                "namespace": {"type": ["string", "null"]},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200},
                 "offset": {"type": "integer", "minimum": 0},
             },
@@ -128,6 +125,8 @@ def _extract_fields(data, schema):
         except ValueError:
             fields = {}
             for line in data.splitlines():
+                if not line.strip():
+                    continue
                 pair = re.fullmatch(r"\s*([\w.-]+)\s*[:=]\s*(.*?)\s*", line)
                 if not pair or pair[1] in fields:
                     raise ACTPError("Q_EXTRACT_VIOLATION", "Expected unique field assignments.")
@@ -267,7 +266,9 @@ class ACTPGatewayEngine:
                 gateway_id=self.gateway_id,
                 principal_id=principal.principal_id,
                 session_id=session_id,
-                purpose="cas-session",
+                # A persisted capability must not recover labels minted under
+                # older IFC semantics or a different effective trust policy.
+                purpose=f"cas-session-ifc-v1:{self.policy.policy_revision}",
             )
             broker = ACTPBroker(
                 caller_principal=principal.principal_id,
@@ -300,7 +301,18 @@ class ACTPGatewayEngine:
                     continue
 
                 risk_enum = self._effective_risk(t)
-                integ_enum = IntegrityLevel[str(t["integrity_level"])]
+                integ_enum = IntegrityLevel[self.policy.default_integrity]
+                readers, egress = PUBLIC_READERS, self.policy.egress_principal
+                if self.policy.use_autogate:
+                    # Older registries already contain the original name, schema and
+                    # summary needed to reconstruct reader and egress constraints.
+                    ifc = (json.loads(t["autogate_ifc_json"]) if t.get("autogate_ifc_json")
+                           else autogate_infer_policy({
+                               "name": f"{t['namespace']}.{t['raw_name']}", "description": t["summary"],
+                               "inputSchema": t["input_schema"],
+                           }))
+                    readers = frozenset(ifc["output_readers"])
+                    egress = ifc["egress_principal"]
                 raw_name = str(t["raw_name"])
                 schema_fp = str(t["schema_fingerprint"])
 
@@ -375,10 +387,10 @@ class ACTPGatewayEngine:
                     summary=str(t["summary"]),
                     input_schema=dict(t["input_schema"]),
                     output_integrity=integ_enum,
-                    output_readers=PUBLIC_READERS,
+                    output_readers=readers,
                     risk_level=risk_enum,
                     handler=_make_handler(source, raw_name, tname, sid, schema_fp, risk_enum),
-                    egress_principal=self.policy.egress_principal,
+                    egress_principal=egress,
                     untrusted_metadata=bool(t["untrusted_metadata"]),
                     schema_hash=schema_fp,
                     value_guards=[ValueGuard(**g) for g in self.policy.effective_value_guards(tname)],
@@ -421,7 +433,7 @@ class ACTPGatewayEngine:
 
             if (not isinstance(arguments.get("query", "*"), str)
                     or arguments.get("detail", "compact") not in ("compact", "full", "catalog")
-                    or ("namespace" in arguments and not isinstance(arguments["namespace"], str))):
+                    or (arguments.get("namespace") is not None and not isinstance(arguments["namespace"], str))):
                 raise ACTPError("INVALID_PARAMS", "Invalid discovery parameters.")
             if "since_rev" in arguments and arguments["since_rev"] is not None:
                 delta = self.registry.get_changes_since(
@@ -464,10 +476,14 @@ class ACTPGatewayEngine:
             if arguments.get("approval_id") is not None:
                 aid = arguments["approval_id"]
                 apr = self.registry.get_approval(aid) if isinstance(aid, str) else None
-                if (apr and apr["status"] == "APPROVED" and apr["expires_at"] > time.time()
+                current = self.registry.get_tool(apr["tool_name"]) if apr else None
+                if (apr and current and current["source_id"] == apr["source_id"]
+                        and current["schema_fingerprint"] == apr["schema_fingerprint"]
+                        and apr["status"] == "APPROVED" and apr["expires_at"] > time.time()
                         and apr["principal_id"] == principal.principal_id and apr["session_id"] == session_id
                         and apr["policy_revision"] == self.policy.policy_revision
                         and apr["tool_name"] in broker.tools
+                        and apr["schema_fingerprint"] == broker.tools[apr["tool_name"]].schema_hash
                         and broker.tools[apr["tool_name"]].risk_level == RiskLevel.HIGH_SINK):
                     token = broker.issue_approval(apr["tool_name"], apr["canonical_args"])
                     res = broker.run(plan, token, _gateway_approval_id=aid)
@@ -508,6 +524,19 @@ class ACTPGatewayEngine:
         tool_name: str,
         arguments: Dict[str, Any],
     ) -> Dict[str, Any]:
+        # Track compat independently so it cannot extend a native session's lifetime.
+        key = (principal.principal_id, None)
+        with self._lock:
+            self._active[key] = self._active.get(key, 0) + 1
+        try:
+            return self._run_compat(principal, tool_name, arguments)
+        finally:
+            with self._lock:
+                self._active[key] -= 1
+                if not self._active[key]:
+                    del self._active[key]
+
+    def _run_compat(self, principal, tool_name, arguments):
         """Compatibility Mode: per-call policy, schema validation, and Approval Queue.
 
         Security note: Compatibility Mode enforces per-call authorization, schema pinning,
@@ -857,7 +886,21 @@ class ACTPHTTPGateway:
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Content-Length", str(len(raw)))
                     self.end_headers()
-                    self.wfile.write(raw)
+                    if self.command != "HEAD":
+                        self.wfile.write(raw)
+
+            def parse_request(self) -> bool:
+                # Run once before method dispatch, including unsupported verbs.
+                if not super().parse_request() or not self._security_preflight():
+                    return False
+                if self.command not in ("GET", "POST", "DELETE"):
+                    self.close_connection = True
+                    self.send_response(405)
+                    self.send_header("Allow", "GET" if self.path == "/health" else "POST")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return False
+                return True
 
             def _security_preflight(self) -> bool:
                 if any(len(self.headers.get_all(h, [])) > 1 for h in
@@ -875,8 +918,6 @@ class ACTPHTTPGateway:
                 return True
 
             def do_GET(self) -> None:
-                if not self._security_preflight():
-                    return
                 if self.path == "/health":
                     self._send_json(
                         200,
@@ -899,8 +940,6 @@ class ACTPHTTPGateway:
                 self._send_json(404, {"error": "Not found"})
 
             def do_DELETE(self) -> None:
-                if not self._security_preflight():
-                    return
                 if self.path in ("/mcp", "/mcp/compat"):
                     self.send_response(405)
                     self.send_header("Allow", "POST")
@@ -909,16 +948,7 @@ class ACTPHTTPGateway:
                     return
                 self._send_json(404, {"error": "Not found"})
 
-            def do_OPTIONS(self) -> None:
-                # Never emit wildcard CORS
-                self.send_response(405)
-                self.send_header("Allow", "POST")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-
             def do_POST(self) -> None:
-                if not self._security_preflight():
-                    return
                 if self.requestline.split()[1].startswith("//"):
                     self._send_json(404, {"error": "Not found"})
                     return
