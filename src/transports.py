@@ -158,6 +158,32 @@ def collect_tool_pages(fetch: Callable[[Dict[str, Any]], Dict[str, Any]]) -> Lis
     raise ACTPError("BUDGET_EXCEEDED", "Discovery exceeded 100 pages.")
 
 
+def _wait_for_pipe(fd: int, timeout: float) -> bool:
+    """Windows select() accepts sockets only. Poll the anonymous pipe without consuming bytes."""
+    if os.name != "nt":
+        return bool(select.select([fd], [], [], timeout)[0])
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    peek = ctypes.WinDLL("kernel32", use_last_error=True).PeekNamedPipe
+    peek.argtypes = (wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.LPDWORD,
+                     wintypes.LPDWORD, wintypes.LPDWORD)
+    peek.restype = wintypes.BOOL
+    handle = msvcrt.get_osfhandle(fd)
+    available = wintypes.DWORD()
+    end = time.perf_counter() + timeout
+    while True:
+        if not peek(handle, None, 0, None, ctypes.byref(available), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if available.value:
+            return True
+        remaining = end - time.perf_counter()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.005, remaining))
+
+
 class MCPStdioAdapter:
     """MCP JSON-RPC 2.0 over stdio adapter with SHA-256 rug-pull pinning, fail-closed UNTRUSTED default, & RPC timeout."""
 
@@ -231,8 +257,7 @@ class MCPStdioAdapter:
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
                 raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
-            ready, _, _ = select.select([fd], [], [], remaining)
-            if not ready:
+            if not _wait_for_pipe(fd, remaining):
                 raise TimeoutError(f"MCP stdio RPC '{method}' timed out after {self.rpc_timeout_sec}s.")
             to_read = min(65536, (self.max_response_bytes + 1) - len(self._read_buf))
             chunk = os.read(fd, max(1, to_read))
@@ -372,17 +397,24 @@ class MCPStatelessHTTPAdapter:
         self._pinned: Dict[str, str] = {}
         self._session_id: Optional[str] = None
         self._initialized = False
+        self._session_lock = threading.RLock()
+        self._needs_init = False
         self._discovery_locked = False
 
     def start(self) -> Dict[str, Any]:
-        res = self._rpc("initialize", {
-            "protocolVersion": "2025-03-26",
-            "capabilities": {},
-            "clientInfo": {"name": "actp-http-adapter", "version": "1.0.0"},
-        })
-        self._notify("notifications/initialized", {})
-        self._initialized = True
-        return res
+        with self._session_lock:
+            self._session_id = None
+            self._initialized = False
+            self._needs_init = True
+            res = self._rpc("initialize", {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "actp-http-adapter", "version": "1.0.0"},
+            })
+            self._notify("notifications/initialized", {})
+            self._initialized = True
+            self._needs_init = False
+            return res
 
     def _notify(self, method: str, params: Dict[str, Any]) -> None:
         headers = {
@@ -427,6 +459,10 @@ class MCPStatelessHTTPAdapter:
         raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "No matching SSE result.")
 
     def _rpc(self, method: str, params: Dict[str, Any], _retry_init: bool = True) -> Dict[str, Any]:
+        with self._session_lock:
+            if self._needs_init and method != "initialize":
+                self.start()
+            session = self._session_id
         with self._id_lock:
             self._req_id += 1
             expected_id = self._req_id
@@ -441,8 +477,8 @@ class MCPStatelessHTTPAdapter:
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
-        if self._session_id:
-            headers["Mcp-Session-Id"] = self._session_id
+        if session:
+            headers["Mcp-Session-Id"] = session
         req = urllib.request.Request(
             self.endpoint_url,
             data=json.dumps(body).encode("utf-8"),
@@ -452,8 +488,18 @@ class MCPStatelessHTTPAdapter:
         try:
             resp_ctx = urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec)
         except urllib.error.HTTPError as exc:
-            if _retry_init and not self._initialized and method != "initialize" and exc.code in (400, 404):
-                self.start()
+            if method == "initialize" or exc.code not in (400, 404):
+                raise
+            with self._session_lock:
+                if exc.code == 400 and self._initialized:
+                    raise
+                if self._session_id == session:
+                    self._session_id = None
+                    self._initialized = False
+                    self._needs_init = True
+            # Only discovery is safe to repeat. Reinitialize before a subsequent explicit call.
+            if _retry_init and method == "tools/list":
+                exc.close()
                 return self._rpc(method, params, _retry_init=False)
             raise
         with resp_ctx as resp:
@@ -461,7 +507,9 @@ class MCPStatelessHTTPAdapter:
             if sid:
                 if any(ord(c) < 32 or ord(c) == 127 for c in sid) or len(sid) > 512:
                     raise ACTPError("MCP_INVALID_HEADER", "Invalid control characters or excessive length in Mcp-Session-Id.")
-                self._session_id = sid
+                with self._session_lock:
+                    if self._session_id == session and (method == "initialize" or not self._needs_init):
+                        self._session_id = sid
             ctype = resp.headers.get("Content-Type", "application/json")
             raw_bytes = resp.read(self.max_response_bytes + 1)
             if len(raw_bytes) > self.max_response_bytes:

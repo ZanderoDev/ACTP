@@ -101,7 +101,9 @@ AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum men
 - Gateway mengikuti cursor MCP melalui HTTP dan stdio. Cursor berulang, lebih dari 100 halaman, atau lebih dari 10.000 tool menghentikan penemuan untuk sumber tersebut. HTTP menggunakan kembali protokol dan sesi hasil negosiasi. Proses gateway baru memeriksa endpoint lagi sebelum panggilan pertama.
 - Kedua mode gateway melaporkan `isError: true` dari upstream sebagai `UPSTREAM_TOOL_ERROR`. Filter `namespace` berlaku untuk katalog, pencarian, dan delta.
 - `actp sync --name` dan `skillforge generate --namespace` keluar dengan status 1 jika namespace tidak ditemukan. Kenaikan revisi saja tidak memicu persetujuan ulang untuk skill yang sama.
-- Pratinjau installer membuat token. Dengan `--apply`, VS Code dan Claude menggabungkan entri ACTP ke JSON valid dan mempertahankan pengaturan lain. Gunakan `--output` terpisah untuk JSON dengan komentar atau YAML/TOML khusus. Hermes dan Codex dapat memperbarui konfigurasi hasil generator yang cocok. Jika penulisan gagal, installer mencabut token yang baru dibuat.
+- Pratinjau installer membuat token aktif. Dengan `--apply`, target default adalah `~/.claude.json`, `~/.codex/config.toml`, `~/.hermes/config.yaml`, atau `.vscode/mcp.json`. Untuk menggabungkan YAML yang sudah ada, pasang `python -m pip install '.[hermes]'` dari repo. Jika format tidak didukung, gunakan file terpisah lewat `--output`.
+- `actp sync` mempertahankan revisi jika tidak ada perubahan. Jika satu sumber gagal, sumber lain tetap diproses dan CLI keluar dengan kode 1. Gunakan alias yang tercantum di `actp list` untuk nama tool bertanda hubung atau titik. Gateway meneruskan nama asli ke upstream. Pada katalog `find("*")`, `k` membatasi jumlah contoh per namespace.
+- `join` melewati baris tanpa kunci yang diminta. `sort(desc=...)` hanya menerima boolean. Adapter HTTP boleh mengulang discovery setelah sesi kedaluwarsa. Panggilan tool tidak diulang otomatis.
 
 
 ### Fitur protokol

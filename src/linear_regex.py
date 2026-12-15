@@ -306,7 +306,8 @@ class LinearRegexEngine:
         if self._pos >= self._len:
             raise ValueError("Trailing backslash in regex.")
         ch = self._next()
-        if ch in ("b", "B"):
+        if ch in ("b", "B", "A", "Z"):
+            ch = {"A": "^", "Z": "$"}.get(ch, ch)
             e = self._new_state()
             s = self._new_state(out=e, anchor=ch)
             return s, e

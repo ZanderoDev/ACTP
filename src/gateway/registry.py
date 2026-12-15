@@ -198,7 +198,7 @@ class GatewayRegistry:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 existing = self._conn.execute(
-                    "SELECT source_id FROM sources WHERE name = ?", (name,)
+                    "SELECT source_id, transport, endpoint_url, command_json, status FROM sources WHERE name = ?", (name,)
                 ).fetchone()
                 if existing:
                     source_id = str(existing["source_id"])
@@ -217,7 +217,7 @@ class GatewayRegistry:
                     )
 
                 prev_rows = self._conn.execute(
-                    "SELECT tool_name, schema_fingerprint, risk_level, summary, deleted, integrity_level, untrusted_metadata FROM tools WHERE source_id = ?",
+                    "SELECT tool_name, raw_name, schema_fingerprint, risk_level, summary, deleted, integrity_level, untrusted_metadata FROM tools WHERE source_id = ?",
                     (source_id,),
                 ).fetchall()
                 prev_map = {str(r["tool_name"]): dict(r) for r in prev_rows}
@@ -264,6 +264,7 @@ class GatewayRegistry:
                     else:
                         changed = (
                             prev["deleted"] == 1
+                            or prev["raw_name"] != str(t["raw_name"])
                             or prev["schema_fingerprint"] != fp
                             or prev["risk_level"] != str(t["risk_level"])
                             or prev["integrity_level"] != str(t["integrity_level"])
@@ -301,6 +302,14 @@ class GatewayRegistry:
                             "UPDATE tools SET deleted=1, updated_rev=? WHERE tool_name=?",
                             (rev, old_name),
                         )
+
+                # Undo the provisional revision and timestamp on a no-op sync.
+                if (change_type == "sync" and existing and existing["status"] == "active"
+                        and existing["transport"] == transport and existing["endpoint_url"] == endpoint_url
+                        and existing["command_json"] == (json.dumps(command) if command is not None else None)
+                        and not (added or updated or removed)):
+                    self._conn.execute("ROLLBACK")
+                    return source_id, self.current_revision(), {"added": 0, "updated": 0, "removed": 0}
 
                 self._conn.execute(
                     "UPDATE sources SET last_sync_rev=?, updated_at=? WHERE source_id=?",

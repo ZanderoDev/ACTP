@@ -382,8 +382,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if args.name and not res:
                 _print_json({"ok": False, "code": "NAMESPACE_NOT_FOUND"}, no_color=no_color)
                 return 1
-            _print_json({"revision": reg.current_revision(), "synced": res}, no_color=no_color)
-            return 0
+            failed = [item for item in res if item.get("ok") is False]
+            synced = [item for item in res if item.get("ok") is not False]
+            _print_json({"revision": reg.current_revision(), "synced": synced, "failed": failed}, no_color=no_color)
+            return 1 if failed else 0
         finally:
             reg.close()
 
@@ -401,7 +403,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if args.uds:
                 addr = _paint(f"unix://{bound_addr}", _BRIGHT_GREEN, err_color)
             else:
-                addr = _paint(f"http://{bound_addr}:{bound_port}", _BRIGHT_GREEN, err_color)
+                authority = f"[{bound_addr}]" if ":" in bound_addr else bound_addr
+                addr = _paint(f"http://{authority}:{bound_port}", _BRIGHT_GREEN, err_color)
             sys.stderr.write(f"{tag} Listening on {addr} (/mcp, /mcp/compat)\n")
             try:
                 gw.serve_forever()

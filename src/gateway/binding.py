@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import hashlib
+import keyword
 import socket
 import threading
 import json
@@ -44,7 +46,18 @@ def _validate_namespace(name: str) -> str:
     return clean
 
 
-UPSTREAM_TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+UPSTREAM_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def _local_name(raw: str) -> str:
+    # Preserve ordinary identifiers. Reserve a suffix for escaped names so that
+    # an upstream cannot impersonate an alias by publishing its literal spelling.
+    if raw.isidentifier() and not keyword.iskeyword(raw) and not re.search(r"__mcp_[a-f0-9]{20}$", raw):
+        return raw
+    stem = re.sub(r"[^a-zA-Z0-9_]", "_", raw)
+    if stem[0].isdigit():
+        stem = "_" + stem
+    return stem[:38] + "__mcp_" + hashlib.sha256(raw.encode()).hexdigest()[:20]
 
 
 def _validate_upstream_url(url: str) -> str:
@@ -220,13 +233,13 @@ def _classify_tools(
     for item in raw_tools:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
             raise ACTPError("SCHEMA_VIOLATION", "Upstream MCP tool entry missing valid 'name'.")
-        raw_name = item["name"].strip()
-        if not UPSTREAM_TOOL_NAME_RE.match(raw_name):
+        raw_name = item["name"]
+        if not UPSTREAM_TOOL_NAME_RE.fullmatch(raw_name):
             raise ACTPError(
                 "INVALID_TOOL_NAME",
-                f"Invalid upstream tool name {raw_name!r}: must match ^[A-Za-z_][A-Za-z0-9_]{{0,63}}$.",
+                "Invalid upstream tool name. Expected 1..64 ASCII letters, digits, underscores, dots or hyphens.",
             )
-        full_name = f"{namespace}.{raw_name}"
+        full_name = f"{namespace}.{_local_name(raw_name)}"
         raw_desc = str(item.get("description", ""))[:500]
         raw_schema = item.get("inputSchema")
         if raw_schema is None:
@@ -236,7 +249,7 @@ def _classify_tools(
 
         if policy.use_autogate:
             ag_info = autogate_infer_policy(
-                {"name": full_name, "description": raw_desc, "inputSchema": norm_schema, "annotations": item.get("annotations")}
+                {"name": f"{namespace}.{raw_name}", "description": raw_desc, "inputSchema": norm_schema, "annotations": item.get("annotations")}
             )
             ag_risk = ag_info.get("risk_level", policy.mcp_default_risk)
             inferred_risk = ag_risk.name if isinstance(ag_risk, RiskLevel) else str(ag_risk)
@@ -400,19 +413,26 @@ class UpstreamBinder:
             if not src:
                 continue
             ns = str(src["name"])
-            if src["transport"] == "http":
-                raw_tools = self._discover_http(str(src["endpoint_url"]))
-            else:
-                raw_tools = self._discover_stdio(list(src["command"] or []))
-            classified = _classify_tools(ns, raw_tools, self.policy)
-            source_id, rev, diff = self.registry.upsert_source_and_tools(
-                name=ns,
-                transport=str(src["transport"]),
-                endpoint_url=src.get("endpoint_url"),
-                command=src.get("command"),
-                tools=classified,
-                change_type="sync",
-            )
+            try:
+                if src["transport"] == "http":
+                    raw_tools = self._discover_http(str(src["endpoint_url"]))
+                else:
+                    raw_tools = self._discover_stdio(list(src["command"] or []))
+                classified = _classify_tools(ns, raw_tools, self.policy)
+                source_id, rev, diff = self.registry.upsert_source_and_tools(
+                    name=ns,
+                    transport=str(src["transport"]),
+                    endpoint_url=src.get("endpoint_url"),
+                    command=src.get("command"),
+                    tools=classified,
+                    change_type="sync",
+                )
+            except (OSError, http.client.HTTPException, ValueError, RuntimeError, ACTPError) as exc:
+                if name:
+                    raise
+                results.append({"namespace": ns, "ok": False,
+                                "code": exc.code if isinstance(exc, ACTPError) else "SYNC_FAILED"})
+                continue
             results.append(
                 {
                     "source_id": source_id,

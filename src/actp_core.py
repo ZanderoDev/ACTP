@@ -601,11 +601,12 @@ class ACTPBroker:
                 ns_map.setdefault(safe_ns, []).append(safe_n)
                 if is_u:
                     untrusted_ns.add(safe_ns)
+            sample_size = max(0, k)
             res_cat: Dict[str, Any] = {
                 "m": "cat",
                 "n": len(spec_list),
                 "ns": {
-                    ns: ({"c": len(v), "s": v[:3], "untrusted": True} if ns in untrusted_ns else {"c": len(v), "s": v[:3]})
+                    ns: ({"c": len(v), "s": v[:sample_size], "untrusted": True} if ns in untrusted_ns else {"c": len(v), "s": v[:sample_size]})
                     for ns, v in sorted(ns_map.items())
                 },
             }
@@ -1108,7 +1109,9 @@ class ACTPBroker:
                         kv_v, kv_lb, _ = _eval_node(kw.value)
                         arg_lbs.append(kv_lb)
                         if kw.arg == "desc":
-                            desc = bool(kv_v)
+                            if type(kv_v) is not bool:
+                                raise ACTPError("PIPE_ERROR", "sort(desc=...) requires a boolean.")
+                            desc = kv_v
                     return sorted(
                         data,
                         key=lambda r: _total_sort_key(r.get(fld) if isinstance(r, dict) else r),
@@ -1147,15 +1150,15 @@ class ACTPBroker:
                         return ("val", val)
                     idx_map: Dict[Any, List[Dict[str, Any]]] = {}
                     for r in other_data:
-                        if isinstance(r, dict):
-                            jk = _canon_join_key(r.get(on_key))
+                        if isinstance(r, dict) and on_key in r:
+                            jk = _canon_join_key(r[on_key])
                             idx_map.setdefault(jk, []).append(r)
                     joined: List[Dict[str, Any]] = []
                     for idx_j, left_r in enumerate(data):
                         if idx_j % 512 == 0:
                             _check_deadline()
-                        if isinstance(left_r, dict):
-                            lk = _canon_join_key(left_r.get(on_key))
+                        if isinstance(left_r, dict) and on_key in left_r:
+                            lk = _canon_join_key(left_r[on_key])
                             for right_r in idx_map.get(lk, []):
                                 joined.append({**left_r, **right_r})
                                 if len(joined) > self.max_join_rows:

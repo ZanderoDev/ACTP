@@ -43,12 +43,11 @@ def generate_client_config(
             "mcp_servers:\n"
             "  actp:\n"
             f"    url: \"{endpoint}\"\n"
-            "    transport: \"streamable-http\"\n"
             "    headers:\n"
             f"      Authorization: \"Bearer {bearer_token}\"\n"
             f"      MCP-Protocol-Version: \"{MODERN_MCP_VERSION}\"\n"
         )
-        return str(Path.home() / ".hermes" / "actp-mcp.yaml"), yaml_text
+        return str(Path.home() / ".hermes" / "config.yaml"), yaml_text
 
     if c == "claude":
         obj = {
@@ -63,7 +62,7 @@ def generate_client_config(
                 }
             }
         }
-        return str(Path.home() / ".claude" / "actp-mcp.json"), json.dumps(obj, indent=2) + "\n"
+        return str(Path.home() / ".claude.json"), json.dumps(obj, indent=2) + "\n"
 
     if c == "codex":
         toml_text = (
@@ -71,7 +70,7 @@ def generate_client_config(
             f'url = "{endpoint}"\n'
             f'http_headers = {{ Authorization = "Bearer {bearer_token}", "MCP-Protocol-Version" = "{MODERN_MCP_VERSION}" }}\n'
         )
-        return str(Path.home() / ".codex" / "actp-mcp.toml"), toml_text
+        return str(Path.home() / ".codex" / "config.toml"), toml_text
 
     # vscode
     obj = {
@@ -101,6 +100,53 @@ def _write_config(target: Path, content: str) -> None:
     except Exception:
         Path(tmp.name).unlink(missing_ok=True)
         raise
+
+
+def _merge_config(client: str, original: str, snippet: str, template: str) -> str:
+    """Preserve custom text and verify the resulting mapping before replacement."""
+    from .policies import tomllib
+    if not original.strip():
+        return snippet
+    pattern = re.escape(template).replace(re.escape("Bearer "), "Bearer actp_gw_[A-Za-z0-9_-]+")
+    if re.fullmatch(pattern, original):
+        return snippet
+    if client == "codex":
+        parse = tomllib.loads
+        merged = original.rstrip("\n") + "\n\n" + snippet
+    else:
+        try:
+            import yaml
+        except ImportError as exc:
+            raise ValueError("For existing Hermes YAML install actp[hermes] or use a separate --output.") from exc
+
+        def parse(text):
+            try:
+                return yaml.safe_load(text)
+            except yaml.YAMLError as exc:
+                raise ValueError("Cannot safely merge Hermes YAML. Use a separate --output.") from exc
+
+        header = re.search(r"(?m)^mcp_servers:[ \t]*(?:#.*)?$", original)
+        if header:
+            merged = original[:header.end()] + "\n" + snippet.split("\n", 1)[1] + original[header.end():]
+        else:
+            merged = original.rstrip("\n") + "\n\n" + snippet
+
+    before = parse(original)
+    if not isinstance(before, dict) or not isinstance(before.get("mcp_servers", {}), dict):
+        raise ValueError("Expected a client configuration mapping. Use a separate --output.")
+    servers = before.setdefault("mcp_servers", {})
+    if "actp" in servers:
+        # Only replace a previously generated block. Preserve adjacent user settings.
+        block = template if client == "codex" else template.split("\n", 1)[1]
+        replacement = snippet if client == "codex" else snippet.split("\n", 1)[1]
+        block_pattern = re.escape(block).replace(re.escape("Bearer "), "Bearer actp_gw_[A-Za-z0-9_-]+")
+        merged, count = re.subn("(?m)^" + block_pattern, lambda _: replacement, original)
+        if count != 1:
+            raise ValueError("Existing ACTP configuration differs. Use a separate --output.")
+    servers["actp"] = parse(snippet)["mcp_servers"]["actp"]
+    if parse(merged) != before:
+        raise ValueError("Cannot merge without changing other settings. Use a separate --output.")
+    return merged
 
 
 def install_client(
@@ -136,16 +182,13 @@ def install_client(
             raise ValueError("Unsafe default config path")
         target = target.resolve()
     existing = {}
+    text = ""
     section = "servers" if c == "vscode" else "mcpServers"
     if apply:
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             text = target.read_text(encoding="utf-8")
-            if text.strip() and c not in ("vscode", "claude"):
-                # Only refresh standalone snippets previously generated for this endpoint.
-                if re.sub(r"Bearer actp_gw_[A-Za-z0-9_-]+", "Bearer ", text, count=1) != template:
-                    raise ValueError("Use a new --output path to preserve existing YAML or TOML.")
-            elif text.strip():
+            if text.strip() and c in ("vscode", "claude"):
                 try:
                     existing = json.loads(text)
                 except json.JSONDecodeError as exc:
@@ -160,7 +203,9 @@ def install_client(
         _, content = generate_client_config(c, gateway_url=gateway_url, mode=mode, bearer_token=raw_token)
         preview = content
         if apply:
-            if existing:
+            if c in ("hermes", "codex"):
+                content = _merge_config(c, text, content, template)
+            elif existing:
                 existing.setdefault(section, {})["actp"] = json.loads(content)[section]["actp"]
                 content = json.dumps(existing, indent=2, ensure_ascii=False) + "\n"
             _write_config(target, content)

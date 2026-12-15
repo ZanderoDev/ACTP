@@ -93,7 +93,9 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 - Discovery follows MCP cursors across HTTP and stdio. Repeated cursors, more than 100 pages or more than 10,000 tools abort discovery for that source. HTTP calls reuse the negotiated protocol and session. A new gateway process discovers the endpoint again before its first call.
 - Both gateway modes report upstream `isError: true` as `UPSTREAM_TOOL_ERROR`. The `namespace` filter applies to catalog, search and delta results.
 - `actp sync --name` and `skillforge generate --namespace` exit with status 1 for an unknown namespace. A revision bump alone no longer triggers approval for an unchanged skill.
-- Installer previews mint a token. With `--apply`, VS Code and Claude merge the ACTP entry into valid JSON and preserve unrelated settings. Use a separate `--output` for JSON with comments or custom YAML/TOML. Hermes and Codex can refresh matching generated snippets. If writing fails, the installer revokes the newly issued token.
+- Installer previews mint a live token. With `--apply`, default targets are `~/.claude.json`, `~/.codex/config.toml`, `~/.hermes/config.yaml` and `.vscode/mcp.json`. To merge existing Hermes YAML install `python -m pip install '.[hermes]'` from the repository. Use a separate `--output` file for unsupported formats.
+- `actp sync` preserves the revision when nothing changed. A failed source leaves the others running and the CLI exits with code 1. For hyphenated or dotted tool names, use the alias shown by `actp list` in plans and policies. The gateway forwards the original name upstream. Catalog discovery with `find("*")` samples up to `k` tools per namespace.
+- `join` skips rows missing the requested key. `sort(desc=...)` requires a boolean. The HTTP adapter can repeat discovery after session expiry. It never automatically replays a tool call.
 
 
 ### Protocol features

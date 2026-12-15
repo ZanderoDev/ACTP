@@ -73,7 +73,7 @@ actp list</code></pre>
         </div>
 
         <h2>3. Start the Gateway and Configure OpenAI Codex</h2>
-        <p>Start the loopback daemon on <code>127.0.0.1:1400</code>, then generate a scoped Bearer token and write <code>~/.codex/actp-mcp.toml</code>:</p>
+        <p>Start the loopback daemon on <code>127.0.0.1:1400</code>, then generate a scoped Bearer token and write <code>~/.codex/config.toml</code>:</p>
         <div class="code-wrap">
           <div class="code-head">
             <span>Shell</span>
@@ -83,10 +83,10 @@ actp list</code></pre>
 actp install codex --apply</code></pre>
         </div>
 
-        <h2>Generated Configuration (~/.codex/actp-mcp.toml)</h2>
+        <h2>Generated Configuration (~/.codex/config.toml)</h2>
         <div class="code-wrap">
           <div class="code-head">
-            <span>~/.codex/actp-mcp.toml</span>
+            <span>~/.codex/config.toml</span>
             <button class="copy-btn" type="button" data-copy-target="step-4">Copy</button>
           </div>
           <pre><code id="step-4">[mcp_servers.actp]

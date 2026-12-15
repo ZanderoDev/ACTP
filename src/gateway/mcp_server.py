@@ -762,7 +762,7 @@ class ACTPGatewayEngine:
 
 
 class _UnixThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    address_family = socket.AF_UNIX
+    address_family = getattr(socket, "AF_UNIX", None)
     daemon_threads = True
 
     def server_bind(self) -> None:
@@ -774,6 +774,10 @@ class _UnixThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServ
 class _TCPThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+
+class _IPv6ThreadingHTTPServer(_TCPThreadingHTTPServer):
+    address_family = socket.AF_INET6
 
 
 class ACTPHTTPGateway:
@@ -963,6 +967,8 @@ class ACTPHTTPGateway:
     def start(self) -> Tuple[str, int]:
         handler = self._build_handler()
         if self.uds_path:
+            if not hasattr(socket, "AF_UNIX"):
+                raise ValueError("Unix sockets are unavailable on this platform.")
             sock_path = Path(self.uds_path)
             if os.path.lexists(sock_path):
                 raise FileExistsError(f"UDS path already exists: {sock_path}")
@@ -971,7 +977,8 @@ class ACTPHTTPGateway:
             if os.name == "posix":
                 os.chmod(sock_path, 0o600)
             return str(sock_path), 0
-        self._server = _TCPThreadingHTTPServer((self.host, self.port), handler)
+        server_cls = _IPv6ThreadingHTTPServer if ":" in self.host else _TCPThreadingHTTPServer
+        self._server = server_cls((self.host, self.port), handler)
         addr, actual_port = self._server.server_address[:2]
         return str(addr), int(actual_port)
 

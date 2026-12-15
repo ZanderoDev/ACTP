@@ -73,7 +73,8 @@ actp list</code></pre>
         </div>
 
         <h2>3. Start the Gateway and Configure Hermes Agent</h2>
-        <p>Start the loopback daemon on <code>127.0.0.1:1400</code>, then generate a scoped Bearer token and write <code>~/.hermes/actp-mcp.yaml</code>:</p>
+        <p>To merge existing YAML, install the Hermes extra with <code>python -m pip install '.[hermes]'</code> from the repository. Run the installer in a second terminal.</p>
+        <p>Start the loopback daemon on <code>127.0.0.1:1400</code>, then generate a scoped Bearer token and write <code>~/.hermes/config.yaml</code>:</p>
         <div class="code-wrap">
           <div class="code-head">
             <span>Shell</span>
@@ -83,16 +84,15 @@ actp list</code></pre>
 actp install hermes --apply</code></pre>
         </div>
 
-        <h2>Generated Configuration (~/.hermes/actp-mcp.yaml)</h2>
+        <h2>Generated Configuration (~/.hermes/config.yaml)</h2>
         <div class="code-wrap">
           <div class="code-head">
-            <span>~/.hermes/actp-mcp.yaml</span>
+            <span>~/.hermes/config.yaml</span>
             <button class="copy-btn" type="button" data-copy-target="step-4">Copy</button>
           </div>
           <pre><code id="step-4">mcp_servers:
   actp:
     url: "http://127.0.0.1:1400/mcp"
-    transport: "streamable-http"
     headers:
       Authorization: "Bearer actp_gw_<generated_token>"
       MCP-Protocol-Version: "2026-07-28"</code></pre>
