@@ -25,7 +25,7 @@ def validate_gateway_url(gateway_url: str) -> None:
         raise ValueError("Invalid gateway URL")
     parsed = urlsplit(gateway_url)
     if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
-            or "?" in gateway_url or "#" in gateway_url or parsed.port == 0):
+            or "?" in gateway_url or "#" in gateway_url or parsed.netloc.endswith(":") or parsed.port == 0):
         raise ValueError("Expected HTTP(S) gateway URL")
 
 

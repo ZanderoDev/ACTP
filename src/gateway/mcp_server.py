@@ -230,12 +230,13 @@ class ACTPGatewayEngine:
         if session_handle is not None and (not isinstance(session_handle, str) or not session_handle.strip()
                                            or session_handle != session_handle.strip()):
             raise ACTPError("INVALID_PARAMS", "Expected a non-empty session handle without outer whitespace.")
-        if session_handle:
-            clean = session_handle
-            if len(clean) > 64:
-                raise ACTPError("INVALID_PARAMS", "Session handle exceeds 64 characters.")
-            return f"{principal.principal_id}:{clean}"
-        return f"{principal.principal_id}:default"
+        if session_handle and len(session_handle) > 64:
+            raise ACTPError("INVALID_PARAMS", "Session handle exceeds 64 characters.")
+        clean = session_handle or "default"
+        if ":" in principal.principal_id or ":" in clean:
+            # Legacy IDs always contain a colon. Use a disjoint namespace.
+            return "v2-" + json.dumps([principal.principal_id, clean]).encode().hex()
+        return f"{principal.principal_id}:{clean}"
 
     def _invoke_source(self, source: Dict[str, Any], raw_name: str, args: Dict[str, Any]) -> Any:
         if self._custom_invoker is not None:
@@ -545,7 +546,7 @@ class ACTPGatewayEngine:
                     approval = self.registry.get_approval(match.group())
                     if approval and approval["status"] == "APPROVED":
                         res["hint"] = "Already approved. Retry the same plan with approval_id."
-            res["session_handle"] = session_id[len(principal.principal_id) + 1:]
+            res["session_handle"] = arguments.get("session_handle") or "default"
             return {
                 "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
                 "structuredContent": res,
@@ -700,9 +701,8 @@ class ACTPGatewayEngine:
         req_id = req.get("id")
         if (req_id is not None and type(req_id) not in (str, int, float)) or (type(req_id) is float and not math.isfinite(req_id)):
             return 400, _jsonrpc_err(None, -32600, "Invalid request id")
-        if "id" not in req:
-            return 202, None
-        if "params" in req and not isinstance(req["params"], dict):
+        notification = "id" not in req
+        if not notification and "params" in req and not isinstance(req["params"], dict):
             return 400, _jsonrpc_err(req_id, -32602, "Expected object params")
         method = str(req["method"])
         params = req.get("params") if isinstance(req.get("params"), dict) else {}
@@ -712,31 +712,33 @@ class ACTPGatewayEngine:
         meta_ver = meta.get("io.modelcontextprotocol/protocolVersion")
         if header_protocol_version is not None:
             if header_protocol_version not in SUPPORTED_MCP_VERSIONS:
-                return 400, _jsonrpc_err(
+                return 400, None if notification else _jsonrpc_err(
                     req_id,
                     -32022,
                     "Unsupported protocol version",
                     {"supported": list(SUPPORTED_MCP_VERSIONS), "requested": header_protocol_version},
                 )
             if meta_ver is not None and str(meta_ver) != header_protocol_version:
-                return 400, _jsonrpc_err(
+                return 400, None if notification else _jsonrpc_err(
                     req_id,
                     -32023,
                     "HeaderMismatch: MCP-Protocol-Version header does not match _meta protocolVersion.",
                 )
         if meta_ver is not None and str(meta_ver) not in SUPPORTED_MCP_VERSIONS:
-            return 400, _jsonrpc_err(
+            return 400, None if notification else _jsonrpc_err(
                 req_id,
                 -32022,
                 "Unsupported protocol version",
                 {"supported": list(SUPPORTED_MCP_VERSIONS), "requested": str(meta_ver)},
             )
         if header_method is not None and header_method != method:
-            return 400, _jsonrpc_err(req_id, -32023, "HeaderMismatch: Mcp-Method does not match JSON-RPC method.")
+            return 400, None if notification else _jsonrpc_err(req_id, -32023, "HeaderMismatch: Mcp-Method does not match JSON-RPC method.")
         if header_name is not None and method == "tools/call":
             if str(params.get("name", "")) != header_name:
-                return 400, _jsonrpc_err(req_id, -32023, "HeaderMismatch: Mcp-Name does not match params.name.")
+                return 400, None if notification else _jsonrpc_err(req_id, -32023, "HeaderMismatch: Mcp-Name does not match params.name.")
 
+        if notification:
+            return 202, None
         proto_ver = str(meta_ver or header_protocol_version or MODERN_MCP_VERSION)
 
         if method == "ping":
@@ -881,6 +883,10 @@ class ACTPHTTPGateway:
         self.allowed_origins = allowed_origins
         self.require_protocol_version_header = require_protocol_version_header
         self._server: Optional[http.server.HTTPServer] = None
+        self._lifecycle = threading.RLock()
+        self._stopping = threading.Event()
+        self._worker = None
+        self._closed = threading.Event()
 
     def _build_handler(self) -> type[http.server.BaseHTTPRequestHandler]:
         gateway = self
@@ -1070,6 +1076,14 @@ class ACTPHTTPGateway:
         return _Handler
 
     def start(self) -> Tuple[str, int]:
+        with self._lifecycle:
+            if self._server is not None:
+                raise RuntimeError("Gateway already started.")
+            self._closed = threading.Event()
+            self._stopping.clear()
+            return self._bind()
+
+    def _bind(self):
         handler = self._build_handler()
         if self.uds_path:
             if not hasattr(socket, "AF_UNIX"):
@@ -1092,14 +1106,39 @@ class ACTPHTTPGateway:
         return str(addr), self.port
 
     def serve_forever(self) -> None:
-        if self._server is None:
-            self.start()
-        assert self._server is not None
-        self._server.serve_forever()
+        with self._lifecycle:
+            if self._worker is not None:
+                raise RuntimeError("Gateway already serving.")
+            if self._stopping.is_set():
+                return
+            if self._server is None:
+                self.start()
+            server = self._server
+            server.timeout = 0.1
+            self._worker = threading.current_thread()
+        try:
+            while not self._stopping.is_set():
+                server.handle_request()
+        finally:
+            with self._lifecycle:
+                self._worker = None
+                self._close_server()
 
     def shutdown(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
+        with self._lifecycle:
+            self._stopping.set()
+            if self._worker is None:
+                self._close_server()
+                return
+            if self._worker is threading.current_thread():
+                return
+            closed = self._closed
+        closed.wait()
+
+    def _close_server(self):
+        try:
+            if self._server is None:
+                return
             self._server.server_close()
             self._server = None
             if self.uds_path:
@@ -1109,6 +1148,8 @@ class ACTPHTTPGateway:
                         path.unlink()
                 except OSError:
                     pass
+        finally:
+            self._closed.set()
 
 
 def _load_request(text):
@@ -1128,6 +1169,7 @@ def serve_stdio_mcp(
     if mode not in ("native", "compat"):
         raise ValueError("Invalid gateway mode")
     in_stream = stdin if stdin is not None else sys.stdin
+    in_stream = getattr(in_stream, "buffer", in_stream)
     out_stream = stdout if stdout is not None else sys.stdout
     principal = PrincipalContext(
         token_id="stdio",
@@ -1140,10 +1182,11 @@ def serve_stdio_mcp(
         line = in_stream.readline(max_line + 1)
         if not line:
             break
-        if len(line) > max_line and not line.endswith("\n"):
+        newline = b"\n" if isinstance(line, bytes) else "\n"
+        if len(line) > max_line and not line.endswith(newline):
             while True:
                 rest = in_stream.readline(max_line)
-                if not rest or rest.endswith("\n"):
+                if not rest or rest.endswith(newline):
                     break
             out_stream.write(json.dumps(_jsonrpc_err(None, -32600, "Line exceeds 2MB limit.")) + "\n")
             out_stream.flush()
@@ -1152,7 +1195,7 @@ def serve_stdio_mcp(
         if not s:
             continue
         try:
-            req = _load_request(s)
+            req = _load_request(s.decode("utf-8") if isinstance(s, bytes) else s)
         except (ValueError, RecursionError):
             out_stream.write(json.dumps(_jsonrpc_err(None, -32700, "Parse error.")) + "\n")
             out_stream.flush()

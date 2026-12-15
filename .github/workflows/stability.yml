@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ['3.10', '3.11', '3.12']
+        python: ['3.10', '3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,6 +19,23 @@ jobs:
       - run: actp --version
       - run: python benchmarks/test_core_16.py
       - run: python -m unittest discover -s tests
+  installed-wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip wheel --no-deps --wheel-dir dist .
+      - run: |
+          python -m venv "$RUNNER_TEMP/actp"
+          source "$RUNNER_TEMP/actp/bin/activate"
+          python -m pip install --no-index dist/*.whl
+          python -m pip check
+          python -I verification/stability_gate.py
   windows-stdio:
     runs-on: windows-latest
     steps:

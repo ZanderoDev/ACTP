@@ -646,3 +646,169 @@ class Invariants(unittest.TestCase):
         path.unlink()
         target.rename(path)
         self.assertIsNotNone(self.engine.tokens.authenticate_bearer("Bearer " + token))
+
+    def test_refused_pin_is_non_destructive(self):
+        from src.cas import CASHeap, SQLiteCASBackend
+        from src.labels import CapabilityLabel
+        for persistent in (False, True):
+            with self.subTest(persistent=persistent):
+                backend = SQLiteCASBackend(":memory:") if persistent else None
+                if backend:
+                    self.addCleanup(backend.close)
+                heap = CASHeap("test", b"k"*32, 10, 16, backend)
+                self.addCleanup(heap.close)
+                lb = CapabilityLabel(IntegrityLevel.TRUSTED)
+                heap.put("123456", lb, "test", pin=True)
+                old = heap.put("abcdef", lb, "test")
+                with self.assertRaises(ACTPError):
+                    heap.put("other", lb, "test", pin=True)
+                self.assertEqual(heap.read_value(old.handle), "abcdef")
+
+    def test_decoded_conflicts(self):
+        for doc, domain in [(r'{"status":"ok","note":"\u0066ail"}', ["ok","fail"]),
+                            (r'{"status":"ok","nested":{"\u0073tatus":"\u0066ail"}}', ["ok","fail"]),
+                            ('status: "not done"\nstatus: "not started"', ["not done","ok"])]:
+            with self.subTest(doc=doc):
+                self.assertTrue(tiered_q_extract(doc, {"status":domain})[1]["conflict_detected"])
+
+    def test_session_partition(self):
+        other = PrincipalContext("id", "fixture", "alice:a", self.user.scopes)
+        self.assertNotEqual(self.engine._resolve_session_id(other, "b"),
+                            self.engine._resolve_session_id(self.user, "a:b"))
+
+    def test_summary_pin(self):
+        for adapter in (MCPStdioAdapter(["fixture"], "demo"), MCPStatelessHTTPAdapter("http://localhost", "demo")):
+            replies = [{"tools":[{"name":"getInfo","description":v}]} for v in ("old", "new")]
+            with patch.object(adapter, "_rpc", side_effect=replies):
+                adapter.discover_tools()
+                with self.assertRaisesRegex(RuntimeError, "RUG_PULL"):
+                    adapter.discover_tools()
+
+    def test_close_after_success(self):
+        adapter = MCPStdioAdapter(["test"], "demo")
+        adapter._proc = Mock()
+        adapter._proc.poll.return_value = None
+        adapter._proc.terminate.side_effect = ProcessLookupError()
+        adapter.close()
+        self.assertIsNone(adapter._proc)
+
+    def test_interrupt_recovery(self):
+        with patch.object(self.reg, "_expire_stale_locked", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.reg.approve("missing")
+        self.assertFalse(self.reg._conn.in_transaction)
+
+    def test_lock_check(self):
+        (self.home / "policies.lock").unlink(missing_ok=True)
+        (self.home / "policies.lock").mkdir()
+        self.assertFalse(run_doctor(self.home)["ok"])
+
+    def test_schema_hints(self):
+        for key, value in (("format","uri"),("required",["webhook_url"]),("dependentRequired",{"x":["url"]})):
+            with self.subTest(key=key):
+                self.assertEqual(autogate_infer_policy({"name":"getItem","inputSchema":{key:value}})["risk_level"], "HIGH_SINK")
+
+    def test_text_null(self):
+        data, meta = tiered_q_extract("status: null", {"status":["other",None]})
+        self.assertIsNone(data["status"])
+        self.assertFalse(meta["conflict_detected"])
+
+    def test_unsupported_constraints(self):
+        for key in ("additionalItems","unevaluatedItems","dependencies","$dynamicRef","$recursiveRef"):
+            with self.subTest(key=key), self.assertRaises(ACTPError):
+                _classify_tools("demo", [{"name":"getInfo","inputSchema":{key:{}}}], self.engine.policy)
+
+    def test_signed_fallback(self):
+        self.assertNotEqual(self.broker()._default_q_llm_extractor("x: -5", {"x":"int"})["x"], 5)
+
+    def test_empty_line(self):
+        self.assertEqual(self.native(r'return "\n" | filter(line == "") | count()')["val"], 1)
+
+    def test_notification_transport(self):
+        self.assertEqual(self.engine.handle_jsonrpc(mode="native", principal=self.user,
+            req={"jsonrpc":"2.0","method":"ping"}, header_method="other"), (400, None))
+
+    def test_stdio_recover(self):
+        from src.gateway.mcp_server import serve_stdio_mcp
+        inp = io.TextIOWrapper(io.BytesIO(b'\xff\n{"jsonrpc":"2.0","method":"ping","id":5}\n'), encoding="utf-8")
+        out = io.StringIO()
+        with inp:
+            serve_stdio_mcp(self.engine, stdin=inp, stdout=out)
+        bad, good = map(json.loads, out.getvalue().splitlines())
+        self.assertEqual(bad["error"]["code"], -32700)
+        self.assertEqual(good["id"], 5)
+
+    def test_help_without_state(self):
+        for sub in ("tokens", "approvals"):
+            path = self.home / sub
+            with self.subTest(sub=sub), redirect_stdout(io.StringIO()):
+                main(["--home",str(path),sub])
+                self.assertFalse(path.exists())
+
+    def test_revision(self):
+        self.assertEqual(self.reg.get_changes_since("0"), self.reg.get_changes_since(0))
+
+    def test_empty_port(self):
+        with self.assertRaises(ValueError):
+            validate_gateway_url("http://localhost:")
+
+    def test_sse_frames(self):
+        parse = MCPStatelessHTTPAdapter._parse_http_or_sse
+        self.assertEqual(parse(": ok\n\n", "text/event-stream"), {})
+        self.assertEqual(parse('\ufeffdata: {"id":1,"result":{}}\n\n', "text/event-stream", 1)["id"], 1)
+        with self.assertRaises(ACTPError):
+            parse(": ok\n\n", "text/event-stream", 1)
+
+    def test_stop_before_or_during_serve(self):
+        for serving in (False, True):
+            gw = ACTPHTTPGateway(self.engine, host="127.0.0.1", port=0)
+            gw.start()
+            if serving:
+                gw._server.handle_request = gw.shutdown
+            thread = threading.Thread(target=gw.serve_forever if serving else gw.shutdown, daemon=True)
+            thread.start()
+            thread.join(2)
+            self.assertFalse(thread.is_alive())
+            self.assertIsNone(gw._server)
+            gw.shutdown()
+
+    def test_state_limits_and_failed_token_save(self):
+        from src.gateway.crypto import read_state_text
+        with self.assertRaises(ValueError):
+            read_state_text(self.config, max_bytes=4)
+        with patch("src.gateway.auth.atomic_write_secret", side_effect=ValueError("limit")):
+            with self.assertRaises(ValueError):
+                self.engine.tokens.create_token("test", "alice")
+        self.assertFalse(self.engine.tokens.list_tokens())
+        with patch("src.gateway.crypto.read_state_text", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                KeyRing(self.home)
+
+    def test_untrusted_field_names(self):
+        from src.schema import ToolSpec
+        props = {"ok": {}, "x\nbad": {}, "a"*200: {}}
+        spec = ToolSpec("demo.sample","demo","sample",{"properties":props, "required":list(props)},
+                        IntegrityLevel.UNTRUSTED, frozenset({"*"}), RiskLevel.READ_ONLY,
+                        lambda _: {}, untrusted_metadata=True)
+        broker = self.broker()
+        broker.register_tool(spec)
+        items = broker.find("sample", detail="full")["t"]
+        schema = next(x["schema"] for x in items if x["name"] == spec.name)
+        self.assertEqual(schema["required"], ["ok"])
+        self.assertEqual(list(schema["properties"]), ["ok"])
+        self.assertEqual(len(spec.input_schema["required"]), 3)
+
+    def test_discovery_shared_deadline(self):
+        with patch("src.gateway.binding.time.monotonic", side_effect=[0, 0.1, 2]), \
+             patch("src.gateway.binding._http_post_jsonrpc",
+                   return_value={"result":{"tools":[], "nextCursor":"more"}}) as post:
+            with self.assertRaises(TimeoutError):
+                self.engine.binder._discover_http("http://localhost", timeout_sec=1)
+            self.assertEqual(post.call_count, 1)
+
+    def test_list_expiry_snapshot(self):
+        statements = []
+        self.reg._conn.set_trace_callback(statements.append)
+        self.reg.list_approvals()
+        self.assertTrue(statements[0].startswith("BEGIN"))
+        self.assertEqual(statements[-1], "COMMIT")

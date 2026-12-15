@@ -82,6 +82,8 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 
 ### Gateway behavior in this checkout
 
+See [stability criteria](STABILITY.md) for the clean wheel test, dependency decisions, session migration and release requirements.
+
 - The gateway starts a fresh process for each stdio call. It checks the requested tool against the registry using `tools/list` in that same process before `tools/call`. This adds discovery latency. Initialization, discovery and the call share a timeout budget. Review changed definitions before syncing.
 - A matching request during reservation or execution returns `APPROVAL_IN_PROGRESS` instead of issuing another approval. Expiration cannot authorize a late dispatch. An abandoned reservation remains eligible for reconciliation even when its approval TTL is shorter than 120 seconds.
 - Both `cas_ttl_sec` and `approval_ttl_sec` accept integers from 1 to 31,536,000 seconds. Gateway state files and SQLite sidecars must be regular files. Programmatic `sync_skills()` requires a valid `policies.toml`. Initialize a new state directory with `actp doctor --init` first.

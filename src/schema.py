@@ -20,6 +20,7 @@ def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
         if k in {"anyOf", "oneOf", "allOf", "not", "$ref", "if", "then", "else",
                  "patternProperties", "unevaluatedProperties", "dependentRequired",
                  "dependentSchemas", "propertyNames", "prefixItems", "contains",
+                 "additionalItems", "unevaluatedItems", "dependencies", "$dynamicRef", "$recursiveRef",
                  "uniqueItems", "multipleOf", "minProperties", "maxProperties"}:
             raise ACTPError("SCHEMA_VIOLATION", f"Unsupported schema constraint {k}.")
         if k == "additionalProperties":

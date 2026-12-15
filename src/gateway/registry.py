@@ -187,8 +187,9 @@ class GatewayRegistry:
                     "UPDATE execution_journal SET state='UNKNOWN', finished_at=?, note=? WHERE journal_id=?",
                     (now, note, row["journal_id"]))
             self._conn.execute("COMMIT")
-        except Exception:
-            self._conn.execute("ROLLBACK")
+        except BaseException:
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK")
             raise
 
     @contextmanager
@@ -381,8 +382,9 @@ class GatewayRegistry:
                 )
                 self._conn.execute("COMMIT")
                 return source_id, rev, {"added": added, "updated": updated, "removed": removed}
-            except Exception:
-                self._conn.execute("ROLLBACK")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
                 raise
 
     def _revoke_tool(self, source_id, name):
@@ -414,8 +416,9 @@ class GatewayRegistry:
                 )
                 self._conn.execute("COMMIT")
                 return True, rev
-            except Exception:
-                self._conn.execute("ROLLBACK")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
                 raise
 
     def list_sources(self, include_unbound: bool = False) -> List[Dict[str, Any]]:
@@ -503,12 +506,16 @@ class GatewayRegistry:
         allowed=None,
     ) -> Dict[str, Any]:
         """Incremental delta discovery for Revision Engine."""
+        if isinstance(since_rev, str) and since_rev.isascii() and since_rev.isdecimal():
+            since_rev = int(since_rev)
+        if type(since_rev) is not int or not 0 <= since_rev < 2**63:
+            raise ValueError("Invalid revision")
         with self._transaction():
             cur_rev = self.current_revision()
             if limit <= 0 or offset < 0:
                 raise ValueError("Invalid pagination")
             clauses = ["updated_rev > ?"]
-            params: List[Any] = [int(since_rev)]
+            params: List[Any] = [since_rev]
             if namespace is not None:
                 if not isinstance(namespace, str) or not namespace.strip():
                     raise ValueError("Expected a non-empty namespace")
@@ -627,21 +634,14 @@ class GatewayRegistry:
                 )
                 self._conn.execute("COMMIT")
                 return approval_id
-            except Exception:
+            except BaseException:
                 if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")
                 raise
 
     def list_approvals(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
-        with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
-            try:
-                now = time.time()
-                self._expire_stale_locked(now)
-                self._conn.execute("COMMIT")
-            except Exception:
-                self._conn.execute("ROLLBACK")
-                raise
+        with self._transaction(write=True):
+            self._expire_stale_locked(time.time())
             if status:
                 rows = self._conn.execute(
                     "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC",
@@ -709,8 +709,9 @@ class GatewayRegistry:
                 )
                 self._conn.execute("COMMIT")
                 return True, f"Approval {approval_id} approved."
-            except Exception:
-                self._conn.execute("ROLLBACK")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
                 raise
 
     def reject(self, approval_id: str, decided_by: str = "local_user") -> Tuple[bool, str]:
@@ -734,8 +735,9 @@ class GatewayRegistry:
                 )
                 self._conn.execute("COMMIT")
                 return True, f"Approval {approval_id} rejected."
-            except Exception:
-                self._conn.execute("ROLLBACK")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
                 raise
 
     def claim_approved_for_execution(
@@ -793,8 +795,9 @@ class GatewayRegistry:
                 )
                 self._conn.execute("COMMIT")
                 return aid, jid
-            except Exception:
-                self._conn.execute("ROLLBACK")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
                 raise
 
     def complete_execution(
@@ -829,8 +832,9 @@ class GatewayRegistry:
                 if change.rowcount != 1 or journal.rowcount != 1:
                     raise ValueError("No matching executing approval and journal")
                 self._conn.execute("COMMIT")
-            except Exception:
-                self._conn.execute("ROLLBACK")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
                 raise
 
     # --- Skill Sync State ---

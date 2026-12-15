@@ -319,20 +319,28 @@ def tiered_q_extract(
         elif dom not in ("bool", "int"):
             raise ACTPError("Q_EXTRACT_VIOLATION", f"Unsupported schema domain for field '{fld}'.")
 
+    if parsed_json is not None:
+        # Scan decoded JSON strings and keys, including nested assignments.
+        raw_text = canonicalize_text(json.dumps(parsed_json, ensure_ascii=False))
+
     missing = object()
+
+    def enum_token(option):
+        return "null" if option is None else str(option)
 
     def mentioned(option, text):
         if option == "":
             return False
-        if option is None:
-            option = "null"
+        option = enum_token(option)
         return re.search(r"(?<![\w-])" + re.escape(str(option)) + r"(?![\w-])", text, re.I)
 
     for fld, dom in schema.items():
         val = missing
         choices = [opt for opt in dom if mentioned(opt, raw_text)] if isinstance(dom, list) else []
-        assignments = re.findall(
-            rf"""(?i)(?<![\w.-])["']?{re.escape(fld)}["']?\s*[:=]\s*["']?([^'"\s,;}}\]]*)""", raw_text)
+        matches = re.finditer(
+            rf"""(?i)(?<![\w.-])["']?{re.escape(fld)}["']?\s*[:=]\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^'"\s,;}}\]]*))""",
+            raw_text)
+        assignments = [m.group(m.lastindex) for m in matches]
         if fld in duplicate_fields or len({x.lower() for x in assignments}) > 1:
             ambiguous_fields.append(fld)
             continue
@@ -348,7 +356,7 @@ def tiered_q_extract(
         if val is missing:
             if isinstance(dom, list):
                 if len(choices) == 1 and re.search(
-                        rf"""(?i)(?<![\w.-])["']?{re.escape(fld)}["']?\s*[:=]\s*['"]?{re.escape(str(choices[0]))}(?![\w-])""", raw_text):
+                        rf"""(?i)(?<![\w.-])["']?{re.escape(fld)}["']?\s*[:=]\s*['"]?{re.escape(enum_token(choices[0]))}(?![\w-])""", raw_text):
                     val = choices[0]
             else:
                 valid_vals: Set[Any] = set()
@@ -431,7 +439,7 @@ def tiered_q_extract(
         elif dom == "bool":
             extracted[fld] = ("crash" in w_low or "error" in w_low or "outage" in w_low)
         elif dom == "int":
-            m = re.search(r"\b([0-9]+)\b", window)
+            m = re.search(r"(?<![\w.+-])([0-9]+)(?![\w.])", window)
             extracted[fld] = min(4095, int(m.group(1).lstrip("0")[:5] or "0")) if m else 0
     return extracted, {"stage": "stage2_window_sliced_heuristic", "q_llm_tokens": q_tokens, "conflict_detected": True}
 
@@ -491,9 +499,16 @@ def autogate_infer_policy(
         if depth > 8:
             truncated = True
             return
-        for key in ("title", "description", "const", "default"):
+        for key in ("title", "description", "const", "default", "format", "$ref"):
             if isinstance(node.get(key), str):
                 schema_chunks.append(node[key])
+        if isinstance(node.get("required"), list):
+            schema_chunks.extend(v for v in node["required"] if isinstance(v, str))
+        if isinstance(node.get("dependentRequired"), dict):
+            for key, names in node["dependentRequired"].items():
+                schema_chunks.append(str(key))
+                if isinstance(names, list):
+                    schema_chunks.extend(v for v in names if isinstance(v, str))
         if isinstance(node.get("enum"), list):
             schema_chunks.extend(str(v) for v in node["enum"])
         for key in ("properties", "$defs", "definitions", "patternProperties", "dependentSchemas"):

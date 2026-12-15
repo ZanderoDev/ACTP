@@ -116,7 +116,13 @@ class TokenManager:
     def _save(self) -> None:
         with self._lock:
             payload = {"version": 1, "tokens": self._records}
-            atomic_write_secret(self.token_path, json.dumps(payload, indent=2).encode("utf-8"))
+            try:
+                atomic_write_secret(self.token_path, json.dumps(payload, indent=2).encode("utf-8"))
+            except (ValueError, OSError):
+                # Never authorize an in-memory update that was not persisted.
+                self._records = {}
+                self._file_sig = None
+                raise
             self._file_sig = self._stat_sig()
 
     def create_token(

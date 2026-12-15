@@ -435,6 +435,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             engine.close()
 
     if args.cmd == "tokens":
+        if not args.tok_cmd:
+            p_tok.print_help()
+            return 0
         tm = TokenManager(home_dir)
         if args.tok_cmd == "create":
             tid, raw = tm.create_token(args.harness, args.principal, scopes=args.scopes)
@@ -451,6 +454,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "approvals":
+        if not args.aprs_cmd:
+            p_aprs.print_help()
+            return 0
         reg = GatewayRegistry(home_dir)
         try:
             if args.aprs_cmd == "list":

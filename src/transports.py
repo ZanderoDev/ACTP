@@ -303,12 +303,17 @@ class MCPStdioAdapter:
             if proc is None:
                 return
             try:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=1)
+                if proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=3)
+                    except (OSError, subprocess.TimeoutExpired):
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                # A cleanup failure must not invalidate an acknowledged call.
+                pass
             finally:
                 for stream in (proc.stdin, proc.stdout, proc.stderr):
                     if stream is not None and not stream.closed:
@@ -524,6 +529,7 @@ class MCPStatelessHTTPAdapter:
 
     @staticmethod
     def _parse_http_or_sse(raw_text: str, content_type: str, expected_id: Optional[int] = None, *, partial=False) -> Optional[Dict[str, Any]]:
+        raw_text = raw_text.removeprefix("\ufeff")
         if "text/event-stream" not in content_type.lower() and not raw_text.lstrip().startswith(("data:", "event:")):
             return _rpc_json(raw_text)
         lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -543,6 +549,8 @@ class MCPStatelessHTTPAdapter:
                     return obj
         if partial:
             return None
+        if expected_id is None and all(not line.strip() or line.startswith(":") for line in lines):
+            return {}
         raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "No matching SSE result.")
 
     def _rpc(self, method: str, params: Dict[str, Any], _retry_init: bool = True) -> Dict[str, Any]:

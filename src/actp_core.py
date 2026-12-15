@@ -671,9 +671,14 @@ class ACTPBroker:
                     "type", "required", "minimum", "maximum", "exclusiveMinimum",
                     "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems",
                 }}
+                def safe_name(key):
+                    return 0 < len(key) <= 128 and key.isprintable()
+
+                if "required" in obj:
+                    safe["required"] = [k for k in obj["required"] if safe_name(k)]
                 if "properties" in obj:
                     safe["properties"] = {key: _sanitize_untrusted_schema(prop)
-                                          for key, prop in obj["properties"].items()}
+                                          for key, prop in obj["properties"].items() if safe_name(key)}
                 for key in ("items", "additionalProperties"):
                     if key in obj:
                         value = obj[key]
@@ -735,7 +740,7 @@ class ACTPBroker:
                 extracted[field_name] = bool(re.search(r"\b(?:errors?|crash|true)\b", low)) and not re.search(
                     r"\b(?:no errors?|errors?\s*[:=]\s*(?:none|false|0))\b", low)
             elif domain == "int":
-                m = re.search(r"\b([0-9]+)\b", text)
+                m = re.search(r"(?<![\w.+-])([0-9]+)(?![\w.])", text)
                 extracted[field_name] = min(4095, max(0, int(m.group(1).lstrip("0")[:5] or "0"))) if m else 0
             else:
                 raise ACTPError("UNSAFE_Q_SCHEMA", f"q_extract domain for '{field_name}' must be finite enum, 'bool', or 'int'.")
@@ -1131,6 +1136,8 @@ class ACTPBroker:
                             if _eval_predicate(pred, ln, regex_budget):
                                 res_lines.append(ln)
                         res = "\n".join(res_lines)
+                        if res_lines and not res_lines[-1]:
+                            res += "\n"
                     else:
                         raise ACTPError("PIPE_ERROR", f"filter unsupported on {type(data).__name__}")
                     return res, lb, None
@@ -1203,7 +1210,9 @@ class ACTPBroker:
                                 raise ACTPError("PIPE_ERROR", "Invalid join key.") from exc
                         return ("val", val)
                     idx_map: Dict[Any, List[Dict[str, Any]]] = {}
-                    for r in other_data:
+                    for i, r in enumerate(other_data):
+                        if i % 512 == 0:
+                            _check_deadline()
                         if isinstance(r, dict) and on_key in r:
                             jk = _canon_join_key(r[on_key])
                             idx_map.setdefault(jk, []).append(r)

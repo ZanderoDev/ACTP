@@ -17,10 +17,6 @@ _CONTROL_ESCAPES = {"a": "\a", "n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": 
 # Backslash-b denotes a word boundary outside a character class.
 _CLASS_ESCAPES = {**_CONTROL_ESCAPES, "b": "\b"}
 
-try:
-    import re2 as _OPTIONAL_RE2  # Optional C++ linear-time RE2 backend
-except ImportError:
-    _OPTIONAL_RE2 = None
 
 
 class _NFAState:
@@ -477,9 +473,7 @@ class LinearRegexEngine:
 
 @functools.lru_cache(maxsize=256)
 def compile_linear_regex(pattern: str) -> Any:
-    """Compile pattern using optional C++ RE2 or pure-stdlib linear-time Thompson NFA."""
-    if _OPTIONAL_RE2 is not None:
-        return _OPTIONAL_RE2.compile(pattern)
+    """Use one regex dialect regardless of the host environment."""
     return LinearRegexEngine(pattern)
 
 

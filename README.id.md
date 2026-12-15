@@ -90,6 +90,8 @@ AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum men
 
 ### Perilaku gateway pada kode di branch ini
 
+Lihat [kriteria stabilitas](STABILITY.md) untuk pengujian wheel, evaluasi dependensi, migrasi sesi, dan syarat rilis.
+
 - Gateway memulai proses baru untuk setiap panggilan stdio. Sebelum `tools/call`, gateway menjalankan `tools/list` di proses yang sama dan mencocokkan definisi tool dengan registry. Pemeriksaan ini menambah latensi. Inisialisasi, pemeriksaan, dan panggilan berbagi batas waktu. Tinjau perubahan definisi sebelum sinkronisasi.
 - Permintaan identik saat reservasi atau eksekusi berlangsung menerima `APPROVAL_IN_PROGRESS`. Gateway tidak menerbitkan approval kedua. Approval yang kedaluwarsa tidak dapat memulai eksekusi baru. Reservasi yang terputus tetap diperiksa meski TTL approval kurang dari 120 detik.
 - Nilai `cas_ttl_sec` dan `approval_ttl_sec` harus berupa bilangan bulat dari 1 sampai 31.536.000 detik. File data gateway dan file pendamping SQLite harus berupa file biasa. Pemanggilan `sync_skills()` lewat Python memerlukan `policies.toml` yang valid. Untuk direktori data baru, jalankan `actp doctor --init` terlebih dahulu.

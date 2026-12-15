@@ -299,6 +299,14 @@ class UpstreamBinder:
         self._sessions: Dict[str, Tuple[str, Dict[str, str]]] = {}
 
     def _discover_http(self, url: str, timeout_sec: float = 10.0) -> List[Dict[str, Any]]:
+        deadline = time.monotonic() + timeout_sec
+
+        def remaining():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("HTTP discovery deadline exceeded")
+            return left
+
         # Try Modern 2026-07-28 stateless discovery first
         modern_req = {
             "jsonrpc": "2.0",
@@ -315,7 +323,7 @@ class UpstreamBinder:
         headers: Dict[str, str] = {}
         version = MODERN_MCP_VERSION
         try:
-            first = _http_post_jsonrpc(url, modern_req, protocol_version=version, timeout_sec=timeout_sec)
+            first = _http_post_jsonrpc(url, modern_req, protocol_version=version, timeout_sec=remaining())
         except ACTPError as exc:
             if exc.code != "UPSTREAM_HTTP_ERROR":
                 raise
@@ -328,14 +336,14 @@ class UpstreamBinder:
                 "clientInfo": {"name": "actp-gateway", "version": "0.1.0"},
             }}
             reply = _http_post_jsonrpc(url, init, protocol_version=version,
-                                       timeout_sec=timeout_sec, extra_headers=headers)
+                                       timeout_sec=remaining(), extra_headers=headers)
             info = reply.get("result")
             if not isinstance(info, dict) or info.get("protocolVersion", version) not in LEGACY_MCP_VERSIONS:
                 raise ACTPError("UPSTREAM_ERROR", "Legacy MCP initialization failed.")
             version = info.get("protocolVersion", version)
             notice = {"jsonrpc": "2.0", "method": "notifications/initialized"}
             ack = _http_post_jsonrpc(url, notice, protocol_version=version,
-                                     timeout_sec=timeout_sec, extra_headers=headers)
+                                     timeout_sec=remaining(), extra_headers=headers)
             if "error" in ack:
                 raise ACTPError("UPSTREAM_ERROR", str(ack["error"]))
             first = None
@@ -349,7 +357,7 @@ class UpstreamBinder:
                 params = {**modern_req["params"], **params}
             req = {"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": params}
             response = _http_post_jsonrpc(url, req, protocol_version=version,
-                                          timeout_sec=timeout_sec, extra_headers=headers)
+                                          timeout_sec=remaining(), extra_headers=headers)
             if "error" in response:
                 raise ACTPError("UPSTREAM_ERROR", str(response["error"]))
             return response.get("result", {})

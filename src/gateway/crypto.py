@@ -49,7 +49,10 @@ def check_database_paths(path: Path) -> None:
         regular_state_file(path.with_name(path.name + suffix), optional=True)
 
 
-def read_state_text(path: Path, *, private=False):
+MAX_STATE_BYTES = 8 * 1024 * 1024
+
+
+def read_state_text(path: Path, *, private=False, max_bytes=MAX_STATE_BYTES):
     regular_state_file(path)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path, flags)
@@ -59,8 +62,13 @@ def read_state_text(path: Path, *, private=False):
             raise ValueError("Expected a regular state file")
         if private and os.name == "posix" and st.st_mode & 0o077:
             raise PermissionError(f"Insecure permissions on {path.name}, expected 0600.")
-        with os.fdopen(fd, encoding="utf-8", closefd=False) as stream:
-            return stream.read(), st
+        if max_bytes < 0 or st.st_size > max_bytes:
+            raise ValueError("State file exceeds size limit")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(min(max_bytes, st.st_size) + 1)
+        if len(raw) != st.st_size or len(raw) > max_bytes:
+            raise ValueError("State file changed during read or exceeds size limit")
+        return raw.decode("utf-8"), st
     finally:
         os.close(fd)
 
@@ -76,6 +84,8 @@ def ensure_secure_dir(path: Path) -> Path:
 
 def atomic_write_secret(path: Path, data: bytes) -> None:
     """Atomically write secret bytes with 0600 permissions (never world-readable)."""
+    if len(data) > MAX_STATE_BYTES:
+        raise ValueError("State file exceeds size limit")
     ensure_secure_dir(path.parent)
     tmp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -129,8 +139,11 @@ def hkdf_sha256(ikm: bytes, *, salt: bytes, info: bytes, length: int = 32) -> by
 @contextmanager
 def secret_lock(path):
     # Lock a stable sibling because atomic replacement changes the secret file inode.
-    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    regular_state_file(path, optional=True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags, 0o600), "r+b") as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise ValueError("Expected regular lock file")
         if os.name == "nt":
             import msvcrt
             msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
@@ -158,8 +171,9 @@ class KeyRing:
         with secret_lock(self.home_dir / "master.lock") if initialize else nullcontext():
             self._load_or_init()
 
-    def _signature(self):
-        st = self.key_path.lstat()
+    def _signature(self, st=None):
+        if st is None:
+            st = regular_state_file(self.key_path)
         if not stat.S_ISREG(st.st_mode):
             raise ValueError("Expected a regular master.key file.")
         return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode
@@ -169,8 +183,7 @@ class KeyRing:
             self._load_or_init()
 
     def _load_or_init(self) -> None:
-        reject_symlinks(self.key_path)
-        if not self.key_path.exists():
+        if regular_state_file(self.key_path, optional=True) is None:
             if not self._initialize or self._keys:
                 raise FileNotFoundError(self.key_path)
             key_id = "k1"
@@ -182,14 +195,8 @@ class KeyRing:
             self._sig = self._signature()
             return
 
-        signature = self._signature()
-        if os.name == "posix":
-            mode = stat.S_IMODE(signature[-1])
-            if mode & 0o077:
-                raise PermissionError(
-                    f"Refusing to load master key {self.key_path}: insecure mode {oct(mode)} (expected 0600)."
-                )
-        raw_text = self.key_path.read_text(encoding="utf-8")
+        raw_text, st = read_state_text(self.key_path, private=True)
+        signature = self._signature(st)
         try:
             data = json.loads(raw_text)
         except RecursionError as exc:

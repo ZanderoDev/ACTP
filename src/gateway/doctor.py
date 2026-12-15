@@ -48,7 +48,7 @@ def _readonly_database(path: Path):
 def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> Dict[str, Any]:
     base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
     try:
-        for name in ("master.key", "tokens.json", "policies.toml"):
+        for name in ("master.key", "tokens.json", "policies.toml", "master.lock", "tokens.lock", "policies.lock"):
             regular_state_file(base / name, optional=True)
         for name in ("registry.db", "cas.db"):
             check_database_paths(base / name)

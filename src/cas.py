@@ -229,6 +229,16 @@ class CASHeap:
                 self._entries.move_to_end(handle)
                 return self._entries[handle]
 
+            # Reject impossible allocations before reclaiming live entries.
+            fits = size <= self.max_ram_bytes
+            if pin or self._ram_used + size > self.max_ram_bytes:
+                self._expire_all()
+                pinned = sum(e.size_bytes for e in self._entries.values() if e.pinned and e.in_ram)
+                fits = pinned + size <= self.max_ram_bytes
+                if pin and not fits:
+                    raise ACTPError("RAM_BUDGET_EXCEEDED", "Insufficient unpinned RAM.")
+                if self._backend is not None and pinned + size > self.max_disk_bytes:
+                    raise ACTPError("DISK_BUDGET_EXCEEDED", "Persistent CAS budget exhausted.")
             if self._backend is not None:
                 self._ensure_disk_budget(size)
                 if self._disk_used + size > self.max_disk_bytes:
@@ -237,7 +247,7 @@ class CASHeap:
             meta = self._build_metadata(value, dtype)
 
             # Enforce hard RAM limit! Spill unpinned entries; if still over budget, either spill incoming or reject if pinned.
-            if size <= self.max_ram_bytes:
+            if fits:
                 self._ensure_ram_budget(size)
                 if self._ram_used + size <= self.max_ram_bytes:
                     entry = CASEntry(
