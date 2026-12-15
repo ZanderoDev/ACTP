@@ -82,6 +82,9 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 
 ### Gateway behavior in this checkout
 
+- Python 3.10 installs `tomli` for policy parsing. Python 3.11+ uses `tomllib`. Use arrays for principal lists. An empty allowlist denies everyone. Port values must be 1–65535, TTLs must be positive integers, and `use_autogate` must be a TOML boolean.
+- Run `actp doctor` to inspect existing state. Use `actp doctor --init` for setup. Use a free path for a Unix socket. Remove stale sockets manually after checking the gateway has stopped.
+- After an ambiguous tool response, check the upstream result before retrying. An approved action with an uncertain result becomes `UNKNOWN`. Opening the registry reconciles interrupted claims when a local POSIX owner PID has exited. For legacy claims or unavailable ownership information, recovery uses a 24-hour threshold. Doctor reports executing and unknown counts separately.
 - Discovery follows MCP cursors across HTTP and stdio. Repeated cursors, more than 100 pages or more than 10,000 tools abort discovery for that source. HTTP calls reuse the negotiated protocol and session. A new gateway process discovers the endpoint again before its first call.
 - Both gateway modes report upstream `isError: true` as `UPSTREAM_TOOL_ERROR`. The `namespace` filter applies to catalog, search and delta results.
 - `actp sync --name` and `skillforge generate --namespace` exit with status 1 for an unknown namespace. A revision bump alone no longer triggers approval for an unchanged skill.
@@ -103,7 +106,7 @@ Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio
 ```bash
 # 1. Diagnostics & initialize ~/.actp/ (0700 dir, 0600 master.key & policies.toml)
 
-actp doctor
+actp doctor --init
 
 # 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)
 actp bind http://127.0.0.1:1800 --name computer

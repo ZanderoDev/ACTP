@@ -286,6 +286,19 @@ class LinearRegexEngine:
             return lambda c: not c.isspace()
         raise ValueError(f"Unsupported shorthand \\{code}")
 
+    def _literal_escape(self, ch: str, in_class: bool = False) -> str:
+        if ch not in ("x", "u", "U"):
+            return (_CLASS_ESCAPES if in_class else _CONTROL_ESCAPES).get(ch, ch)
+        width = {"x": 2, "u": 4, "U": 8}[ch]
+        digits = self.pattern[self._pos:self._pos + width]
+        if len(digits) != width or any(c not in "0123456789abcdefABCDEF" for c in digits):
+            raise ValueError("Invalid hex escape in regex.")
+        self._pos += width
+        value = int(digits, 16)
+        if value > 0x10FFFF or 0xD800 <= value <= 0xDFFF:
+            raise ValueError("Invalid Unicode scalar in regex.")
+        return chr(value)
+
     def _parse_escape(self) -> Tuple[int, int]:
         if self._pos >= self._len:
             raise ValueError("Trailing backslash in regex.")
@@ -300,7 +313,7 @@ class LinearRegexEngine:
             return s, e
         if ch.isdigit():
             raise ValueError("Backreferences are disallowed in linear regex engine.")
-        lit = _CONTROL_ESCAPES.get(ch, ch)
+        lit = self._literal_escape(ch)
         e = self._new_state()
         s = self._new_state(pred=lambda c, target=lit: c == target, out=e)
         return s, e
@@ -328,7 +341,7 @@ class LinearRegexEngine:
                 if ec in ("d", "D", "w", "W", "s", "S"):
                     preds.append(self._shorthand_pred(ec))
                     continue
-                val = _CLASS_ESCAPES.get(ec, ec)
+                val = self._literal_escape(ec, True)
             else:
                 val = self._next()
             if self._pos + 1 < self._len and self.pattern[self._pos] == "-" and self.pattern[self._pos + 1] != "]":
@@ -338,7 +351,7 @@ class LinearRegexEngine:
                     if self._pos >= self._len:
                         raise ValueError("Unterminated escape in class range.")
                     ec2 = self._next()
-                    end_ch = _CLASS_ESCAPES.get(ec2, ec2)
+                    end_ch = self._literal_escape(ec2, True)
                 if ord(end_ch) < ord(val):
                     raise ValueError(f"Bad character range {val}-{end_ch}")
                 ranges.append((val, end_ch))

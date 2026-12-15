@@ -251,7 +251,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_inst.add_argument("--apply", action="store_true", help="Write config file to disk (default: preview only)")
 
     # Doctor
-    sub.add_parser("doctor", help="Run ACTP Gateway security and storage diagnostics")
+    doctor = sub.add_parser("doctor", help="Inspect ACTP Gateway permissions and storage")
+    doctor.add_argument("--init", action="store_true", help="Initialize gateway state before checking")
 
     bind_stdio_tail: List[str] = []
     parse_argv = list(raw_argv)
@@ -485,7 +486,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "doctor":
-        res = run_doctor(home_dir)
+        res = run_doctor(home_dir, initialize=args.init)
         _print_json(res, no_color=no_color)
         return 0 if res.get("ok") else 1
 

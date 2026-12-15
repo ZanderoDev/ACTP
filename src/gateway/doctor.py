@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import stat
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -27,14 +29,17 @@ def _check_mode(path: Path, expected_mask: int, label: str) -> Dict[str, Any]:
     }
 
 
-def run_doctor(home_dir: Optional[Path] = None) -> Dict[str, Any]:
+def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> Dict[str, Any]:
     base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
     checks: List[Dict[str, Any]] = []
 
     # 1. Directory & key permissions
     try:
-        kr = KeyRing(base)
-        checks.append(_check_mode(kr.home_dir, 0o700, "home_dir_permissions"))
+        if not initialize:
+            checks.append(_check_mode(base, 0o700, "home_dir_permissions"))
+        kr = KeyRing(base, initialize=initialize)
+        if initialize:
+            checks.append(_check_mode(base, 0o700, "home_dir_permissions"))
         checks.append(_check_mode(kr.key_path, 0o600, "master_key_permissions"))
         checks.append(
             {
@@ -48,7 +53,7 @@ def run_doctor(home_dir: Optional[Path] = None) -> Dict[str, Any]:
 
     # 2. Tokens store
     try:
-        tm = TokenManager(base)
+        tm = TokenManager(base, initialize=initialize)
         checks.append(_check_mode(tm.token_path, 0o600, "tokens_store_permissions"))
         active_tokens = [t for t in tm.list_tokens() if not t["revoked"]]
         checks.append(
@@ -63,7 +68,7 @@ def run_doctor(home_dir: Optional[Path] = None) -> Dict[str, Any]:
 
     # 3. Policy config & loopback binding
     try:
-        pol = load_policies(base)
+        pol = load_policies(base, initialize=initialize)
         is_loopback = pol.host in LOOPBACK_HOSTS
         checks.append(
             {
@@ -84,19 +89,21 @@ def run_doctor(home_dir: Optional[Path] = None) -> Dict[str, Any]:
 
     # 4. Registry DB integrity
     try:
-        reg = GatewayRegistry(base)
-        integ = reg.integrity_check()
-        sources = reg.list_sources(include_unbound=False)
-        pending = reg.list_approvals(status="PENDING")
-        unknowns = reg.list_approvals(status="UNKNOWN")
-        reg.close()
-        checks.append(
-            {
-                "check": "registry_db_integrity",
-                "ok": integ.lower() == "ok",
-                "detail": f"integrity={integ}, active_sources={len(sources)}, pending_approvals={len(pending)}, unknown_executions={len(unknowns)}",
-            }
-        )
+        if initialize:
+            GatewayRegistry(base).close()
+        uri = (base / "registry.db").resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            integ = db.execute("PRAGMA integrity_check").fetchone()[0]
+            sources = db.execute("SELECT count(*) FROM sources WHERE status='active'").fetchone()[0]
+            counts = dict(db.execute("SELECT status, count(*) FROM approvals GROUP BY status"))
+        executing = counts.get("EXECUTING", 0)
+        unknown = counts.get("UNKNOWN", 0)
+        checks.append({
+            "check": "registry_db_integrity",
+            "ok": integ.lower() == "ok",
+            "detail": (f"integrity={integ}, active_sources={sources}, pending_approvals={counts.get('PENDING', 0)}, "
+                       f"unknown_executions={unknown}, executing={executing}"),
+        })
     except Exception as exc:
         checks.append({"check": "registry_db_integrity", "ok": False, "detail": str(exc)})
 

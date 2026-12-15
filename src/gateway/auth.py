@@ -54,8 +54,10 @@ class TokenManager:
     Automatically hot-reloads `tokens.json` when modified externally (e.g. live revoke).
     """
 
-    def __init__(self, home_dir: Optional[Path] = None) -> None:
-        self.home_dir = ensure_secure_dir(Path(home_dir) if home_dir else DEFAULT_HOME_DIR)
+    def __init__(self, home_dir: Optional[Path] = None, *, initialize: bool = True) -> None:
+        base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
+        self.home_dir = ensure_secure_dir(base) if initialize else base
+        self._initialize = initialize
         self.token_path = self.home_dir / "tokens.json"
         self._lock = threading.RLock()
         self._records: Dict[str, Dict[str, Any]] = {}
@@ -72,6 +74,8 @@ class TokenManager:
     def _load(self) -> None:
         with self._lock:
             if not self.token_path.exists():
+                if not self._initialize:
+                    raise FileNotFoundError(self.token_path)
                 self._records = {}
                 self._save()
                 return
@@ -138,7 +142,7 @@ class TokenManager:
             self._reload_if_changed(fail_closed=False)
             token_id = f"tok_{secrets.token_hex(6)}"
             raw_token = f"actp_gw_{secrets.token_urlsafe(32)}"
-            scope_list = sorted(set(scopes or ["mcp:native", "mcp:compat"]))
+            scope_list = sorted(set(["mcp:native", "mcp:compat"] if scopes is None else scopes))
             self._records[token_id] = {
                 "token_id": token_id,
                 "harness_name": harness_clean,
@@ -236,7 +240,7 @@ def validate_host_header(
         else:
             hostname = raw
     if port_str is not None:
-        if not port_str.isdigit():
+        if not port_str.isascii() or not port_str.isdigit() or len(port_str) > 5:
             return False
         port_num = int(port_str)
         if port_num < 1 or port_num > 65535:
@@ -287,6 +291,8 @@ def redact_sensitive(obj: Any) -> Any:
             else:
                 out[k] = redact_sensitive(v)
         return out
+    if isinstance(obj, tuple):
+        return tuple(redact_sensitive(x) for x in obj)
     if isinstance(obj, list):
         return [redact_sensitive(x) for x in obj]
     if isinstance(obj, str):

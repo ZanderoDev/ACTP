@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 try:
     import tomllib  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
-    tomllib = None  # type: ignore[assignment]
+    import tomli as tomllib
 
 from .crypto import DEFAULT_HOME_DIR, ensure_secure_dir
 
@@ -46,58 +46,6 @@ egress_principal = "internal_ops"
 VALID_RISK_LEVELS = {"READ_ONLY", "LOW_WRITE", "HIGH_SINK"}
 VALID_INTEGRITY_LEVELS = {"TRUSTED", "UNTRUSTED"}
 VALID_CAS_MODES = {"ephemeral", "persistent"}
-
-
-def _parse_toml_fallback(text: str) -> Dict[str, Any]:
-    """Minimal stdlib TOML parser fallback for Python 3.10 environments."""
-    root: Dict[str, Any] = {}
-    current = root
-    for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            header = line[1:-1].strip()
-            parts: List[str] = []
-            buf = ""
-            in_q = False
-            for ch in header:
-                if ch == '"':
-                    in_q = not in_q
-                elif ch == "." and not in_q:
-                    parts.append(buf.strip().strip('"'))
-                    buf = ""
-                else:
-                    buf += ch
-            if buf:
-                parts.append(buf.strip().strip('"'))
-            current = root
-            for p in parts:
-                current = current.setdefault(p, {})
-            continue
-        if "=" in line:
-            k, v = line.split("=", 1)
-            k = k.strip().strip('"')
-            v = v.strip()
-            if v.startswith('"') and v.endswith('"'):
-                val: Any = v[1:-1]
-            elif v.lower() == "true":
-                val = True
-            elif v.lower() == "false":
-                val = False
-            elif v.startswith("[") and v.endswith("]"):
-                inner = v[1:-1].strip()
-                val = [x.strip().strip('"') for x in inner.split(",") if x.strip()] if inner else []
-            else:
-                try:
-                    val = int(v)
-                except ValueError:
-                    try:
-                        val = float(v)
-                    except ValueError:
-                        val = v
-            current[k] = val
-    return root
 
 
 @dataclass
@@ -139,7 +87,7 @@ class PolicyConfig:
             if isinstance(denied, list) and principal_id in denied:
                 return False
             allowed = cfg.get("allowed_principals")
-            if isinstance(allowed, list) and allowed and principal_id not in allowed:
+            if isinstance(allowed, list) and principal_id not in allowed:
                 return False
         return True
 
@@ -154,18 +102,25 @@ def ensure_default_policies(home_dir: Optional[Path] = None) -> Path:
     return path
 
 
-def load_policies(home_dir: Optional[Path] = None) -> PolicyConfig:
-    path = ensure_default_policies(home_dir)
+def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -> PolicyConfig:
+    base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
+    path = ensure_default_policies(base) if initialize else base / "policies.toml"
     raw = path.read_text(encoding="utf-8")
-    if tomllib is not None:
-        data = tomllib.loads(raw)
-    else:
-        data = _parse_toml_fallback(raw)
-
+    data = tomllib.loads(raw)
     gw = data.get("gateway", {})
     df = data.get("defaults", {})
     namespaces = data.get("namespaces", {})
     tools = data.get("tools", {})
+
+    if not isinstance(gw, dict) or not isinstance(df, dict):
+        raise ValueError("gateway and defaults must be tables")
+    for key in ("port", "cas_ttl_sec", "approval_ttl_sec"):
+        if key in gw and (type(gw[key]) is not int or gw[key] <= 0):
+            raise ValueError(f"gateway.{key} must be a positive integer")
+    if gw.get("port", 1400) > 65535:
+        raise ValueError("gateway.port exceeds 65535")
+    if not isinstance(df.get("use_autogate", True), bool):
+        raise ValueError("defaults.use_autogate must be a boolean")
 
     cas_mode = str(gw.get("cas_mode", "ephemeral"))
     if cas_mode not in VALID_CAS_MODES:
@@ -185,6 +140,12 @@ def load_policies(home_dir: Optional[Path] = None) -> PolicyConfig:
         for k, v in mapping.items():
             if not isinstance(v, dict):
                 raise ValueError(f"Policy [{scope_name}.{k}] must be a table.")
+            for field_name in ("allowed_principals", "denied_principals"):
+                entries = v.get(field_name, [])
+                if not isinstance(entries, list) or any(
+                    not isinstance(x, str) or not x.strip() for x in entries
+                ):
+                    raise ValueError(f"{scope_name}.{k}.{field_name} must be a list of principal IDs")
             if "risk_level" in v and v["risk_level"] not in VALID_RISK_LEVELS:
                 raise ValueError(f"Invalid risk_level in [{scope_name}.{k}]: {v['risk_level']}")
 

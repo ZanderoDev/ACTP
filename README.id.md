@@ -90,6 +90,9 @@ AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum men
 
 ### Perilaku gateway pada kode di branch ini
 
+- Python 3.10 memasang `tomli` untuk membaca kebijakan. Python 3.11+ memakai `tomllib`. Daftar principal harus berupa array. Daftar izin kosong menolak semua principal. Port harus 1–65535, TTL bilangan bulat positif, dan `use_autogate` boolean TOML.
+- Jalankan `actp doctor` untuk memeriksa kondisi yang ada dan `actp doctor --init` untuk inisialisasi. Gunakan jalur kosong untuk Unix socket. Hapus socket lama secara manual setelah memastikan gateway berhenti.
+- Jika hasil eksekusi ambigu, periksa hasil di upstream sebelum mencoba lagi. Tindakan dengan persetujuan beralih ke `UNKNOWN` jika hasilnya tidak pasti. Saat registry dibuka, klaim dipulihkan jika PID pemilik lokal di POSIX sudah berakhir. Untuk klaim lama atau informasi pemilik yang tidak tersedia, ambang pemulihan adalah 24 jam. Doctor melaporkan jumlah eksekusi aktif dan hasil yang belum pasti secara terpisah.
 - Gateway mengikuti cursor MCP melalui HTTP dan stdio. Cursor berulang, lebih dari 100 halaman, atau lebih dari 10.000 tool menghentikan penemuan untuk sumber tersebut. HTTP menggunakan kembali protokol dan sesi hasil negosiasi. Proses gateway baru memeriksa endpoint lagi sebelum panggilan pertama.
 - Kedua mode gateway melaporkan `isError: true` dari upstream sebagai `UPSTREAM_TOOL_ERROR`. Filter `namespace` berlaku untuk katalog, pencarian, dan delta.
 - `actp sync --name` dan `skillforge generate --namespace` keluar dengan status 1 jika namespace tidak ditemukan. Kenaikan revisi saja tidak memicu persetujuan ulang untuk skill yang sama.
@@ -111,7 +114,7 @@ Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server ek
 ```bash
 # 1. Cek keamanan & inisialisasi ~/.actp/ (dir 0700, master.key & policies.toml 0600)
 
-actp doctor
+actp doctor --init
 
 # 2. Bind MCP server HTTP maupun Stdio (otomatis discovery, schema pinning SHA-256, klasifikasi risiko)
 actp bind http://127.0.0.1:1800 --name computer

@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 import sqlite3
+import socket
 import threading
 import time
 from pathlib import Path
@@ -130,6 +131,43 @@ class GatewayRegistry:
                 );
                 """
             )
+
+            self._recover_interrupted()
+
+    def _recover_interrupted(self) -> None:
+        """Reconcile abandoned claims without interrupting another live gateway."""
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(execution_journal)")}
+            if "owner_pid" not in columns:
+                self._conn.execute("ALTER TABLE execution_journal ADD COLUMN owner_pid INTEGER")
+                self._conn.execute("ALTER TABLE execution_journal ADD COLUMN owner_host TEXT")
+            now = time.time()
+            rows = self._conn.execute("SELECT * FROM execution_journal WHERE state='EXECUTING'").fetchall()
+            for row in rows:
+                pid = row["owner_pid"]
+                if pid and row["owner_host"] == socket.gethostname() and os.name == "posix":
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        pass
+                    except PermissionError:
+                        continue
+                    else:
+                        continue
+                elif now - row["started_at"] < 86400:
+                    continue
+                note = "Interrupted execution. Reconcile upstream before retrying."
+                self._conn.execute(
+                    "UPDATE approvals SET status='UNKNOWN', error_text=? WHERE approval_id=? AND status='EXECUTING'",
+                    (note, row["approval_id"]))
+                self._conn.execute(
+                    "UPDATE execution_journal SET state='UNKNOWN', finished_at=?, note=? WHERE journal_id=?",
+                    (now, note, row["journal_id"]))
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
 
     def current_revision(self) -> int:
         with self._lock:
@@ -651,9 +689,9 @@ class GatewayRegistry:
                 self._conn.execute(
                     """INSERT INTO execution_journal(
                         journal_id, approval_id, principal_id, session_id, tool_name,
-                        canonical_args_hash, state, started_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, 'EXECUTING', ?)""",
-                    (jid, aid, principal_id, session_id, tool_name, args_hash, now),
+                        canonical_args_hash, state, started_at, owner_pid, owner_host
+                       ) VALUES (?, ?, ?, ?, ?, ?, 'EXECUTING', ?, ?, ?)""",
+                    (jid, aid, principal_id, session_id, tool_name, args_hash, now, os.getpid(), socket.gethostname()),
                 )
                 self._conn.execute("COMMIT")
                 return aid, jid

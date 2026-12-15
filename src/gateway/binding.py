@@ -172,27 +172,34 @@ def _http_post_jsonrpc(
             if "text/event-stream" in ctype:
                 # Extract last JSON-RPC data event from request-scoped SSE stream
                 last_obj: Optional[Dict[str, Any]] = None
-                for line in text.splitlines():
+                for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
                     if line.startswith("data:"):
                         chunk = line[5:].strip()
                         if chunk:
                             parsed = json.loads(chunk)
                             if isinstance(parsed, dict) and ("result" in parsed or "error" in parsed):
                                 last_obj = parsed
-                if last_obj is None:
+                if last_obj is None or ("id" in payload and "id" not in last_obj):
                     raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "SSE response contained no JSON-RPC result.")
                 return last_obj
             message = json.loads(text)
             if not isinstance(message, dict):
                 raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Expected a JSON-RPC object.")
+            if payload.get("method") == "tools/call" and "id" not in message:
+                raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Missing response ID.")
             return message
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid JSON response.") from exc
     except urllib.error.HTTPError as exc:
-        err_body = exc.read(4096).decode("utf-8", errors="replace")
+        with exc:
+            err_body = exc.read(4096).decode("utf-8", errors="replace")
+        if exc.code == 404 and extra_headers and "Mcp-Session-Id" in extra_headers:
+            raise ACTPError("UPSTREAM_SESSION_EXPIRED", "Upstream session expired.") from exc
+        if payload.get("method") == "tools/call" and exc.code >= 500:
+            raise UpstreamTransportUncertainError(f"HTTP {exc.code} during tool invocation") from exc
         try:
             parsed = json.loads(err_body)
-            if isinstance(parsed, dict) and "error" in parsed:
+            if isinstance(parsed, dict) and "error" in parsed and parsed.get("id") == payload.get("id"):
                 return parsed
         except Exception:
             pass
@@ -202,7 +209,10 @@ def _http_post_jsonrpc(
 def _stdio_request(command: List[str], timeout: float, call: Optional[Dict[str, Any]] = None) -> Any:
     adapter = MCPStdioAdapter(command, "gateway", rpc_timeout_sec=timeout)
     try:
-        adapter.start(LEGACY_MCP_VERSION)
+        try:
+            adapter.start(LEGACY_MCP_VERSION)
+        except (OSError, RuntimeError) as exc:
+            raise ACTPError("UPSTREAM_UNAVAILABLE", "Stdio initialization failed.") from exc
         if call is None:
             return collect_tool_pages(lambda params: adapter._rpc("tools/list", params))
         return adapter._rpc("tools/call", call)
@@ -448,7 +458,7 @@ class UpstreamBinder:
             if url not in self._sessions:
                 try:
                     self._discover_http(url, timeout_sec)
-                except OSError as exc:
+                except (OSError, http.client.HTTPException) as exc:
                     raise ACTPError("UPSTREAM_UNAVAILABLE", "MCP discovery failed before invocation.") from exc
             version, headers = self._sessions[url]
             if version == LEGACY_MCP_VERSION:
@@ -461,16 +471,33 @@ class UpstreamBinder:
                 call_payload["params"].pop("_meta")
                 result = _stdio_request(list(source["command"] or []), timeout_sec, call_payload["params"])
                 resp = {"result": result}
-        except (TimeoutError, ConnectionError, urllib.error.URLError, OSError) as exc:
+        except ACTPError as exc:
+            if exc.code == "UPSTREAM_SESSION_EXPIRED" and source["transport"] == "http":
+                # Only invalidate this generation. Never replay the failed call.
+                if self._sessions.get(url) == (version, headers):
+                    self._sessions.pop(url, None)
+                raise UpstreamTransportUncertainError("Session expired during invocation.") from exc
+            if exc.code not in {"UPSTREAM_PROTOCOL_ERROR", "UPSTREAM_HTTP_ERROR",
+                                "BUDGET_EXCEEDED", "OBJECT_TOO_LARGE"}:
+                raise
+            raise UpstreamTransportUncertainError("Unusable response to tools/call") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, (ConnectionRefusedError, socket.gaierror, FileNotFoundError)):
+                raise ACTPError("UPSTREAM_UNAVAILABLE", "Could not connect to upstream.") from exc
             raise UpstreamTransportUncertainError(
                 f"Transport lost during upstream execution of {raw_name}: {exc}"
             ) from exc
 
+        if "id" in resp and (type(resp["id"]) is not int or resp["id"] != call_payload["id"]):
+            raise UpstreamTransportUncertainError("Unexpected tools/call response ID")
         if "error" in resp:
+            if not isinstance(resp["error"], dict) or "result" in resp:
+                raise UpstreamTransportUncertainError("Invalid tools/call error")
             raise ACTPError("UPSTREAM_TOOL_ERROR", str(resp["error"]))
         result = resp.get("result")
-        if not isinstance(result, dict):
-            raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Missing MCP tool result.")
+        if not isinstance(result, dict) or not isinstance(result.get("isError", False), bool):
+            raise UpstreamTransportUncertainError("Invalid MCP tool result")
         if result.get("isError") is True:
             raise ACTPError("UPSTREAM_TOOL_ERROR", f"Upstream tool {raw_name} reported failure.")
         return result

@@ -89,8 +89,10 @@ class KeyRing:
     validating existing persistent CAS handles during migration.
     """
 
-    def __init__(self, home_dir: Optional[Path] = None) -> None:
-        self.home_dir = ensure_secure_dir(Path(home_dir) if home_dir else DEFAULT_HOME_DIR)
+    def __init__(self, home_dir: Optional[Path] = None, *, initialize: bool = True) -> None:
+        base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
+        self.home_dir = ensure_secure_dir(base) if initialize else base
+        self._initialize = initialize
         self.key_path = self.home_dir / "master.key"
         self._active_key_id: str = ""
         self._keys: Dict[str, bytes] = {}
@@ -98,6 +100,8 @@ class KeyRing:
 
     def _load_or_init(self) -> None:
         if not self.key_path.exists():
+            if not self._initialize:
+                raise FileNotFoundError(self.key_path)
             key_id = "k1"
             raw = secrets.token_bytes(32)
             payload = {"active_key_id": key_id, "keys": {key_id: raw.hex()}}

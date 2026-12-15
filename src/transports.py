@@ -83,10 +83,13 @@ class DirectVaultedDriver:
             try:
                 raw_res = endpoint_fn(args, auth_token)
             except ACTPError as exc:
-                raise ACTPError(exc.code, str(self.vault.scrub_value(exc.message)), suggestions=exc.suggestions) from exc
+                failure = ACTPError(exc.code, str(self.vault.scrub_value(exc.message)),
+                                    suggestions=self.vault.scrub_value(exc.suggestions))
             except Exception as exc:
-                raise ACTPError("VAULT_TOOL_ERROR", str(self.vault.scrub_value(str(exc)))) from exc
-            return self.vault.scrub_value(raw_res)
+                failure = ACTPError("VAULT_TOOL_ERROR", str(self.vault.scrub_value(str(exc))))
+            else:
+                return self.vault.scrub_value(raw_res)
+            raise failure
 
         return ToolSpec(
             name=name, namespace=namespace, summary=summary, input_schema=input_schema,
@@ -355,7 +358,7 @@ class MCPStatelessHTTPAdapter:
         if "text/event-stream" in content_type.lower() or raw_text.lstrip().startswith("event:") or raw_text.lstrip().startswith("data:"):
             matched_obj: Optional[Dict[str, Any]] = None
             last_obj: Optional[Dict[str, Any]] = None
-            for line in raw_text.splitlines():
+            for line in raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
                 if line.startswith("data:"):
                     chunk = line[5:].strip()
                     if chunk and chunk != "[DONE]":

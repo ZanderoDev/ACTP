@@ -133,7 +133,12 @@ def install_client(
                 if re.sub(r"Bearer actp_gw_[A-Za-z0-9_-]+", "Bearer ", text, count=1) != template:
                     raise ValueError("Use a new --output path to preserve existing YAML or TOML.")
             elif text.strip():
-                existing = json.loads(text)
+                try:
+                    existing = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(
+                        "Expected strict JSON. For JSONC or invalid JSON, use a separate --output file."
+                    ) from exc
                 if not isinstance(existing, dict) or not isinstance(existing.get(section, {}), dict):
                     raise ValueError(f"Expected a JSON object with a {section} mapping.")
 

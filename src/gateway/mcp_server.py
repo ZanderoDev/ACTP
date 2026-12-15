@@ -9,6 +9,7 @@ import socket
 import socketserver
 import sys
 import threading
+import weakref
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -150,7 +151,10 @@ class ACTPGatewayEngine:
 
     def reload_policy(self) -> PolicyConfig:
         with self._lock:
-            self.policy = load_policies(self.home_dir)
+            updated = load_policies(self.home_dir)
+            if updated.policy_revision != self.policy.policy_revision:
+                self._brokers.clear()
+            self.policy = updated
             self.binder.policy = self.policy
             return self.policy
 
@@ -195,6 +199,10 @@ class ACTPGatewayEngine:
                 storage_backend=self._cas_backend,
             )
 
+            # A retired broker can still serve an in-flight call. Its spill directory
+            # belongs to the broker, while the persistent backend is shared.
+            weakref.finalize(broker, broker.heap._spill_dir.cleanup)
+            policy_revision = self.policy.policy_revision
             # Register all active registry tools authorized for this principal
             sources_cache: Dict[str, Dict[str, Any]] = {}
             for t in self.registry.list_tools(include_deleted=False):
@@ -224,6 +232,8 @@ class ACTPGatewayEngine:
                     _risk: RiskLevel,
                 ) -> Callable[[Dict[str, Any]], Any]:
                     def _handler(call_args: Dict[str, Any], *, approval_id=None, cached=False) -> Any:
+                        if policy_revision != self.policy.policy_revision:
+                            raise ACTPError("POLICY_CHANGED", "Policy changed. Submit a new plan.")
                         if _risk == RiskLevel.HIGH_SINK:
                             # Durable journal + atomic approval consumption
                             claimed = self.registry.claim_approved_for_execution(
@@ -270,7 +280,11 @@ class ACTPGatewayEngine:
                             except Exception as exc:
                                 self.registry.complete_execution(aid, jid, "FAILED", error_text=str(exc))
                                 raise
-                        return self._invoke_source(_src, _raw, call_args)
+                        try:
+                            return self._invoke_source(_src, _raw, call_args)
+                        except UpstreamTransportUncertainError as exc:
+                            code = "UPSTREAM_UNAVAILABLE" if _risk == RiskLevel.READ_ONLY else "EXECUTION_OUTCOME_UNKNOWN"
+                            raise ACTPError(code, "Could not confirm upstream result.") from exc
 
                     return _handler
 
@@ -357,7 +371,7 @@ class ACTPGatewayEngine:
             # create a pending gateway approval if tool + args are resolvable, or return structured error.
             if not res.get("ok") and res.get("code") == "APPROVAL_REQUIRED":
                 res["hint"] = "Use `actp approvals list` and `actp approve <id>` to authorize HIGH_SINK actions."
-            res["session_handle"] = session_id.split(":", 1)[1]
+            res["session_handle"] = session_id[len(principal.principal_id) + 1:]
             return {
                 "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
                 "structuredContent": res,
@@ -456,7 +470,11 @@ class ACTPGatewayEngine:
                 raise
 
         # READ_ONLY / LOW_WRITE
-        out = self._invoke_source(source, str(t["raw_name"]), arguments)
+        try:
+            out = self._invoke_source(source, str(t["raw_name"]), arguments)
+        except UpstreamTransportUncertainError as exc:
+            code = "UPSTREAM_UNAVAILABLE" if risk == "READ_ONLY" else "EXECUTION_OUTCOME_UNKNOWN"
+            raise ACTPError(code, "Could not confirm upstream result.") from exc
         return {
             "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
             "structuredContent": out if isinstance(out, dict) else {"result": out},
@@ -803,9 +821,10 @@ class ACTPHTTPGateway:
         handler = self._build_handler()
         if self.uds_path:
             sock_path = Path(self.uds_path)
-            if sock_path.exists():
-                sock_path.unlink()
+            if os.path.lexists(sock_path):
+                raise FileExistsError(f"UDS path already exists: {sock_path}")
             self._server = _UnixThreadingHTTPServer(str(sock_path), handler)
+            self._uds_stat = sock_path.lstat()
             if os.name == "posix":
                 os.chmod(sock_path, 0o600)
             return str(sock_path), 0
@@ -826,7 +845,9 @@ class ACTPHTTPGateway:
             self._server = None
             if self.uds_path:
                 try:
-                    Path(self.uds_path).unlink(missing_ok=True)
+                    path = Path(self.uds_path)
+                    if os.path.samestat(path.lstat(), self._uds_stat):
+                        path.unlink()
                 except OSError:
                     pass
 
