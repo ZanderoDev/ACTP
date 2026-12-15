@@ -131,6 +131,7 @@ class CASHeap:
         self._entries: "OrderedDict[str, CASEntry]" = OrderedDict()
         self._ram_used = 0
         self._disk_used = 0
+        self.ttl_sec: Optional[int] = None
         self.spill_events = 0
         self.evict_events = 0
         self.dedup_hits = 0
@@ -144,6 +145,7 @@ class CASHeap:
                 if hmac.compare_digest(ent.handle, expected):
                     self._entries[ent.handle] = ent
                     self._disk_used += ent.size_bytes
+            self._ensure_disk_budget(0)
 
     def close(self) -> None:
         with self._lock:
@@ -208,12 +210,24 @@ class CASHeap:
         cid_hash = hmac.new(self._secret, raw + b"||" + label.canonical().encode("utf-8"), hashlib.sha256).hexdigest()[:32]
         handle = f"cap://{cid_hash}.{self._sign_cid(cid_hash)}"
 
+        if pin and size > self.max_ram_bytes:
+            raise ACTPError("RAM_BUDGET_EXCEEDED", "Pinned value exceeds RAM budget.")
         with self._lock:
+            self._expire(handle)
             if handle in self._entries:
+                existing = self._entries[handle]
+                if pin:
+                    if not existing.in_ram:
+                        raise ACTPError("RAM_BUDGET_EXCEEDED", "Cannot pin a spilled value.")
+                    existing.pinned = True
                 self.dedup_hits += 1
                 self._entries.move_to_end(handle)
                 return self._entries[handle]
 
+            if self._backend is not None:
+                self._ensure_disk_budget(size)
+                if self._disk_used + size > self.max_disk_bytes:
+                    raise ACTPError("DISK_BUDGET_EXCEEDED", "Persistent CAS budget exhausted.")
             dtype = self._detect_type(value)
             meta = self._build_metadata(value, dtype)
 
@@ -231,6 +245,7 @@ class CASHeap:
                     if self._backend is not None:
                         self._backend.put_bytes(self.session_id, cid_hash, raw)
                         self._backend.put_meta(self.session_id, entry)
+                        self._disk_used += size
                     return entry
                 elif pin:
                     raise ACTPError(
@@ -271,12 +286,12 @@ class CASHeap:
         if not entry.in_ram:
             return
         raw = entry.data if isinstance(entry.data, bytes) else self._serialize(entry.data)
-        self._ensure_disk_budget(len(raw))
-        if self._disk_used + len(raw) > self.max_disk_bytes:
-            raise ACTPError("DISK_BUDGET_EXCEEDED", f"Disk budget ({self.max_disk_bytes} bytes) exhausted during spill.")
         if self._backend is not None:
-            spill_path = self._backend.put_bytes(self.session_id, entry.cid, raw)
+            spill_path = f"sqlite://{entry.cid}"
         else:
+            self._ensure_disk_budget(len(raw))
+            if self._disk_used + len(raw) > self.max_disk_bytes:
+                raise ACTPError("DISK_BUDGET_EXCEEDED", "Disk budget exhausted during spill.")
             spill_path = os.path.join(self._spill_dir.name, f"{entry.cid}.json")
             with open(spill_path, "wb") as f:
                 f.write(raw)
@@ -284,7 +299,8 @@ class CASHeap:
         entry.data = None
         entry.in_ram = False
         self._ram_used -= entry.size_bytes
-        self._disk_used += len(raw)
+        if self._backend is None:
+            self._disk_used += len(raw)
         self.spill_events += 1
         if self._backend is not None:
             self._backend.put_meta(self.session_id, entry)
@@ -293,18 +309,30 @@ class CASHeap:
         for h, entry in list(self._entries.items()):
             if self._disk_used + incoming <= self.max_disk_bytes:
                 break
-            if not entry.in_ram and not entry.pinned:
-                if self._backend is not None and entry.spill_path and entry.spill_path.startswith("sqlite://"):
-                    self._backend.delete_entry(self.session_id, h, entry.cid)
-                elif entry.spill_path and os.path.exists(entry.spill_path):
-                    os.remove(entry.spill_path)
-                self._disk_used -= entry.size_bytes
-                del self._entries[h]
-                self.evict_events += 1
+            if not entry.pinned and (self._backend is not None or not entry.in_ram):
+                self._remove(h, entry)
+
+    def _expire(self, handle):
+        entry = self._entries.get(handle)
+        if entry and self.ttl_sec is not None and time.time() >= entry.created_at + self.ttl_sec:
+            self._remove(handle, entry)
+
+    def _remove(self, handle, entry):
+        if self._backend is not None:
+            self._backend.delete_entry(self.session_id, handle, entry.cid)
+        elif entry.spill_path and os.path.exists(entry.spill_path):
+            os.remove(entry.spill_path)
+        if self._backend is not None or not entry.in_ram:
+            self._disk_used -= entry.size_bytes
+        if entry.in_ram:
+            self._ram_used -= entry.size_bytes
+        del self._entries[handle]
+        self.evict_events += 1
 
     def get_entry(self, handle: str) -> CASEntry:
         self._verify_handle(handle)
         with self._lock:
+            self._expire(handle)
             if handle not in self._entries:
                 raise ACTPError("HANDLE_NOT_FOUND", f"Handle '{handle}' not found or evicted.")
             self._entries.move_to_end(handle)
@@ -313,6 +341,7 @@ class CASHeap:
     def read_value(self, handle: str) -> Any:
         self._verify_handle(handle)
         with self._lock:
+            self._expire(handle)
             if handle not in self._entries:
                 raise ACTPError("HANDLE_NOT_FOUND", f"Handle '{handle}' not found or evicted.")
             self._entries.move_to_end(handle)

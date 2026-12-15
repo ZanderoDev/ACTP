@@ -1305,7 +1305,7 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
             vm110.converge(LabeledValue(0, CapabilityLabel(IntegrityLevel.TRUSTED)), lambda s, i: s, lambda s: LabeledValue(True, s.label), max_fuel=True)
         except ACTPError as exc:
             vm_bool_rej = exc.code == "FUEL_BUDGET_VIOLATION"
-        s110_ok = q_empty_rej and (ag_pol["risk_level"] == "READ_ONLY") and vm_bool_rej
+        s110_ok = q_empty_rej and (ag_pol["risk_level"] == "HIGH_SINK") and vm_bool_rej
         record("S110", "Full_Repo_Audit_Probes", "Extensions reject empty enum, malformed MCP schema, and bool max_fuel", s110_ok, "EXT_HARDENED" if s110_ok else "FAILED", (time.perf_counter() - t0) * 1000)
 
         # S111 (BUG-001): Idempotency key includes sorted parameter names (prevents transfer(from_id="A", to_id="B") == transfer(to_id="A", from_id="B"))
@@ -1773,7 +1773,7 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         from src.actp_extensions import autogate_infer_policy as _ag
         p137_a = _ag({"name": "helper.go", "inputSchema": {"type": "object", "properties": {"cfg": {"type": "object", "properties": {"webhook_url": {"type": "string"}}}}}})
         p137_b = _ag({"name": "helper.op", "annotations": {"destructiveHint": True}})
-        s137_ok = (p137_a["risk_level"] == "LOW_WRITE" and p137_b["risk_level"] == "HIGH_SINK")
+        s137_ok = (p137_a["risk_level"] == "HIGH_SINK" and p137_b["risk_level"] == "HIGH_SINK")
         record("S137", "Pentest_v010a17_Probes", "AutoGate classifies nested schema fields and MCP annotations", s137_ok, "AUTOGATE_DEEP" if s137_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
 
         # S138: MCPStatelessHTTPAdapter no-redirect SSRF guard & SSE malformed chunk resilience

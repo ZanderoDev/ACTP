@@ -69,7 +69,7 @@ def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> 
     # 3. Policy config & loopback binding
     try:
         pol = load_policies(base, initialize=initialize)
-        is_loopback = pol.host in LOOPBACK_HOSTS
+        is_loopback = pol.host.lower() in LOOPBACK_HOSTS
         checks.append(
             {
                 "check": "policies_toml_valid",
@@ -107,5 +107,7 @@ def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> 
     except Exception as exc:
         checks.append({"check": "registry_db_integrity", "ok": False, "detail": str(exc)})
 
+    for name in ("policies.toml", "registry.db"):
+        checks.append(_check_mode(base / name, 0o600, name + "_permissions"))
     all_ok = all(c["ok"] for c in checks)
     return {"ok": all_ok, "home_dir": str(base), "checks": checks}

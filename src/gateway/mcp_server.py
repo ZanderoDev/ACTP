@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import http.server
+import math
+import re
 import json
 import os
 import socket
@@ -14,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import time
+from ..schema import ValueGuard, check_static_guards
 from ..actp_extensions import autogate_infer_policy
 from .. import __version__ as ACTP_VERSION
 from ..actp_core import (
@@ -147,11 +150,15 @@ class ACTPGatewayEngine:
                 except Exception:
                     pass
             self._brokers.clear()
+            if self._cas_backend is not None:
+                self._cas_backend.close()
         self.registry.close()
 
     def reload_policy(self) -> PolicyConfig:
         with self._lock:
             updated = load_policies(self.home_dir)
+            if updated.cas_mode != self.policy.cas_mode:
+                raise ValueError("Restart gateway to change cas_mode")
             if updated.policy_revision != self.policy.policy_revision:
                 self._brokers.clear()
             self.policy = updated
@@ -170,6 +177,13 @@ class ACTPGatewayEngine:
             return self._custom_invoker(source, raw_name, args)
         return self.binder.invoke_upstream_tool(source, raw_name, args)
 
+    def _record_success(self, aid, jid, out):
+        try:
+            json.dumps(out, allow_nan=False, sort_keys=True, ensure_ascii=False).encode()
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise UpstreamTransportUncertainError("Result could not be serialized") from exc
+        self.registry.complete_execution(aid, jid, "CONSUMED", result=out)
+
     def _effective_risk(self, t: Dict[str, Any]) -> RiskLevel:
         risk = RiskLevel[t["risk_level"]]
         if self.policy.use_autogate:
@@ -186,6 +200,8 @@ class ACTPGatewayEngine:
             if cached is not None and cached[1] == cur_rev:
                 return cached[0]
 
+            if cached is None and len(self._brokers) >= 256:
+                raise ACTPError("SESSION_LIMIT", "Gateway session capacity reached.")
             _, session_secret = self.keyring.derive_secret(
                 gateway_id=self.gateway_id,
                 principal_id=principal.principal_id,
@@ -201,6 +217,7 @@ class ACTPGatewayEngine:
 
             # A retired broker can still serve an in-flight call. Its spill directory
             # belongs to the broker, while the persistent backend is shared.
+            broker.heap.ttl_sec = self.policy.cas_ttl_sec
             weakref.finalize(broker, broker.heap._spill_dir.cleanup)
             policy_revision = self.policy.policy_revision
             # Register all active registry tools authorized for this principal
@@ -269,7 +286,7 @@ class ACTPGatewayEngine:
                                     self.registry.complete_execution(aid, jid, "CONSUMED", result={"cache_hit": True})
                                     return None
                                 out = self._invoke_source(_src, _raw, call_args)
-                                self.registry.complete_execution(aid, jid, "CONSUMED", result=out)
+                                self._record_success(aid, jid, out)
                                 return out
                             except UpstreamTransportUncertainError as exc:
                                 self.registry.complete_execution(aid, jid, "UNKNOWN", error_text=str(exc))
@@ -300,6 +317,7 @@ class ACTPGatewayEngine:
                     egress_principal=self.policy.egress_principal,
                     untrusted_metadata=bool(t["untrusted_metadata"]),
                     schema_hash=schema_fp,
+                    value_guards=[ValueGuard(**g) for g in self.policy.effective_value_guards(tname)],
                 )
                 broker.register_tool(spec, allow_overwrite=True)
 
@@ -328,8 +346,16 @@ class ACTPGatewayEngine:
                     _strict_int(arguments["since_rev"], "since_rev", 0, 10**9),
                     namespace=str(arguments["namespace"]) if arguments.get("namespace") is not None else None,
                     limit=_strict_int(arguments.get("limit", 50), "limit", 1, 200),
+                    allowed=lambda name: self.policy.is_principal_allowed(principal.principal_id, name),
                     offset=_strict_int(arguments.get("offset", 0), "offset", 0, 10**7),
                 )
+                for entry in delta["added"] + delta["updated"]:
+                    spec = broker.tools.get(entry["tool_name"])
+                    if spec is None:
+                        raise ACTPError("REGISTRY_CHANGED", "Retry discovery.")
+                    entry["risk_level"] = spec.risk_level.name
+                    if entry["untrusted_metadata"]:
+                        broker.control_plane_taint = IntegrityLevel.UNTRUSTED
                 return {
                     "content": [{"type": "text", "text": json.dumps(delta, ensure_ascii=False)}],
                     "structuredContent": delta,
@@ -366,10 +392,21 @@ class ACTPGatewayEngine:
                 else:
                     res = {"ok": False, "code": "INVALID_APPROVAL", "stage": "preflight", "side_effects": 0}
             else:
-                res = broker.run(plan)
-            # If ACTP core blocked on HIGH_SINK APPROVAL_REQUIRED before hitting handler,
-            # create a pending gateway approval if tool + args are resolvable, or return structured error.
+                def request_approval(spec, args):
+                    tool = self.registry.get_tool(spec.name)
+                    if not tool or tool["schema_fingerprint"] != spec.schema_hash:
+                        raise ACTPError("REGISTRY_CHANGED", "Retry discovery.")
+                    pending = self.registry.create_approval(
+                        principal_id=principal.principal_id, session_id=session_id,
+                        source_id=tool["source_id"], tool_name=spec.name, canonical_args=args,
+                        schema_fingerprint=spec.schema_hash, policy_revision=self.policy.policy_revision,
+                        ttl_sec=self.policy.approval_ttl_sec)
+                    raise ACTPError("APPROVAL_REQUIRED", f"Approval required: {pending}")
+                res = broker.run(plan, _request_approval=request_approval)
             if not res.get("ok") and res.get("code") == "APPROVAL_REQUIRED":
+                match = re.search(r"\bapr_[A-Za-z0-9_-]+", res.get("error", ""))
+                if match:
+                    res["approval_id"] = match.group()
                 res["hint"] = "Use `actp approvals list` and `actp approve <id>` to authorize HIGH_SINK actions."
             res["session_handle"] = session_id[len(principal.principal_id) + 1:]
             return {
@@ -403,7 +440,8 @@ class ACTPGatewayEngine:
             raise ACTPError("UPSTREAM_UNAVAILABLE", f"Upstream source for '{tool_name}' is inactive.")
 
         # Validate arguments against pinned input_schema
-        validate_object_against_schema(arguments, t["input_schema"], tool_name)
+        validate_object_against_schema(tool_name, arguments, t["input_schema"])
+        check_static_guards([ValueGuard(**g) for g in self.policy.effective_value_guards(tool_name)], arguments)
 
         session_id = self._resolve_session_id(principal, None)
         risk = self._effective_risk(t).name
@@ -446,7 +484,7 @@ class ACTPGatewayEngine:
             aid, jid = claimed
             try:
                 out = self._invoke_source(source, str(t["raw_name"]), arguments)
-                self.registry.complete_execution(aid, jid, "CONSUMED", result=out)
+                self._record_success(aid, jid, out)
                 return {
                     "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
                     "structuredContent": out if isinstance(out, dict) else {"result": out},
@@ -481,7 +519,18 @@ class ACTPGatewayEngine:
             "isError": False,
         }
 
-    def handle_jsonrpc(
+    def handle_jsonrpc(self, **kwargs):
+        try:
+            status, response = self._dispatch_jsonrpc(**kwargs)
+            if response is not None:
+                json.dumps(response, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            return status, response
+        except Exception:
+            request = kwargs.get("req")
+            rid = request.get("id") if isinstance(request, dict) else None
+            return 200, _jsonrpc_err(rid if type(rid) in (int, str) else None, -32603, "Gateway error")
+
+    def _dispatch_jsonrpc(
         self,
         *,
         mode: str,
@@ -496,6 +545,10 @@ class ACTPGatewayEngine:
             return 400, _jsonrpc_err(None, -32600, "Invalid JSON-RPC 2.0 request.")
 
         req_id = req.get("id")
+        if (req_id is not None and type(req_id) not in (str, int, float)) or (type(req_id) is float and not math.isfinite(req_id)):
+            return 400, _jsonrpc_err(None, -32600, "Invalid request id")
+        if "params" in req and not isinstance(req["params"], dict):
+            return 400, _jsonrpc_err(req_id, -32602, "Expected object params")
         method = str(req["method"])
         params = req.get("params") if isinstance(req.get("params"), dict) else {}
         meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
@@ -532,7 +585,7 @@ class ACTPGatewayEngine:
         proto_ver = str(meta_ver or header_protocol_version or MODERN_MCP_VERSION)
 
         # Notifications (no id)
-        if req_id is None:
+        if "id" not in req:
             if method in ("notifications/initialized", "notifications/cancelled"):
                 return 202, None
             return 202, None
@@ -619,6 +672,7 @@ class ACTPGatewayEngine:
                     protocol_version=proto_ver,
                 )
 
+
         # Unknown RPC method -> HTTP 404 + JSON-RPC -32601 per MCP 2026-07-28
         return 404, _jsonrpc_err(req_id, -32601, f"Method not found: {method}")
 
@@ -700,6 +754,11 @@ class ACTPHTTPGateway:
                     self.wfile.write(raw)
 
             def _security_preflight(self) -> bool:
+                if any(len(self.headers.get_all(h, [])) > 1 for h in
+                       ("Host", "Origin", "Content-Length", "Authorization")) or "Transfer-Encoding" in self.headers:
+                    self.close_connection = True
+                    self._send_json(400, _jsonrpc_err(None, -32600, "Ambiguous headers"))
+                    return False
                 if not gateway.uds_path:
                     if not validate_host_header(self.headers.get("Host"), gateway.allowed_hosts):
                         self._send_json(403, _jsonrpc_err(None, -32000, "Forbidden: invalid Host header."))
@@ -887,7 +946,7 @@ def serve_stdio_mcp(
             continue
         try:
             req = json.loads(s)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             out_stream.write(json.dumps(_jsonrpc_err(None, -32700, "Parse error.")) + "\n")
             out_stream.flush()
             continue

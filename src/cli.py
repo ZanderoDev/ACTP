@@ -164,6 +164,15 @@ def _print_json(obj: Any, *, no_color: bool = False) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    from http.client import HTTPException
+    try:
+        return _main(argv)
+    except (OSError, ValueError, HTTPException, ACTPError) as exc:
+        _print_json({"ok": False, "error": str(exc)})
+        return 1
+
+
+def _main(argv: Optional[List[str]] = None) -> int:
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     pre_no_color = "--no-color" in raw_argv
 
@@ -258,7 +267,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parse_argv = list(raw_argv)
     if "--" in parse_argv:
         dash_idx = parse_argv.index("--")
-        if "bind" in parse_argv[:dash_idx]:
+        pos = 0
+        while pos < dash_idx and parse_argv[pos].startswith("-"):
+            pos += 2 if parse_argv[pos] == "--home" else 1
+        if pos < dash_idx and parse_argv[pos] == "bind":
             bind_stdio_tail = parse_argv[dash_idx + 1 :]
             parse_argv = parse_argv[:dash_idx]
 
@@ -311,7 +323,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             pol = load_policies(home_dir)
             binder = UpstreamBinder(reg, pol)
             raw_rest = list(bind_stdio_tail)
-            is_http = bool(args.target and (args.target.startswith("http://") or args.target.startswith("https://")))
+            is_http = bool(args.target and args.target.lower().startswith(("http://", "https://")))
             try:
                 if is_http and not raw_rest:
                     res = binder.bind_http(args.target, args.name)
@@ -394,6 +406,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             try:
                 gw.serve_forever()
             except KeyboardInterrupt:
+                pass
+            finally:
                 gw.shutdown()
             return 0
         finally:

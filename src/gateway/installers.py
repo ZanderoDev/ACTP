@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -27,6 +28,14 @@ def generate_client_config(
     c = client.lower().strip()
     if c not in SUPPORTED_CLIENTS:
         raise ValueError(f"Unsupported client '{client}'. Choose from: {', '.join(SUPPORTED_CLIENTS)}")
+    if mode not in ("native", "compat"):
+        raise ValueError("Unknown MCP mode")
+    if any(not ch.isprintable() or ch.isspace() or ch in ('"', "\\") for ch in gateway_url + bearer_token):
+        raise ValueError("Invalid gateway URL or token")
+    parsed = urlsplit(gateway_url)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+            or parsed.query or parsed.fragment or parsed.port == 0):
+        raise ValueError("Expected HTTP(S) gateway URL")
     endpoint = f"{gateway_url.rstrip('/')}/mcp" if mode == "native" else f"{gateway_url.rstrip('/')}/mcp/compat"
 
     if c == "hermes":
@@ -121,7 +130,11 @@ def install_client(
             )
         target = resolved
     else:
+        root = Path.cwd() if c == "vscode" else Path.home()
         target = Path(default_path)
+        if target.is_symlink() or target.parent.is_symlink() or root.resolve() not in target.resolve().parents:
+            raise ValueError("Unsafe default config path")
+        target = target.resolve()
     existing = {}
     section = "servers" if c == "vscode" else "mcpServers"
     if apply:

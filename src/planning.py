@@ -67,7 +67,7 @@ def _infer(node: ast.AST, env: dict) -> Optional[type]:
             if isinstance(node, ast.Dict)
             else list
             if isinstance(node, ast.List)
-            else None
+            else tuple
         )
     if isinstance(node, ast.Call):
         args = [_infer(arg, env) for arg in node.args]
@@ -118,4 +118,4 @@ class RowBudget:
             if isinstance(data, (list, dict)):
                 self.charge(len(data))
             elif isinstance(data, str):
-                self.charge(data.count("\n") + 1)
+                self.charge(len(data.splitlines()))

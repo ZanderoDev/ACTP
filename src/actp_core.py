@@ -723,6 +723,8 @@ class ACTPBroker:
     def _compute_q_schema_entropy(self, schema: Dict[str, Any]) -> float:
         entropy_bits = 0.0
         for field_name, domain in schema.items():
+            if not isinstance(field_name, str) or not field_name.strip():
+                raise ACTPError("UNSAFE_Q_SCHEMA", "Expected non-empty string field name.")
             if isinstance(domain, list):
                 if not domain or len(domain) > 64:
                     raise ACTPError("UNSAFE_Q_SCHEMA", f"Enum '{field_name}' must have 1..64 finite values.")
@@ -754,7 +756,7 @@ class ACTPBroker:
                 if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 4095):
                     raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{k}' requires 12-bit int (0..4095).")
 
-    def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str]) -> Optional[ast.Call]:
+    def _preflight_verify(self, steps: List[CompiledStep], approval_token: Optional[str], request_approval=None) -> Optional[ast.Call]:
         approved = []
         if approval_token is not None and not isinstance(approval_token, str):
             raise ACTPError("INVALID_APPROVAL", "Expected an approval token.")
@@ -840,14 +842,10 @@ class ACTPBroker:
                         if extra:
                             raise ACTPError("SCHEMA_VIOLATION", f"Tool '{tool_name}' forbids additionalProperties: {sorted(extra)}")
 
-                    static_args: Optional[Dict[str, Any]] = {}
-                    for kw in node.keywords:
-                        assert kw.arg is not None
-                        if isinstance(kw.value, ast.Constant):
-                            if static_args is not None:
-                                static_args[kw.arg] = kw.value.value
-                        else:
-                            static_args = None
+                    try:
+                        static_args = {kw.arg: self._eval_literal_only(kw.value) for kw in node.keywords}
+                    except ACTPError:
+                        static_args = None
                     has_valid_appr = self._has_valid_approval_for_tool(approval_token, tool_name, static_args)
                     if has_valid_appr:
                         approved.append(node)
@@ -869,7 +867,7 @@ class ACTPBroker:
                         cur_pc_check = CapabilityLabel.combine(pc_stack, "pc_check")
                         guard_eligible = (
                             spec.risk_level == RiskLevel.HIGH_SINK
-                            and bool(spec.value_guards)
+                            and any(g.arg == kw.arg for g in spec.value_guards)
                             and kw.arg not in spec.param_max_integrity
                             and eff_lb.integrity == IntegrityLevel.ENDORSED
                             and cur_pc_check.integrity == IntegrityLevel.TRUSTED
@@ -883,6 +881,10 @@ class ACTPBroker:
                     if cur_pc.integrity > spec.risk_level.default_max_integrity and not has_valid_appr:
                         raise ACTPError("IFC_INTEGRITY_BLOCK", f"Untrusted PC taint blocked high-risk sink '{tool_name}'.")
                     if spec.risk_level == RiskLevel.HIGH_SINK and self.control_plane_taint >= IntegrityLevel.UNTRUSTED and not has_valid_appr:
+                        if request_approval and static_args is not None and approval_token is None:
+                            validate_object_against_schema(tool_name, static_args, spec.input_schema)
+                            self._evaluate_value_guards(spec, static_args)
+                            request_approval(spec, static_args)
                         taint_src = self.taint_audit[-1] if self.taint_audit else "untrusted_session"
                         raise ACTPError(
                             "IFC_CONTROL_PLANE_BLOCK",
@@ -920,7 +922,7 @@ class ACTPBroker:
     def _check_row_budget(self, data: Any, op_name: str) -> None:
         if isinstance(data, list) and len(data) > self.max_rows:
             raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() rows ({len(data)}) exceed N_max={self.max_rows}.")
-        if isinstance(data, str) and (data.count("\n") + 1) > self.max_rows:
+        if isinstance(data, str) and (len(data.splitlines())) > self.max_rows:
             raise ACTPError("BUDGET_EXCEEDED", f"{op_name}() lines exceed N_max={self.max_rows}.")
 
     def _call_with_timeout(
@@ -978,7 +980,7 @@ class ACTPBroker:
         allow_raw_untrusted_return: bool = False,
         rollback_on_error: bool = False,
         idempotency_scope: Optional[str] = None,
-        *, _gateway_approval_id: Optional[str] = None,
+        *, _gateway_approval_id: Optional[str] = None, _request_approval=None,
     ) -> Dict[str, Any]:
         with self._metrics_lock:
             self.metrics.plans_compiled += 1
@@ -994,7 +996,7 @@ class ACTPBroker:
 
         try:
             steps = self.compiler.compile(plan)
-            approved_call = self._preflight_verify(steps, approval_token)
+            approved_call = self._preflight_verify(steps, approval_token, _request_approval)
             options.verify(steps)
         except ACTPError as exc:
             with self._metrics_lock:
@@ -1009,7 +1011,7 @@ class ACTPBroker:
         env: Dict[str, CASEntry] = {}
         rt_pc_stack: List[CapabilityLabel] = [CapabilityLabel(IntegrityLevel.TRUSTED, PUBLIC_READERS, "rt_pc_root")]
         restricted_pc_flag = [False]
-        executed_writes: List[Tuple[ToolSpec, Dict[str, Any], Any]] = []
+        executed_writes: List[Tuple[ToolSpec, Dict[str, Any], Any, str, float]] = []
         response_info = {}
         completed_caps: Dict[str, str] = {}
 
@@ -1126,8 +1128,11 @@ class ACTPBroker:
                     def _canon_join_key(val: Any) -> Any:
                         if isinstance(val, bool):
                             return ("bool", val)
-                        if isinstance(val, (dict, list)):
-                            return ("json", json.dumps(val, sort_keys=True))
+                        if isinstance(val, (dict, list, tuple)):
+                            try:
+                                return (type(val).__name__, json.dumps(val, sort_keys=True))
+                            except (TypeError, ValueError) as exc:
+                                raise ACTPError("PIPE_ERROR", "Invalid join key.") from exc
                         return ("val", val)
                     idx_map: Dict[Any, List[Dict[str, Any]]] = {}
                     for r in other_data:
@@ -1155,13 +1160,9 @@ class ACTPBroker:
                         arg_lbs.append(e_lb)
                     else:
                         e_v = None
-                    if isinstance(s_v, bool) or isinstance(e_v, bool):
-                        raise ACTPError("PIPE_ERROR", "slice() bounds must be integers, not bool.")
-                    try:
-                        start = int(s_v)
-                        end = int(e_v) if e_v is not None else None
-                    except (ValueError, TypeError) as exc:
-                        raise ACTPError("PIPE_ERROR", "slice() bounds must be integers.") from exc
+                    if type(s_v) is not int or (e_v is not None and type(e_v) is not int):
+                        raise ACTPError("PIPE_ERROR", "slice() bounds must be integers.")
+                    start, end = s_v, e_v
                     return data[start:end], CapabilityLabel.combine(arg_lbs, "slice"), None
                 if op == "lines":
                     s_v, s_lb, _ = _eval_node(node.right.args[0])
@@ -1171,13 +1172,9 @@ class ACTPBroker:
                         arg_lbs.append(e_lb)
                     else:
                         e_v = None
-                    if isinstance(s_v, bool) or isinstance(e_v, bool):
-                        raise ACTPError("PIPE_ERROR", "lines() bounds must be integers, not bool.")
-                    try:
-                        start = int(s_v)
-                        end = int(e_v) if e_v is not None else None
-                    except (ValueError, TypeError) as exc:
-                        raise ACTPError("PIPE_ERROR", "lines() bounds must be integers.") from exc
+                    if type(s_v) is not int or (e_v is not None and type(e_v) is not int):
+                        raise ACTPError("PIPE_ERROR", "lines() bounds must be integers.")
+                    start, end = s_v, e_v
                     return "\n".join(str(data).splitlines()[start:end]), CapabilityLabel.combine(arg_lbs, "lines"), None
                 if op == "count":
                     if not isinstance(data, (list, dict, str)):
@@ -1275,10 +1272,14 @@ class ACTPBroker:
                     # Phase A: Resolve ALL arguments FIRST (fixes multi-argument approval HMAC bug!)
                     for kw in node.keywords:
                         assert kw.arg is not None
-                        val, lb, ent = _eval_node(kw.value)
+                        val, lb, _ = _eval_node(kw.value)
                         resolved_args[kw.arg] = val
                         arg_labels_map[kw.arg] = lb
-                        val_cid = ent.cid if ent else hashlib.sha256(json.dumps(val, sort_keys=True).encode()).hexdigest()[:16]
+                        try:
+                            encoded = json.dumps(val, sort_keys=True, allow_nan=False)
+                        except (TypeError, ValueError, RecursionError) as exc:
+                            raise ACTPError("SCHEMA_VIOLATION", "Invalid JSON argument.") from exc
+                        val_cid = hashlib.sha256(encoded.encode()).hexdigest()
                         input_cids_kv.append((kw.arg, val_cid))
 
                     # Phase B: Complete schema validation on full resolved_args
@@ -1307,6 +1308,7 @@ class ACTPBroker:
                         )
                         guard_authorized = (
                             guards_passed
+                            and any(g.arg == arg_k for g in spec.value_guards)
                             and spec.risk_level == RiskLevel.HIGH_SINK
                             and arg_k not in spec.param_max_integrity
                             and eff_rt_lb.integrity == IntegrityLevel.ENDORSED
@@ -1333,8 +1335,10 @@ class ACTPBroker:
 
                     # Phase D: Atomic per-key idempotency lock + Saga registration BEFORE CAS put()!
                     scope_tag = idempotency_scope or "default"
-                    canon_args_sig = "|".join(f"{k}={c}" for k, c in sorted(input_cids_kv))
-                    idem_key = hashlib.sha256(f"{self.session_id}|{scope_tag}|{tool_name}|{canon_args_sig}".encode()).hexdigest()[:32]
+                    context = [self.session_id, scope_tag, tool_name, sorted(input_cids_kv),
+                               sorted(rt_pc.readers), int(rt_pc.integrity),
+                               sorted((k, sorted(v.readers), int(v.integrity)) for k, v in arg_labels_map.items())]
+                    idem_key = hashlib.sha256(json.dumps(context).encode()).hexdigest()[:32]
                     tool_out_base = CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{tool_name}")
                     is_restricted_ctx = (
                         (not tool_out_base.allows_egress(self.caller_principal))
@@ -1360,9 +1364,9 @@ class ACTPBroker:
                                         [cached_entry.label, rt_pc] + list(arg_labels_map.values()),
                                         tool_name,
                                     )
-                                except ACTPError:
-                                    with self._idem_guard_lock:
-                                        self._idempotency_journal.pop(idem_key, None)
+                                except ACTPError as exc:
+                                    raise ACTPError("CACHED_RESULT_UNAVAILABLE",
+                                                    "Write already completed; cached result unavailable.") from exc
                                 else:
                                     if gateway_id is not None:
                                         spec.handler(resolved_args, cached=True)
@@ -1371,7 +1375,7 @@ class ACTPBroker:
                             res_val = self._call_handler_with_timeout(
                                 spec, resolved_args, deadline=deadline, redact_errors=is_restricted_ctx
                             )
-                            executed_writes.append((spec, resolved_args, res_val))
+                            executed_writes.append((spec, resolved_args, res_val, idem_key, now_ts + eff_idem_ttl))
                             self._check_row_budget(res_val, tool_name)
                             out_lb = CapabilityLabel.combine(
                                 [tool_out_base, rt_pc] + list(arg_labels_map.values()),
@@ -1416,10 +1420,15 @@ class ACTPBroker:
                 rolled_back: List[str] = []
                 rollback_errors: List[str] = []
                 if rollback_on_error:
-                    for w_spec, w_args, w_res in reversed(executed_writes):
+                    for w_spec, w_args, w_res, w_key, w_expiry in reversed(executed_writes):
                         if w_spec.compensate is not None:
                             try:
-                                w_spec.compensate(w_args, w_res)
+                                with self._acquire_idem_lock(w_key):
+                                    w_spec.compensate(w_args, w_res)
+                                    with self._idem_guard_lock:
+                                        current = self._idempotency_journal.get(w_key)
+                                        if current and current[1] == w_expiry:
+                                            del self._idempotency_journal[w_key]
                                 rolled_back.append(w_spec.name)
                             except Exception as comp_exc:
                                 rollback_errors.append(f"{w_spec.name}:{type(comp_exc).__name__}")

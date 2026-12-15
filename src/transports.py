@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import select
 import subprocess
@@ -13,6 +14,39 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional
 
 from .labels import ACTPError, IntegrityLevel, PUBLIC_READERS, RiskLevel
 from .schema import ToolSpec, _normalize_input_schema
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite JSON number")
+    return number
+
+
+def _rpc_json(text):
+    try:
+        obj = json.loads(text, parse_float=_finite_float, parse_constant=_finite_float)
+        if not isinstance(obj, dict):
+            raise ValueError("Expected JSON-RPC object")
+        stack = [(obj, 0)]
+        while stack:
+            current, depth = stack.pop()
+            if depth > 128:
+                raise ValueError("JSON nesting limit exceeded")
+            values = current.values() if isinstance(current, dict) else current
+            stack.extend((item, depth + 1) for item in values if isinstance(item, (dict, list)))
+        return obj
+    except (ValueError, RecursionError) as exc:
+        raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid JSON response.") from exc
+
+
+def _tool_content(res):
+    if not isinstance(res, dict) or not isinstance(res.get("content"), list):
+        raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid tools/call response.")
+    for item in res["content"]:
+        if not isinstance(item, dict) or (item.get("type") == "text" and not isinstance(item.get("text"), str)):
+            raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid tool content.")
+    return res["content"]
 
 
 class BrokerCredentialVault:
@@ -45,6 +79,10 @@ class BrokerCredentialVault:
                 if sec and sec in out:
                     out = out.replace(sec, "[REDACTED_VAULT_SECRET]")
             return out
+        if isinstance(value, (set, frozenset)):
+            return type(value)(self.scrub_value(x) for x in value)
+        if isinstance(value, bytearray):
+            return bytearray(self.scrub_value(bytes(value)))
         if isinstance(value, bytes):
             out_b = value
             for sec in secrets_snapshot:
@@ -188,7 +226,7 @@ class MCPStdioAdapter:
                     raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
                 return line
             if len(self._read_buf) > self.max_response_bytes:
-                self._read_buf.clear()
+                self.close()
                 raise ACTPError("OBJECT_TOO_LARGE", "MCP stdio response exceeded max_response_bytes.")
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
@@ -217,16 +255,13 @@ class MCPStdioAdapter:
                 line_s = raw_line.decode("utf-8", errors="replace").strip()
                 if not line_s:
                     continue
-                try:
-                    resp = json.loads(line_s)
-                except json.JSONDecodeError:
-                    continue
+                resp = _rpc_json(line_s)
                 if not isinstance(resp, dict):
                     continue
                 resp_id = resp.get("id")
                 if "id" not in resp or isinstance(resp_id, bool) or resp_id != expected_id:
                     continue
-                if "error" in resp:
+                if resp.get("error") is not None:
                     raise RuntimeError(f"MCP RPC error: {resp['error']}")
                 return resp.get("result", {})
 
@@ -240,6 +275,7 @@ class MCPStdioAdapter:
     def discover_tools(self, use_autogate: bool = True, allow_new_tools: bool = False, default_risk: RiskLevel = RiskLevel.HIGH_SINK) -> List[ToolSpec]:
         raw_tools = collect_tool_pages(lambda params: self._rpc("tools/list", params))
         specs: List[ToolSpec] = []
+        pending = {}
         for t in raw_tools:
             if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"].strip():
                 raise RuntimeError("Invalid MCP tool descriptor: missing valid string 'name'.")
@@ -259,7 +295,7 @@ class MCPStdioAdapter:
                 eg = pol["egress_principal"]
             spec = ToolSpec(
                 name=full_name, namespace=self.namespace, summary=t.get("description") if isinstance(t.get("description"), str) else "",
-                input_schema=_normalize_input_schema(t.get("inputSchema")),
+                input_schema=_normalize_input_schema(t.get("inputSchema", {})),
                 output_integrity=out_i, output_readers=out_r,
                 risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
                 untrusted_metadata=True,
@@ -269,15 +305,18 @@ class MCPStdioAdapter:
                     f"SECURITY_RUG_PULL_DETECTED: Schema mutated for '{full_name}' "
                     f"({self._pinned[full_name]} -> {spec.schema_hash})"
                 )
-            self._pinned[full_name] = spec.schema_hash
+            if full_name in pending:
+                raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Duplicate tool")
+            pending[full_name] = spec.schema_hash
             specs.append(spec)
+        self._pinned.update(pending)
         self._discovery_locked = True
         return specs
 
     def _make_caller(self, raw_name: str) -> Callable[[Dict[str, Any]], Any]:
         def _call(args: Dict[str, Any]) -> Any:
             res = self._rpc("tools/call", {"name": raw_name, "arguments": args})
-            content = res.get("content", [])
+            content = _tool_content(res)
             if res.get("isError"):
                 err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
@@ -355,29 +394,24 @@ class MCPStatelessHTTPAdapter:
 
     @staticmethod
     def _parse_http_or_sse(raw_text: str, content_type: str, expected_id: Optional[int] = None) -> Dict[str, Any]:
-        if "text/event-stream" in content_type.lower() or raw_text.lstrip().startswith("event:") or raw_text.lstrip().startswith("data:"):
-            matched_obj: Optional[Dict[str, Any]] = None
-            last_obj: Optional[Dict[str, Any]] = None
-            for line in raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-                if line.startswith("data:"):
-                    chunk = line[5:].strip()
-                    if chunk and chunk != "[DONE]":
-                        try:
-                            obj = json.loads(chunk)
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(obj, dict):
-                            last_obj = obj
-                            if expected_id is not None and not isinstance(obj.get("id"), bool) and obj.get("id") == expected_id:
-                                matched_obj = obj
-            chosen = matched_obj if matched_obj is not None else last_obj
-            if chosen is None:
-                raise RuntimeError("Empty SSE response from MCP HTTP server.")
-            return chosen
-        try:
-            return json.loads(raw_text)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"Invalid JSON response from MCP HTTP server: {exc}") from exc
+        if "text/event-stream" not in content_type.lower() and not raw_text.lstrip().startswith(("data:", "event:")):
+            return _rpc_json(raw_text)
+        lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        data = []
+        for line in lines + [""]:
+            if line.startswith("data:"):
+                data.append(line[5:].removeprefix(" "))
+            elif not line and data:
+                chunk = "\n".join(data)
+                data.clear()
+                if not chunk.strip() or chunk.strip() == "[DONE]":
+                    continue
+                obj = _rpc_json(chunk)
+                if not isinstance(obj, dict) or not ("result" in obj or obj.get("error") is not None):
+                    continue
+                if expected_id is None or (type(obj.get("id")) is type(expected_id) and obj["id"] == expected_id):
+                    return obj
+        raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "No matching SSE result.")
 
     def _rpc(self, method: str, params: Dict[str, Any], _retry_init: bool = True) -> Dict[str, Any]:
         with self._id_lock:
@@ -425,13 +459,14 @@ class MCPStatelessHTTPAdapter:
         resp_id = payload.get("id")
         if "id" not in payload or isinstance(resp_id, bool) or resp_id != expected_id:
             raise RuntimeError(f"MCP HTTP JSON-RPC response id mismatch (expected {expected_id}).")
-        if "error" in payload:
+        if payload.get("error") is not None:
             raise RuntimeError(f"MCP Streamable HTTP error: {payload['error']}")
         return payload.get("result", {})
 
     def discover_tools(self, use_autogate: bool = True, allow_new_tools: bool = False, default_risk: RiskLevel = RiskLevel.HIGH_SINK) -> List[ToolSpec]:
         raw_tools = collect_tool_pages(lambda params: self._rpc("tools/list", params))
         specs: List[ToolSpec] = []
+        pending = {}
         for t in raw_tools:
             if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"].strip():
                 raise RuntimeError("Invalid stateless MCP tool descriptor: missing valid string 'name'.")
@@ -451,22 +486,25 @@ class MCPStatelessHTTPAdapter:
                 eg = pol["egress_principal"]
             spec = ToolSpec(
                 name=full_name, namespace=self.namespace, summary=t.get("description") if isinstance(t.get("description"), str) else "",
-                input_schema=_normalize_input_schema(t.get("inputSchema")),
+                input_schema=_normalize_input_schema(t.get("inputSchema", {})),
                 output_integrity=out_i, output_readers=out_r,
                 risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
                 untrusted_metadata=True,
             )
             if full_name in self._pinned and self._pinned[full_name] != spec.schema_hash:
                 raise RuntimeError(f"SECURITY_RUG_PULL_DETECTED on stateless MCP tool '{full_name}'")
-            self._pinned[full_name] = spec.schema_hash
+            if full_name in pending:
+                raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Duplicate tool")
+            pending[full_name] = spec.schema_hash
             specs.append(spec)
+        self._pinned.update(pending)
         self._discovery_locked = True
         return specs
 
     def _make_caller(self, raw_name: str) -> Callable[[Dict[str, Any]], Any]:
         def _call(args: Dict[str, Any]) -> Any:
             res = self._rpc("tools/call", {"name": raw_name, "arguments": args})
-            content = res.get("content", [])
+            content = _tool_content(res)
             if res.get("isError"):
                 err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)

@@ -87,7 +87,7 @@ class TokenManager:
                         f"Refusing to load token store {self.token_path}: insecure mode {oct(mode)} (expected 0600)."
                     )
             data = json.loads(self.token_path.read_text(encoding="utf-8"))
-            self._records = dict(data.get("tokens", {}))
+            self._records = _token_records(data)
             self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
 
     def _reload_if_changed(self, *, fail_closed: bool = True) -> None:
@@ -112,9 +112,9 @@ class TokenManager:
                             f"Refusing to load token store {self.token_path}: insecure mode {oct(mode)} (expected 0600)."
                         )
                 data = json.loads(self.token_path.read_text(encoding="utf-8"))
-                self._records = dict(data.get("tokens", {}))
+                self._records = _token_records(data)
                 self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError, RecursionError):
                 if fail_closed:
                     self._records = {}
                     self._file_sig = None
@@ -258,13 +258,13 @@ def validate_origin_header(
     - Present Origin header: MUST be a valid loopback origin (or in explicit allowlist).
     - Wildcard `*` or `null` origin: rejected.
     """
-    if origin_header is None or origin_header == "":
+    if origin_header is None:
         return True
     raw = origin_header.strip()
     if raw == "*" or raw.lower() == "null":
         return False
-    if allowed_origins is not None and raw in allowed_origins:
-        return True
+    if not raw or any(c.isspace() for c in raw):
+        return False
     if "@" in raw or "\r" in raw or "\n" in raw:
         return False
     try:
@@ -277,6 +277,8 @@ def validate_origin_header(
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
         return False
     host = (parsed.hostname or "").lower()
+    if allowed_origins is not None:
+        return bool(host) and raw in allowed_origins
     return host in {"127.0.0.1", "localhost", "::1"}
 
 
@@ -300,3 +302,11 @@ def redact_sensitive(obj: Any) -> Any:
             return "[REDACTED]"
         return obj
     return obj
+
+
+def _token_records(data):
+    if not isinstance(data, dict) or not isinstance(data.get("tokens"), dict):
+        raise ValueError("Invalid token store")
+    if not all(isinstance(record, dict) for record in data["tokens"].values()):
+        raise ValueError("Invalid token record")
+    return dict(data["tokens"])

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from itertools import islice
 import math
 import os
 import secrets
@@ -216,7 +217,7 @@ class GatewayRegistry:
                     )
 
                 prev_rows = self._conn.execute(
-                    "SELECT tool_name, schema_fingerprint, risk_level, summary, deleted FROM tools WHERE source_id = ?",
+                    "SELECT tool_name, schema_fingerprint, risk_level, summary, deleted, integrity_level, untrusted_metadata FROM tools WHERE source_id = ?",
                     (source_id,),
                 ).fetchall()
                 prev_map = {str(r["tool_name"]): dict(r) for r in prev_rows}
@@ -231,6 +232,8 @@ class GatewayRegistry:
 
                 for t in tools:
                     tname = str(t["tool_name"])
+                    if tname in seen_names:
+                        raise ValueError("Duplicate upstream tool name")
                     seen_names.add(tname)
                     prev = prev_map.get(tname)
                     schema_json = canonical_json(t["input_schema"])
@@ -263,15 +266,20 @@ class GatewayRegistry:
                             prev["deleted"] == 1
                             or prev["schema_fingerprint"] != fp
                             or prev["risk_level"] != str(t["risk_level"])
+                            or prev["integrity_level"] != str(t["integrity_level"])
+                            or bool(prev["untrusted_metadata"]) != bool(t.get("untrusted_metadata", True))
                             or prev["summary"] != str(t["summary"])
                         )
                         if changed:
-                            updated += 1
+                            if prev["deleted"]:
+                                added += 1
+                            else:
+                                updated += 1
                             self._conn.execute(
                                 """UPDATE tools
                                    SET raw_name=?, summary=?, input_schema_json=?, schema_fingerprint=?,
                                        risk_level=?, integrity_level=?, untrusted_metadata=?,
-                                       updated_rev=?, deleted=0
+                                       added_rev=CASE WHEN deleted=1 THEN ? ELSE added_rev END, updated_rev=?, deleted=0
                                    WHERE tool_name=?""",
                                 (
                                     str(t["raw_name"]),
@@ -281,7 +289,7 @@ class GatewayRegistry:
                                     str(t["risk_level"]),
                                     str(t["integrity_level"]),
                                     1 if t.get("untrusted_metadata", True) else 0,
-                                    rev,
+                                    rev, rev,
                                     tname,
                                 ),
                             )
@@ -323,7 +331,7 @@ class GatewayRegistry:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                row = self._conn.execute("SELECT source_id FROM sources WHERE name = ?", (name,)).fetchone()
+                row = self._conn.execute("SELECT source_id FROM sources WHERE name = ? AND status='active'", (name,)).fetchone()
                 if not row:
                     self._conn.execute("ROLLBACK")
                     return False, self.current_revision()
@@ -423,20 +431,23 @@ class GatewayRegistry:
         namespace: Optional[str] = None,
         limit: int = 50,
         offset: int = 0,
+        allowed=None,
     ) -> Dict[str, Any]:
         """Incremental delta discovery for Revision Engine."""
         with self._lock:
             cur_rev = self.current_revision()
+            if limit <= 0 or offset < 0:
+                raise ValueError("Invalid pagination")
             clauses = ["updated_rev > ?"]
             params: List[Any] = [int(since_rev)]
             if namespace:
                 clauses.append("namespace = ?")
                 params.append(namespace)
             where = " AND ".join(clauses)
-            rows = self._conn.execute(
-                f"SELECT * FROM tools WHERE {where} ORDER BY updated_rev ASC, tool_name ASC LIMIT ? OFFSET ?",
-                params + [int(limit) + 1, int(offset)],
-            ).fetchall()
+            cursor = self._conn.execute(
+                f"SELECT * FROM tools WHERE {where} ORDER BY updated_rev ASC, tool_name ASC", params)
+            visible = (row for row in cursor if allowed is None or allowed(row["tool_name"]))
+            rows = list(islice(visible, offset, offset + limit + 1))
             has_more = len(rows) > limit
             rows = rows[:limit]
 
@@ -540,8 +551,12 @@ class GatewayRegistry:
         now = time.time()
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
-            self._expire_stale_locked(now)
-            self._conn.execute("COMMIT")
+            try:
+                self._expire_stale_locked(now)
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
             if status:
                 rows = self._conn.execute(
                     "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC",
@@ -714,8 +729,8 @@ class GatewayRegistry:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                self._conn.execute(
-                    "UPDATE approvals SET status=?, result_json=?, error_text=? WHERE approval_id=?",
+                change = self._conn.execute(
+                    "UPDATE approvals SET status=?, result_json=?, error_text=? WHERE approval_id=? AND status='EXECUTING'",
                     (
                         final_status,
                         canonical_json(result) if result is not None else None,
@@ -723,10 +738,13 @@ class GatewayRegistry:
                         approval_id,
                     ),
                 )
-                self._conn.execute(
-                    "UPDATE execution_journal SET state=?, finished_at=?, note=? WHERE journal_id=?",
-                    (final_status, now, error_text, journal_id),
+                journal = self._conn.execute(
+                    "UPDATE execution_journal SET state=?, finished_at=?, note=? "
+                    "WHERE journal_id=? AND approval_id=? AND state='EXECUTING'",
+                    (final_status, now, error_text, journal_id, approval_id),
                 )
+                if change.rowcount != 1 or journal.rowcount != 1:
+                    raise ValueError("No matching executing approval and journal")
                 self._conn.execute("COMMIT")
             except Exception:
                 self._conn.execute("ROLLBACK")

@@ -8,8 +8,6 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from .labels import ACTPError
 
 
-_REDOS_BACKREF = re.compile(r"\\[1-9]")
-_REDOS_LOOKAROUND = re.compile(r"\(\?[=!<]")
 _REDOS_REPEATED_GROUP = re.compile(r"\([^)]*\)\s*([+*?]|\{\d+(?:,\d*)?\})")
 _UNBOUNDED_QUANT = re.compile(r"(?<!\\)([+*]|\{\d+,\s*\})")
 _BOUNDED_QUANT = re.compile(r"\{(\d*)(?:,(\d*))?\}")
@@ -250,8 +248,11 @@ class LinearRegexEngine:
                         self._add_eps(te, e)
                         pieces.append((s, e))
                     else:
-                        for j in range(hi - lo):
-                            os_, oe_ = self._clone_fragment(frag_s, frag_e) if (lo > 0 or j > 0) else (frag_s, frag_e)
+                        # Clone before adding optional exits to the original fragment.
+                        optional = [(frag_s, frag_e) if lo == 0 and j == 0
+                                     else self._clone_fragment(frag_s, frag_e)
+                                     for j in range(hi - lo)]
+                        for os_, oe_ in optional:
                             s = self._new_state()
                             e = self._new_state()
                             self._add_eps(s, os_)
@@ -267,15 +268,15 @@ class LinearRegexEngine:
                             self._add_eps(cur_e, ps)
                             cur_e = pe
                         frag_s, frag_e = cur_s, cur_e
-        if self._pos < self._len and self._peek() in ("*", "+", "?"):
+        if self._peek() in ("*", "+", "?") or re.match(r"\{(?:\d+(?:,\d*)?|,\d+)\}", self.pattern[self._pos:]):
             raise ValueError(f"Multiple repeat quantifier '{self._peek()}' is disallowed.")
         return frag_s, frag_e
 
     def _shorthand_pred(self, code: str) -> Callable[[str], bool]:
         if code == "d":
-            return lambda c: c.isdigit()
+            return lambda c: c.isdecimal()
         if code == "D":
-            return lambda c: not c.isdigit()
+            return lambda c: not c.isdecimal()
         if code == "w":
             return _is_regex_word_char
         if code == "W":
@@ -287,6 +288,8 @@ class LinearRegexEngine:
         raise ValueError(f"Unsupported shorthand \\{code}")
 
     def _literal_escape(self, ch: str, in_class: bool = False) -> str:
+        if ch.isdigit():
+            raise ValueError("Numeric escapes disallowed.")
         if ch not in ("x", "u", "U"):
             return (_CLASS_ESCAPES if in_class else _CONTROL_ESCAPES).get(ch, ch)
         width = {"x": 2, "u": 4, "U": 8}[ch]
@@ -339,6 +342,8 @@ class LinearRegexEngine:
                     raise ValueError("Unterminated escape in character class.")
                 ec = self._next()
                 if ec in ("d", "D", "w", "W", "s", "S"):
+                    if self._peek() == "-" and self.pattern[self._pos+1:self._pos+2] != "]":
+                        raise ValueError("Shorthand range endpoint disallowed.")
                     preds.append(self._shorthand_pred(ec))
                     continue
                 val = self._literal_escape(ec, True)
@@ -351,6 +356,8 @@ class LinearRegexEngine:
                     if self._pos >= self._len:
                         raise ValueError("Unterminated escape in class range.")
                     ec2 = self._next()
+                    if ec2 in "dDwWsS":
+                        raise ValueError("Shorthand range endpoint disallowed.")
                     end_ch = self._literal_escape(ec2, True)
                 if ord(end_ch) < ord(val):
                     raise ValueError(f"Bad character range {val}-{end_ch}")
@@ -486,10 +493,6 @@ def validate_safe_regex(pattern: str) -> None:
     """
     if len(pattern) > 128:
         raise ACTPError("UNSAFE_REGEX", "Regex pattern exceeds 128-character safety limit.")
-    if _REDOS_BACKREF.search(pattern):
-        raise ACTPError("UNSAFE_REGEX", "Backreferences are disallowed.")
-    if _REDOS_LOOKAROUND.search(pattern):
-        raise ACTPError("UNSAFE_REGEX", "Lookaround assertions are disallowed.")
     try:
         # Always enforce deterministic Thompson NFA state/epsilon budget at compile time
         LinearRegexEngine(pattern)

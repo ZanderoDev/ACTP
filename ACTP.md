@@ -15,7 +15,7 @@ You are connected to **ACTP Gateway** (`http://127.0.0.1:1400`).
 3. **Handling `APPROVAL_REQUIRED` (`HIGH_SINK` actions)**:
    - Never fabricate or self-approve tokens.
    - Surface the returned `approval_id` (`apr_...`) to the user and ask them to run `actp approve <approval_id>`.
-   - Once approved, retry the exact same request (or plan); the gateway consumes the approval atomically.
+   - Once approved, retry the same native plan with approval_id. In compatibility mode retry the same call.
    - If a tool call returns `EXECUTION_OUTCOME_UNKNOWN`, do **not** automatically re-run it; ask the user to verify the external state first.
 
 ## Trust Boundary for External MCP Metadata

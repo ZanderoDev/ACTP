@@ -146,10 +146,32 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
                     not isinstance(x, str) or not x.strip() for x in entries
                 ):
                     raise ValueError(f"{scope_name}.{k}.{field_name} must be a list of principal IDs")
-            if "risk_level" in v and v["risk_level"] not in VALID_RISK_LEVELS:
+            if scope_name == "namespaces" and "value_guards" in v:
+                raise ValueError("Value guards require a per-tool policy")
+            if "risk_level" in v and (not isinstance(v["risk_level"], str) or v["risk_level"] not in VALID_RISK_LEVELS):
                 raise ValueError(f"Invalid risk_level in [{scope_name}.{k}]: {v['risk_level']}")
 
-    canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    from ..schema import ValueGuard, ACTPError, _reject_float_value
+    for key, table in (("host", gw), ("egress_principal", df)):
+        if key in table and (not isinstance(table[key], str) or not table[key].strip()):
+            raise ValueError(f"Invalid {key}")
+    try:
+        for cfg in tools.values():
+            guards = cfg.get("value_guards", [])
+            if not isinstance(guards, list):
+                raise ValueError("value_guards must be an array of tables")
+            for item in guards:
+                if not isinstance(item, dict) or ("value" in item) == ("ref" in item):
+                    raise ValueError("Specify exactly one guard value or reference")
+                guard = ValueGuard(**item)
+                if guard.ref_key is not None and (not guard.ref or not isinstance(guard.ref_key, str)):
+                    raise ValueError("Invalid guard ref_key")
+                _reject_float_value(guard.value, "policy")
+                if guard.ref is not None and (not isinstance(guard.ref, str) or not guard.ref):
+                    raise ValueError("Invalid guard reference")
+        canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ACTPError) as exc:
+        raise ValueError("Invalid policy value or guard") from exc
     policy_rev = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
     return PolicyConfig(

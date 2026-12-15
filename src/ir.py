@@ -78,12 +78,10 @@ class ACTPCompiler:
             raise ACTPError("BUDGET_EXCEEDED", "Plan source exceeds 16KB safety limit.")
         if "\x00" in plan_src:
             raise ACTPError("COMPILE_ERROR", "Plan source must not contain null bytes.")
-        indented = "\n".join("    " + ln for ln in plan_src.splitlines())
-        wrapped = f"def __actp_plan__():\n{indented}\n"
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", SyntaxWarning)
-                tree = ast.parse(wrapped, mode="exec")
+                tree = ast.parse(plan_src, mode="exec")
         except (SyntaxError, RecursionError, ValueError) as exc:
             raise ACTPError("COMPILE_ERROR", f"Syntax/depth error: {exc}") from exc
         if sum(1 for _ in ast.walk(tree)) > 300:
@@ -99,9 +97,9 @@ class ACTPCompiler:
         # Count the original nodes before folding and keep bool distinct from int.
         _SignedLiterals().visit(tree)
 
-        func_def = tree.body[0]
-        assert isinstance(func_def, ast.FunctionDef)
-        body = func_def.body
+        body = tree.body
+        if not body:
+            raise ACTPError("COMPILE_ERROR", "Empty ACTP plan.")
         if len(body) > self.MAX_STEPS:
             raise ACTPError("BUDGET_EXCEEDED", f"Plan has {len(body)} steps; max allowed is {self.MAX_STEPS}.")
 
@@ -229,6 +227,9 @@ class ACTPCompiler:
         if op == "filter":
             if len(node.args) != 1 or node.keywords:
                 raise ACTPError("COMPILE_ERROR", "filter() takes exactly 1 predicate expression.")
+            for part in ast.walk(node.args[0]):
+                if isinstance(part, ast.Constant):
+                    self._validate_expr(part, set())
             self._validate_predicate(node.args[0])
             return
         if op == "select":

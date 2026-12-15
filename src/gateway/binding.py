@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import socket
+import threading
 import json
 import re
 import urllib.error
@@ -19,7 +20,7 @@ from ..actp_core import (
     _normalize_input_schema,
 )
 from ..actp_extensions import autogate_infer_policy
-from ..transports import MCPStdioAdapter, collect_tool_pages
+from ..transports import MCPStdioAdapter, MCPStatelessHTTPAdapter, collect_tool_pages
 from .policies import PolicyConfig
 from .registry import GatewayRegistry, hash_canonical
 
@@ -50,7 +51,7 @@ def _validate_upstream_url(url: str) -> str:
     if not isinstance(url, str) or not url.strip():
         raise ACTPError("INVALID_URL", "Upstream URL must be a non-empty string.")
     raw = url.strip()
-    if any(ch in raw for ch in ("\r", "\n", "\x00")):
+    if any(ch.isspace() or not ch.isprintable() for ch in url):
         raise ACTPError("INVALID_URL", "Upstream URL contains illegal control characters.")
     try:
         parsed = urlparse(raw)
@@ -169,20 +170,7 @@ def _http_post_jsonrpc(
                 raise ACTPError("BUDGET_EXCEEDED", "Upstream HTTP response exceeded 10MB limit.")
             ctype = resp.headers.get("Content-Type", "")
             text = raw.decode("utf-8")
-            if "text/event-stream" in ctype:
-                # Extract last JSON-RPC data event from request-scoped SSE stream
-                last_obj: Optional[Dict[str, Any]] = None
-                for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-                    if line.startswith("data:"):
-                        chunk = line[5:].strip()
-                        if chunk:
-                            parsed = json.loads(chunk)
-                            if isinstance(parsed, dict) and ("result" in parsed or "error" in parsed):
-                                last_obj = parsed
-                if last_obj is None or ("id" in payload and "id" not in last_obj):
-                    raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "SSE response contained no JSON-RPC result.")
-                return last_obj
-            message = json.loads(text)
+            message = MCPStatelessHTTPAdapter._parse_http_or_sse(text, ctype, payload.get("id"))
             if not isinstance(message, dict):
                 raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Expected a JSON-RPC object.")
             if payload.get("method") == "tools/call" and "id" not in message:
@@ -280,6 +268,7 @@ class UpstreamBinder:
     def __init__(self, registry: GatewayRegistry, policy: PolicyConfig) -> None:
         self.registry = registry
         self.policy = policy
+        self._session_lock = threading.RLock()
         self._sessions: Dict[str, Tuple[str, Dict[str, str]]] = {}
 
     def _discover_http(self, url: str, timeout_sec: float = 10.0) -> List[Dict[str, Any]]:
@@ -338,7 +327,8 @@ class UpstreamBinder:
             return response.get("result", {})
 
         tools = collect_tool_pages(fetch)
-        self._sessions[url] = (version, headers)
+        with self._session_lock:
+            self._sessions[url] = (version, headers)
         return tools
 
     def _discover_stdio(self, command: List[str], timeout_sec: float = 15.0) -> List[Dict[str, Any]]:
@@ -392,7 +382,11 @@ class UpstreamBinder:
         }
 
     def unbind(self, name: str) -> Dict[str, Any]:
-        ok, rev = self.registry.remove_source(name)
+        with self._session_lock:
+            src = self.registry.get_source_by_name(name)
+            ok, rev = self.registry.remove_source(name)
+            if ok and src:
+                self._sessions.pop(src.get("endpoint_url"), None)
         return {"ok": ok, "namespace": name, "revision": rev}
 
     def sync(self, name: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -455,12 +449,13 @@ class UpstreamBinder:
         }
         if source["transport"] == "http":
             url = str(source["endpoint_url"])
-            if url not in self._sessions:
-                try:
-                    self._discover_http(url, timeout_sec)
-                except (OSError, http.client.HTTPException) as exc:
-                    raise ACTPError("UPSTREAM_UNAVAILABLE", "MCP discovery failed before invocation.") from exc
-            version, headers = self._sessions[url]
+            with self._session_lock:
+                if url not in self._sessions:
+                    try:
+                        self._discover_http(url, timeout_sec)
+                    except (OSError, http.client.HTTPException) as exc:
+                        raise ACTPError("UPSTREAM_UNAVAILABLE", "MCP discovery failed before invocation.") from exc
+                version, headers = self._sessions[url]
             if version == LEGACY_MCP_VERSION:
                 call_payload["params"].pop("_meta")
         try:
@@ -474,8 +469,9 @@ class UpstreamBinder:
         except ACTPError as exc:
             if exc.code == "UPSTREAM_SESSION_EXPIRED" and source["transport"] == "http":
                 # Only invalidate this generation. Never replay the failed call.
-                if self._sessions.get(url) == (version, headers):
-                    self._sessions.pop(url, None)
+                with self._session_lock:
+                    if self._sessions.get(url, (None, None))[1] is headers:
+                        self._sessions.pop(url, None)
                 raise UpstreamTransportUncertainError("Session expired during invocation.") from exc
             if exc.code not in {"UPSTREAM_PROTOCOL_ERROR", "UPSTREAM_HTTP_ERROR",
                                 "BUDGET_EXCEEDED", "OBJECT_TOO_LARGE"}:

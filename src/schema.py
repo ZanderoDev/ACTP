@@ -14,7 +14,7 @@ from .linear_regex import MAX_REGEX_INPUT_CHARS, linear_regex_search, validate_s
 
 def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
     if not isinstance(raw_prop, dict) or _depth > 8:
-        return {"type": "any"}
+        raise ACTPError("SCHEMA_VIOLATION", "Malformed or too deeply nested property schema.")
     out: Dict[str, Any] = {}
     for k, v in raw_prop.items():
         if k == "enum":
@@ -37,7 +37,9 @@ def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
                 out[k] = {str(pk): _normalize_prop_schema(pv, _depth + 1) for pk, pv in v.items()}
         elif k == "required":
             if isinstance(v, list):
-                out[k] = [str(r) for r in v if isinstance(r, str)]
+                if not all(isinstance(x, str) for x in v):
+                    raise ACTPError("SCHEMA_VIOLATION", "Invalid required list.")
+                out[k] = list(v)
         elif k == "type":
             if isinstance(v, str):
                 out[k] = v
@@ -45,26 +47,21 @@ def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
                 out[k] = list(v)
         else:
             out[k] = v
+        if k not in out:
+            raise ACTPError("SCHEMA_VIOLATION", f"Malformed schema constraint {k}.")
+        if k == "type":
+            types = [v] if isinstance(v, str) else v
+            if any(t not in ("string", "integer", "number", "boolean", "object", "array", "null") for t in types):
+                raise ACTPError("SCHEMA_VIOLATION", "Unsupported schema type.")
     return out
 
 
 def _normalize_input_schema(raw_schema: Any) -> Dict[str, Any]:
-    if not isinstance(raw_schema, dict):
-        return {"type": "object", "properties": {}}
-    out = dict(raw_schema)
-    raw_props = out.get("properties")
-    if isinstance(raw_props, dict):
-        out["properties"] = {
-            str(k): _normalize_prop_schema(v)
-            for k, v in raw_props.items()
-        }
-    else:
-        out["properties"] = {}
-    raw_req = out.get("required")
-    if isinstance(raw_req, list):
-        out["required"] = [str(r) for r in raw_req if isinstance(r, str)]
-    else:
-        out.pop("required", None)
+    out = _normalize_prop_schema(raw_schema)
+    kinds = out.get("type", "object")
+    if "object" not in (kinds if isinstance(kinds, list) else [kinds]):
+        raise ACTPError("SCHEMA_VIOLATION", "Expected an object schema.")
+    out.setdefault("properties", {})
     return out
 
 
@@ -97,6 +94,9 @@ class ValueGuard:
 
 
 def _reject_float_value(val: Any, context: str) -> None:
+    if isinstance(val, (dict, list, tuple, set, frozenset)):
+        for child in (val.values() if isinstance(val, dict) else val):
+            _reject_float_value(child, context)
     if isinstance(val, float):
         raise ACTPError(
             "GUARD_TYPE_MISMATCH",
@@ -112,7 +112,27 @@ def _strict_json_equal(a: Any, b: Any) -> bool:
             "GUARD_TYPE_MISMATCH",
             f"ValueGuard strict type mismatch: {type(a).__name__} vs {type(b).__name__}.",
         )
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_strict_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_strict_json_equal(x, y) for x, y in zip(a, b))
     return bool(a == b)
+
+
+def _enum_equal(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_enum_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_enum_equal(x, y) for x, y in zip(a, b))
+    return isinstance(a, bool) == isinstance(b, bool) and a == b
+
+
+def check_static_guards(guards, args):
+    for guard in guards:
+        if guard.ref is not None:
+            raise ACTPError("INVALID_VALUE_GUARD", "Reference guard requires a native broker.")
+        if guard.arg not in args or not _eval_value_guard_predicate(guard, args[guard.arg], guard.value):
+            raise ACTPError("VALUE_GUARD_VIOLATION", f"Guard rejected {guard.arg}.")
 
 
 def _eval_value_guard_predicate(guard: ValueGuard, lhs: Any, rhs: Any) -> bool:
@@ -149,9 +169,10 @@ def _eval_value_guard_predicate(guard: ValueGuard, lhs: Any, rhs: Any) -> bool:
                 "GUARD_TYPE_MISMATCH",
                 f"ValueGuard '{guard.arg} in ...' requires a list/set RHS (got {type(rhs).__name__}).",
             )
+        _reject_float_value(rhs, "rhs")
         for item in rhs:
             _reject_float_value(item, "rhs_element")
-            if type(lhs) is type(item) and lhs == item:
+            if type(lhs) is type(item) and _strict_json_equal(lhs, item):
                 return True
         return False
     raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{op}'.")
@@ -220,16 +241,18 @@ class ToolSpec:
 
 def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: Dict[str, Any], prefix: str = "") -> None:
     """Validates required keys, additionalProperties: False, types, enums, numeric & string bounds."""
+    if not isinstance(obj, dict) or not all(isinstance(k, str) for k in obj):
+        raise ACTPError("SCHEMA_VIOLATION", "Expected object with string keys.")
     schema = _normalize_input_schema(schema)
     props = schema.get("properties", {})
     req = set(schema.get("required", []))
     missing = req - set(obj.keys())
     if missing:
-        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{prefix}' missing required args: {sorted(missing)}")
+        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{'.' + prefix if prefix else ''}' missing required args: {sorted(missing)}")
     if schema.get("additionalProperties") is False:
         extra = set(obj.keys()) - set(props.keys())
         if extra:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{prefix}' forbids additionalProperties: {sorted(extra)}")
+            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{'.' + prefix if prefix else ''}' forbids additionalProperties: {sorted(extra)}")
     for k, val in obj.items():
         if k in props:
             validate_arg_against_schema(tool_name, f"{prefix}.{k}" if prefix else k, val, {f"{prefix}.{k}" if prefix else k: props[k]})
@@ -240,12 +263,12 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
         return
     raw_p = props[arg_name]
     if not isinstance(raw_p, dict):
-        return
+        raise ACTPError("SCHEMA_VIOLATION", "Malformed property schema.")
     p_schema = _normalize_prop_schema(raw_p)
     if "enum" in raw_p and not isinstance(raw_p["enum"], list):
         raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'enum' constraint in schema for '{tool_name}.{arg_name}'.")
     if "enum" in p_schema:
-        if not any(val == opt and (type(val) is bool) == (type(opt) is bool) for opt in p_schema["enum"]):
+        if not any(_enum_equal(val, opt) for opt in p_schema["enum"]):
             raise ACTPError("SCHEMA_VIOLATION", f"Invalid enum value for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}")
     for _num_k in ("minimum", "maximum"):
         if _num_k in raw_p and _num_k not in p_schema:
@@ -312,7 +335,7 @@ def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: 
             if not isinstance(val, dict):
                 raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
             if "properties" in p_schema or "required" in p_schema or p_schema.get("additionalProperties") is False:
-                validate_object_against_schema(tool_name, val, p_schema, prefix=f".{arg_name}")
+                validate_object_against_schema(tool_name, val, p_schema, prefix=arg_name)
 
     if isinstance(expected_t, list):
         matched_any = False

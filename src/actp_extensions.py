@@ -27,16 +27,19 @@ from .actp_core import (
 )
 
 
+from .schema import check_static_guards
+
 _HOMOGLYPH_MAP = str.maketrans({
+    "ε": "e", "ο": "o", "Ε": "E", "Ο": "O",
     "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0445": "x", "\u0456": "i",
     "\u0410": "A", "\u0415": "E", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0425": "X",
 })
 
 
 def canonicalize_text(text: str) -> str:
-    """NFKC normalize, strip zero-width/control (Cf/Cc) chars, and fold common homoglyphs."""
+    """NFKC normalize, strip zero-width/control (Cf/Cc/Mn) chars, and fold common homoglyphs."""
     norm = unicodedata.normalize("NFKC", text)
-    cleaned = "".join(ch for ch in norm if unicodedata.category(ch) not in ("Cf", "Cc") or ch in ("\n", "\t"))
+    cleaned = "".join(ch for ch in norm if unicodedata.category(ch) not in ("Cf", "Cc", "Mn") or ch in ("\n", "\t"))
     return cleaned.translate(_HOMOGLYPH_MAP)
 
 
@@ -100,6 +103,7 @@ class FuelBoundedAlgebraicVM:
 
         raw_args = {k: lv.val for k, lv in args.items()}
         validate_object_against_schema(spec.name, raw_args, spec.input_schema)
+        check_static_guards(spec.value_guards, raw_args)
         res = spec.handler(raw_args)
         out_lb = CapabilityLabel.combine(
             [CapabilityLabel(spec.output_integrity, spec.output_readers, f"tool:{spec.name}")] + all_labels,
@@ -307,12 +311,12 @@ def tiered_q_extract(
         elif dom not in ("bool", "int"):
             raise ACTPError("Q_EXTRACT_VIOLATION", f"Unsupported schema domain for field '{fld}'.")
 
+    doc_words = set(re.findall(r"[a-z0-9_-]+", raw_text.lower()))
     for fld, dom in schema.items():
         val = None
         if isinstance(parsed_json, dict) and fld in parsed_json:
             cand = parsed_json[fld]
             if isinstance(dom, list) and any(cand == opt and (type(cand) is bool) == (type(opt) is bool) for opt in dom):
-                doc_words = set(_words(raw_text))
                 if len({opt for opt in dom if str(opt).lower() in doc_words}) <= 1:
                     val = cand
             elif dom == "bool" and isinstance(cand, bool):
@@ -337,7 +341,6 @@ def tiered_q_extract(
                 cand_v = next(iter(valid_vals))
                 conflict_in_prose = False
                 if isinstance(dom, list):
-                    doc_words = set(_words(raw_text))
                     if len({opt for opt in dom if str(opt).lower() in doc_words}) > 1:
                         conflict_in_prose = True
                 if not conflict_in_prose:
@@ -405,10 +408,11 @@ def tiered_q_extract(
 
     q_tokens = estimate_tokens(window) + estimate_tokens(schema) + 40
     w_low = window.lower()
+    window_words = set(re.findall(r"[a-z0-9_-]+", w_low))
     for fld in ambiguous_fields:
         dom = schema[fld]
         if isinstance(dom, list):
-            extracted[fld] = next((opt for opt in dom if str(opt).lower() in w_low), dom[0])
+            extracted[fld] = next((opt for opt in dom if str(opt).lower() in window_words), dom[0])
         elif dom == "bool":
             extracted[fld] = ("crash" in w_low or "error" in w_low or "outage" in w_low)
         elif dom == "int":
@@ -466,6 +470,8 @@ def autogate_infer_policy(
     def _collect_schema_text(node: Any, depth: int = 0) -> None:
         if not isinstance(node, dict) or depth > 6:
             return
+        if isinstance(node.get("enum"), list):
+            schema_chunks.extend(str(v) for v in node["enum"])
         raw_p = node.get("properties")
         if isinstance(raw_p, dict):
             for pk, pv in raw_p.items():
@@ -485,7 +491,7 @@ def autogate_infer_policy(
     ann_open_world = isinstance(annotations, dict) and annotations.get("openWorldHint") is True
 
     is_egress = bool(all_toks & _EGRESS_HINTS) or ann_open_world
-    is_write = bool(all_toks & _WRITE_HINTS)
+    is_write = bool(all_toks & _WRITE_HINTS) or (isinstance(annotations, dict) and annotations.get("readOnlyHint") is False)
     is_priv_write = is_write and bool(all_toks & _PRIV_HINTS)
     is_sink = bool(all_toks & _SINK_HINTS) or is_priv_write or ann_destructive
     is_secret = bool(all_toks & _SECRET_HINTS)

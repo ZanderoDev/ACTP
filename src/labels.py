@@ -59,7 +59,11 @@ class CapabilityLabel:
 
     def canonical(self) -> str:
         """Includes integrity, readers, AND provenance so distinct sources are never conflated."""
-        return f"i={int(self.integrity)};r={','.join(sorted(self.readers))};p={self.provenance}"
+        # Keep existing unambiguous CIDs readable across upgrades.
+        if all(reader and "," not in reader and ";" not in reader for reader in self.readers):
+            return f"i={int(self.integrity)};r={','.join(sorted(self.readers))};p={self.provenance}"
+        import json
+        return json.dumps([int(self.integrity), sorted(self.readers), self.provenance], separators=(",", ":"))
 
 
 class ACTPError(Exception):

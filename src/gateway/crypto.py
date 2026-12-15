@@ -165,6 +165,9 @@ class KeyRing:
         ikm = self._keys[kid]
         salt = hashlib.sha256(f"actp-salt-v1|{kid}|{gateway_id}".encode("utf-8")).digest()
         info = f"actp-hkdf-v1|{purpose}|{gateway_id}|{principal_id}|{session_id}".encode("utf-8")
+        fields = [purpose, gateway_id, principal_id, session_id]
+        if any("|" in part for part in fields):
+            info = b"actp-hkdf-v2:" + json.dumps(fields, separators=(",", ":")).encode()
         return kid, hkdf_sha256(ikm, salt=salt, info=info, length=length)
 
     def sign_record(self, domain: str, canonical_payload: str, key_id: Optional[str] = None) -> Tuple[str, str]:
@@ -184,4 +187,4 @@ class KeyRing:
         if key_id not in self._keys:
             return False
         _, actual = self.sign_record(domain, canonical_payload, key_id=key_id)
-        return hmac.compare_digest(actual, expected_sig)
+        return isinstance(expected_sig, str) and expected_sig.isascii() and hmac.compare_digest(actual, expected_sig)
