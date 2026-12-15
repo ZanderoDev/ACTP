@@ -1,0 +1,17 @@
+name: ACTP candidate qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [beta]
+permissions:
+  contents: read
+jobs:
+  first:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[qualify]')
+    uses: ./.github/workflows/stability.yml
+  second:
+    needs: first
+    uses: ./.github/workflows/stability.yml
+  third:
+    needs: second
+    uses: ./.github/workflows/stability.yml

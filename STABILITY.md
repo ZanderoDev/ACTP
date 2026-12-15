@@ -98,3 +98,27 @@ The matched benchmark uses one MCP stdio server and one upstream request per sam
 Server aggregation was fastest. Fusion did not improve median latency in this run. The isolated filter allocation benchmark in results/filter_memory.json measured 444,808 vs 520 peak traced bytes on 50,000 matching integers. It excludes input allocation, broker storage and transport.
 
 The Z3 script proves eight obligations in a mathematical model of filter/count induction, row accounting and label combination. It assumes the same predicate decisions, represents reader membership pointwise and omits provenance. The regression suite exercises 100 seeded queries and 225 label pairs. Neither the proof nor the ten shared vectors establish full implementation equivalence or end-to-end security.
+
+## Reproducing the beta checks
+
+Push a beta commit with `[qualify]` in its message to run the stability workflow three times in sequence. Each run includes a 10-second connection check. Run the full load test separately on Linux with the clean wheel environment active. Install the independent client and upstream in a separate environment.
+
+```sh
+python -I verification/soak.py --seconds 3600
+python -m venv .venv-sdk
+.venv-sdk/bin/python -m pip install mcp==1.30.0
+.venv-sdk/bin/python -m pip check
+.venv-sdk/bin/python -I verification/sdk_matrix.py --actp "$VIRTUAL_ENV/bin/actp"
+```
+
+The load test sends bursts of 20 new HTTP connections per second using 20 sessions for one principal. It checks response values, session IDs, file descriptors and spill files. It exercises local plans only. The POSIX wheel test also kills the gateway after upstream receipt and before a reply. Reconcile the resulting unknown outcome against the receipt before any retry.
+
+### Live pilot, 2026-12-16 (Jakarta)
+
+The first pilot stopped on a rejected extraction. After updating the benchmark instructions and scoring, Kagiro gpt-6.2-astra solved 8/8 synthetic plans on the first attempt and 6/6 extraction cases. [Paired results](results/paired_extraction_astra.json) use six fixed documents and alternating arm order. Full documents and tiered extraction each scored 6/6. Provider totals were 11,650 vs 765 tokens (11,566 vs 700 input). One tiered case ran locally. Summed API times were 36,585 vs 38,893 ms. This small sample cannot establish general accuracy, production latency or savings against other protocols.
+
+For a paid rerun set ACTP_LLM_URL to the complete HTTPS chat completions endpoint, ACTP_LLM_MODEL to the model name and ACTP_LLM_API_KEY through a private environment. Run `python benchmarks/paired_extraction.py`. Never include credentials in result files or CI logs.
+
+### Change and rollback
+
+This candidate increases the TCP listen backlog to 64 after resets under synchronized connections. The OS may cap this queue. No state migration or runtime dependency change is required. On the same Linux runner, the SDK local-plan median of three p95 values changed from 0.875 to 0.625 ms over stdio and 48.024 to 48.044 ms over HTTP versus 03f315a. Keep the previous wheel and a protected offline copy of the stopped gateway home. Drain traffic and reconcile outstanding writes before reverting the wheel. Preserve the current journal and revocations. Never restore stale approvals as a retry mechanism.

@@ -853,6 +853,7 @@ class _UnixThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServ
 
 
 class _TCPThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    request_queue_size = 64  # Allow concurrent local clients to connect in bursts.
     daemon_threads = True
     allow_reuse_address = True
 
