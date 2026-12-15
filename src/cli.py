@@ -26,6 +26,8 @@ from .gateway import (
     serve_stdio_mcp,
     sync_skills,
 )
+from .gateway.crypto import reject_symlinks
+from .gateway.auth import LOOPBACK_HOSTS
 from .gateway.installers import SUPPORTED_CLIENTS, _write_config
 
 _RESET = "\033[0m"
@@ -404,7 +406,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             if args.stdio:
                 return serve_stdio_mcp(engine, principal_id=args.principal, mode=args.mode)
-            host = args.host or engine.policy.host
+            host = (args.host or engine.policy.host).lower()
+            if not args.uds and host not in LOOPBACK_HOSTS:
+                raise ValueError("serve requires localhost, 127.0.0.1 or ::1")
+            if host == "[::1]":
+                host = "::1"
             port = args.port if args.port is not None else engine.policy.port
             gw = ACTPHTTPGateway(engine, host=host, port=port, uds_path=os.path.expanduser(args.uds) if args.uds else None)
             bound_addr, bound_port = gw.start()
@@ -476,6 +482,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             text = generate_actp_md(args.gateway_url)
             if args.output:
                 target = Path(args.output).expanduser()
+                reject_symlinks(target)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _write_config(target, text)
                 _print_json({"ok": True, "path": args.output}, no_color=no_color)

@@ -27,7 +27,7 @@ from .actp_core import (
 )
 
 
-from .schema import check_static_guards
+from .schema import _enum_equal, check_static_guards
 
 _HOMOGLYPH_MAP = str.maketrans({
     "ε": "e", "ο": "o", "Ε": "E", "Ο": "O",
@@ -264,7 +264,7 @@ def _validate_q_value(fld: str, dom: Any, val: Any) -> Any:
     """Strictly validate an extracted Q-LLM value against its finite-domain schema."""
     if isinstance(dom, list):
         for opt in dom:
-            if val == opt and (type(val) is bool) == (type(opt) is bool):
+            if _enum_equal(val, opt):
                 return opt
         raise ACTPError("Q_EXTRACT_VIOLATION", f"Field '{fld}' outside allowed enum domain {dom}.")
     if dom == "bool":
@@ -298,7 +298,15 @@ def tiered_q_extract(
 
     parsed_json = None
     try:
-        parsed_json = json.loads(raw_text)
+        def unique_fields(pairs):
+            obj = {}
+            for key, value in pairs:
+                if key in obj:
+                    duplicate_fields.add(key)
+                obj[key] = value
+            return obj
+        duplicate_fields = set()
+        parsed_json = json.loads(raw_text, object_pairs_hook=unique_fields)
     except Exception:
         parsed_json = None
 
@@ -317,27 +325,31 @@ def tiered_q_extract(
     for fld, dom in schema.items():
         val = None
         choices = [opt for opt in dom if mentioned(opt, raw_text)] if isinstance(dom, list) else []
+        assignments = re.findall(
+            rf"""(?i)(?<![\w.-])["']?{re.escape(fld)}["']?\s*[:=]\s*["']?([^'"\s,;}}\]]*)""", raw_text)
+        if fld in duplicate_fields or (dom in ("int", "bool") and len({x.lower() for x in assignments}) > 1):
+            ambiguous_fields.append(fld)
+            continue
         if isinstance(parsed_json, dict) and fld in parsed_json:
             cand = parsed_json[fld]
-            if isinstance(dom, list) and any(cand == opt and (type(cand) is bool) == (type(opt) is bool) for opt in dom):
+            if isinstance(dom, list) and any(_enum_equal(cand, opt) for opt in dom):
                 if len(choices) <= 1:
-                    val = cand
+                    val = _validate_q_value(fld, dom, cand)
             elif dom == "bool" and isinstance(cand, bool):
                 val = cand
             elif dom == "int" and isinstance(cand, int) and not isinstance(cand, bool) and 0 <= cand <= 4095:
                 val = cand
         if val is None:
-            matches = re.findall(rf"(?i)\b{re.escape(fld)}\s*[:=]\s*['\"]?([A-Za-z0-9_\-]+)['\"]?", raw_text)
             if isinstance(dom, list):
                 if len(choices) == 1 and re.search(
                         rf"""(?i)\b{re.escape(fld)}\s*[:=]\s*['"]?{re.escape(str(choices[0]))}(?![\w-])""", raw_text):
                     val = choices[0]
             else:
                 valid_vals: Set[Any] = set()
-                for tok in matches:
+                for tok in assignments:
                     if dom == "bool" and tok.lower() in ("true", "false"):
                         valid_vals.add(tok.lower() == "true")
-                    elif dom == "int" and tok.isdigit() and len(tok.lstrip("0")) <= 4:
+                    elif dom == "int" and tok.isascii() and tok.isdigit() and len(tok.lstrip("0")) <= 4:
                         iv = int(tok.lstrip("0") or "0")
                         if iv <= 4095:
                             valid_vals.add(iv)
@@ -465,20 +477,19 @@ def autogate_infer_policy(
     in_schema = raw_mcp_tool.get("inputSchema")
     schema_chunks: List[str] = []
     def _collect_schema_text(node: Any, depth: int = 0) -> None:
-        if not isinstance(node, dict) or depth > 6:
+        if not isinstance(node, dict) or depth > 8:
             return
+        for key in ("title", "description"):
+            if isinstance(node.get(key), str):
+                schema_chunks.append(node[key])
         if isinstance(node.get("enum"), list):
             schema_chunks.extend(str(v) for v in node["enum"])
-        raw_p = node.get("properties")
-        if isinstance(raw_p, dict):
-            for pk, pv in raw_p.items():
-                schema_chunks.append(str(pk))
-                if isinstance(pv, dict):
-                    if isinstance(pv.get("description"), str):
-                        schema_chunks.append(pv["description"])
-                    _collect_schema_text(pv, depth + 1)
-        if isinstance(node.get("items"), dict):
-            _collect_schema_text(node["items"], depth + 1)
+        if isinstance(node.get("properties"), dict):
+            for name, child in node["properties"].items():
+                schema_chunks.append(str(name))
+                _collect_schema_text(child, depth + 1)
+        for key in ("items", "additionalProperties"):
+            _collect_schema_text(node.get(key), depth + 1)
     if isinstance(in_schema, dict):
         _collect_schema_text(in_schema)
     all_toks = set(_words(f"{name} {desc} " + " ".join(schema_chunks)))

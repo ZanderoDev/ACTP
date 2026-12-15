@@ -90,6 +90,11 @@ AutoGate memperkirakan risiko dari metadata. Tinjau izin setiap alat sebelum men
 
 ### Perilaku gateway pada kode di branch ini
 
+- Hentikan gateway lama sebelum memperbarui registry bersama. Saat pertama dibuka, registry menolak permintaan pending dan approved tanpa informasi mode. Tinjau dan ajukan ulang. Approval native dan compat terpisah. TTL approval maksimal 365 hari.
+- Percobaan ulang native mereservasi approval sebelum langkah pertama. Reservasi yang tertahan selama 120 detik sebelum klaim eksekusi menjadi `UNKNOWN` saat pemeriksaan approval berikutnya. Periksa dampak penulisan sebelumnya sebelum mencoba lagi.
+- Pembaruan registry mempertahankan taint sesi, register, dan jurnal penulisan di memori. Hasil tulis dari cache mengikuti batasan lama sekaligus batasan keluaran terbaru. Tinjau perubahan upstream sebelum `actp sync`. Periksa alias dan kebijakan untuk nama yang diawali `__` atau `--`.
+- Server HTTP CLI hanya menerima `localhost`, `127.0.0.1`, dan `::1`. Di POSIX, simpan socket Unix dalam direktori milik sendiri dengan mode `0700`. Hindari symlink pada jalur data gateway dan SkillForge. Adaptor HTTP mengabaikan proxy dari variabel lingkungan.
+
 - Namespace harus berawalan huruf ASCII dan berisi maksimal 48 huruf ASCII, angka atau garis bawah. Kata kunci Python dan `actp` dicadangkan. Untuk migrasi, hentikan gateway, jalankan `actp unbind NAMA_LAMA`, perbarui aturan namespace dan tool di `policies.toml`, lalu bind ulang dengan nama yang valid. Nama tool upstream bertitik atau bertanda hubung tetap didukung melalui alias.
 - Mode native menerapkan batas pembaca dan tujuan pengiriman hasil inferensi AutoGate. Jika AutoGate dinonaktifkan, gateway memakai pembaca publik dan tujuan default dari kebijakan. Integritas keluaran mengikuti kebijakan aktif. Compat hanya memeriksa setiap panggilan secara terpisah.
 - Handle CAS gateway terikat pada revisi kebijakan. Buat ulang handle dari sebelum pembaruan ini atau dari kebijakan berbeda. Handle persisten tetap berlaku setelah restart dengan kebijakan yang sama. `actp doctor` memeriksa izin dan integritas SQLite untuk `cas.db` persisten.

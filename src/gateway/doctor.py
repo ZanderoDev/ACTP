@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .auth import LOOPBACK_HOSTS, TokenManager
-from .crypto import DEFAULT_HOME_DIR, KeyRing
+from .crypto import DEFAULT_HOME_DIR, KeyRing, reject_symlinks
 from .policies import load_policies
 from .registry import GatewayRegistry
 
@@ -46,6 +46,12 @@ def _readonly_database(path: Path):
 
 def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> Dict[str, Any]:
     base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
+    try:
+        for name in ("master.key", "tokens.json", "registry.db", "policies.toml", "cas.db"):
+            reject_symlinks(base / name)
+    except (ValueError, OSError) as exc:
+        return {"ok": False, "home_dir": str(base), "checks": [
+            {"check": "home_dir_permissions", "ok": False, "detail": str(exc)}]}
     checks: List[Dict[str, Any]] = []
 
     # 1. Directory & key permissions

@@ -52,7 +52,7 @@ from .linear_regex import (
 )
 from .schema import (
     ToolSpec, ValueGuard, VALID_VALUE_GUARD_OPS, _normalize_input_schema, _normalize_prop_schema,
-    _eval_value_guard_predicate, _reject_float_value, _strict_json_equal,
+    _enum_equal, _eval_value_guard_predicate, _reject_float_value, _strict_json_equal,
     validate_arg_against_schema, validate_object_against_schema,
 )
 
@@ -551,6 +551,10 @@ class ACTPBroker:
             )
         return token
 
+    def discard_approval(self, token: str) -> None:
+        with self._approval_lock:
+            self._approvals.pop(token, None)
+
     def _has_valid_approval_for_tool(
         self, token: Optional[str], tool_name: str, static_args: Optional[Dict[str, Any]] = None
     ) -> bool:
@@ -764,7 +768,7 @@ class ACTPBroker:
         for k, dom in schema.items():
             v = extracted[k]
             if isinstance(dom, list):
-                if not any(v == opt and (type(v) is bool) == (type(opt) is bool) for opt in dom):
+                if not any(_enum_equal(v, opt) for opt in dom):
                     raise ACTPError("Q_EXTRACT_VIOLATION", f"Out-of-domain enum value for '{k}'; allowed: {dom}.")
             elif dom == "bool":
                 if not isinstance(v, bool):
@@ -963,20 +967,19 @@ class ACTPBroker:
         if eff_timeout is None:
             return fn()
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        fut = pool.submit(fn)
         try:
+            fut = pool.submit(fn)
             res = fut.result(timeout=eff_timeout)
         except concurrent.futures.TimeoutError as exc:
-            fut.cancel()
-            pool.shutdown(wait=False, cancel_futures=True)
             if deadline is not None and time.perf_counter() >= deadline:
                 raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.") from exc
             raise ACTPError("HANDLER_TIMEOUT", f"Operation '{op_name}' timed out after {self.handler_timeout_sec}s.") from exc
         else:
-            pool.shutdown(wait=False)
             if deadline is not None and time.perf_counter() > deadline:
                 raise ACTPError("EXECUTION_TIMEOUT", f"Plan execution exceeded {self.plan_timeout_sec}s timeout.")
             return res
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _remember_write(self, key: str, entry: Optional[CASEntry], expiry: float) -> None:
         # None records a dispatched write whose result cannot safely be replayed.
@@ -1010,7 +1013,7 @@ class ACTPBroker:
         allow_raw_untrusted_return: bool = False,
         rollback_on_error: bool = False,
         idempotency_scope: Optional[str] = None,
-        *, _gateway_approval_id: Optional[str] = None, _request_approval=None,
+        *, _gateway_approval_id: Optional[str] = None, _request_approval=None, _reservation=None,
     ) -> Dict[str, Any]:
         with self._metrics_lock:
             self.metrics.plans_compiled += 1
@@ -1026,6 +1029,7 @@ class ACTPBroker:
 
         try:
             steps = self.compiler.compile(plan)
+            options.verify(steps)
             approved_call = self._preflight_verify(steps, approval_token, _request_approval)
             if _gateway_approval_id is not None:
                 for step in steps:
@@ -1035,7 +1039,6 @@ class ACTPBroker:
                             tool = self.tools.get(f"{call.func.value.id}.{call.func.attr}")
                             if tool and tool.risk_level == RiskLevel.HIGH_SINK:
                                 raise ACTPError("INVALID_APPROVAL", "Split separately approved calls into individual plans.")
-            options.verify(steps)
         except (TypeError, ValueError, OverflowError, RecursionError):
             return {"ok": False, "stage": "preflight", "code": "SCHEMA_VIOLATION",
                     "error": "Invalid plan arguments.", "side_effects": 0}
@@ -1392,11 +1395,11 @@ class ACTPBroker:
 
                     gateway_id = _gateway_approval_id if node is approved_call else None
                     if gateway_id is not None:
-                        spec = replace(spec, handler=partial(spec.handler, approval_id=gateway_id))
+                        spec = replace(spec, handler=partial(spec.handler, approval_id=gateway_id, reservation=_reservation))
 
                     # Phase D: Atomic per-key idempotency lock + Saga registration BEFORE CAS put()!
                     scope_tag = idempotency_scope or "default"
-                    context = [self.session_id, scope_tag, tool_name, sorted(input_cids_kv),
+                    context = [self.session_id, scope_tag, tool_name, spec.execution_source, sorted(input_cids_kv),
                                sorted(rt_pc.readers), int(rt_pc.integrity),
                                sorted((k, sorted(v.readers), int(v.integrity)) for k, v in arg_labels_map.items())]
                     idem_key = hashlib.sha256(json.dumps(context).encode()).hexdigest()[:32]
@@ -1427,7 +1430,7 @@ class ACTPBroker:
                                 try:
                                     cached_val = self.heap.read_value(cached_entry.handle)
                                     eff_cached_lb = CapabilityLabel.combine(
-                                        [cached_entry.label, rt_pc] + list(arg_labels_map.values()),
+                                        [cached_entry.label, tool_out_base, rt_pc] + list(arg_labels_map.values()),
                                         tool_name,
                                     )
                                 except ACTPError as exc:

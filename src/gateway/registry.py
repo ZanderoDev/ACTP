@@ -143,6 +143,15 @@ class GatewayRegistry:
         """Reconcile abandoned claims without interrupting another live gateway."""
         self._conn.execute("BEGIN IMMEDIATE")
         try:
+            approval_columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(approvals)")}
+            if "mode" not in approval_columns:
+                self._conn.execute("ALTER TABLE approvals ADD COLUMN mode TEXT NOT NULL DEFAULT 'legacy'")
+                # Old rows have no trustworthy endpoint binding.
+                self._conn.execute("UPDATE approvals SET status='REJECTED' WHERE status IN ('PENDING','APPROVED')")
+            if "reservation" not in approval_columns:
+                self._conn.execute("ALTER TABLE approvals ADD COLUMN reservation TEXT")
+            if "reserved_at" not in approval_columns:
+                self._conn.execute("ALTER TABLE approvals ADD COLUMN reserved_at REAL")
             tool_columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(tools)")}
             if "autogate_ifc_json" not in tool_columns:
                 self._conn.execute("ALTER TABLE tools ADD COLUMN autogate_ifc_json TEXT")
@@ -381,7 +390,7 @@ class GatewayRegistry:
                 self._revoke_source(source_id)
                 rev = self._bump_revision_locked("unbind", {"namespace": name, "source_id": source_id})
                 self._conn.execute(
-                    "UPDATE tools SET deleted=1, updated_rev=? WHERE source_id=?",
+                    "UPDATE tools SET deleted=1, updated_rev=? WHERE source_id=? AND deleted=0",
                     (rev, source_id),
                 )
                 self._conn.execute(
@@ -438,7 +447,9 @@ class GatewayRegistry:
         with self._lock:
             clauses = []
             params: List[Any] = []
-            if namespace:
+            if namespace is not None:
+                if not isinstance(namespace, str) or not namespace.strip():
+                    raise ValueError("Expected a non-empty namespace")
                 clauses.append("namespace = ?")
                 params.append(namespace)
             if not include_deleted:
@@ -483,7 +494,9 @@ class GatewayRegistry:
                 raise ValueError("Invalid pagination")
             clauses = ["updated_rev > ?"]
             params: List[Any] = [int(since_rev)]
-            if namespace:
+            if namespace is not None:
+                if not isinstance(namespace, str) or not namespace.strip():
+                    raise ValueError("Expected a non-empty namespace")
                 clauses.append("namespace = ?")
                 params.append(namespace)
             where = " AND ".join(clauses)
@@ -525,6 +538,13 @@ class GatewayRegistry:
     # --- Approval Queue & Durable Execution Journal ---
 
     def _expire_stale_locked(self, now: float) -> None:
+        # A gateway plan has a 60s deadline. A stranded reservation may have
+        # performed earlier writes. Never silently authorize a second attempt.
+        self._conn.execute(
+            "UPDATE approvals SET status='UNKNOWN', error_text=? WHERE status='APPROVED' "
+            "AND reservation IS NOT NULL AND reserved_at<=?",
+            ("Interrupted plan. Reconcile earlier writes before retrying.", now - 120),
+        )
         self._conn.execute(
             "UPDATE approvals SET status='EXPIRED' WHERE status IN ('PENDING', 'APPROVED') AND expires_at <= ?",
             (now,),
@@ -541,23 +561,26 @@ class GatewayRegistry:
         schema_fingerprint: str,
         policy_revision: str,
         ttl_sec: float = 300.0,
+        mode: str = "standalone",
     ) -> str:
-        if isinstance(ttl_sec, bool) or not isinstance(ttl_sec, (int, float)) or not math.isfinite(ttl_sec) or ttl_sec <= 0:
+        if mode not in ("native", "compat", "standalone"):
+            raise ValueError("Invalid approval mode")
+        if isinstance(ttl_sec, bool) or not isinstance(ttl_sec, (int, float)) or not 0 < ttl_sec <= 31536000:
             raise ValueError(f"Invalid approval ttl_sec: {ttl_sec}")
-        now = time.time()
         args_hash = hash_canonical(canonical_args)
         args_json = canonical_json(canonical_args)
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 self._expire_stale_locked(now)
                 # Reuse an identical pending or approved request without consuming it.
                 existing = self._conn.execute(
                     """SELECT approval_id FROM approvals
-                       WHERE principal_id=? AND session_id=? AND source_id=? AND tool_name=?
+                       WHERE mode=? AND principal_id=? AND session_id=? AND source_id=? AND tool_name=?
                          AND canonical_args_hash=? AND schema_fingerprint=? AND policy_revision=?
                          AND status IN ('PENDING','APPROVED') AND expires_at > ?""",
-                    (principal_id, session_id, source_id, tool_name, args_hash, schema_fingerprint, policy_revision, now),
+                    (mode, principal_id, session_id, source_id, tool_name, args_hash, schema_fingerprint, policy_revision, now),
                 ).fetchone()
                 if existing:
                     self._conn.execute("COMMIT")
@@ -568,8 +591,8 @@ class GatewayRegistry:
                     """INSERT INTO approvals(
                         approval_id, principal_id, session_id, source_id, tool_name,
                         canonical_args_hash, canonical_args_json, schema_fingerprint,
-                        policy_revision, status, created_at, expires_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)""",
+                        policy_revision, status, created_at, expires_at, mode
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)""",
                     (
                         approval_id,
                         principal_id,
@@ -581,7 +604,7 @@ class GatewayRegistry:
                         schema_fingerprint,
                         policy_revision,
                         now,
-                        now + float(ttl_sec),
+                        now + float(ttl_sec), mode,
                     ),
                 )
                 self._conn.execute("COMMIT")
@@ -591,10 +614,10 @@ class GatewayRegistry:
                 raise
 
     def list_approvals(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
-        now = time.time()
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 self._expire_stale_locked(now)
                 self._conn.execute("COMMIT")
             except Exception:
@@ -612,35 +635,54 @@ class GatewayRegistry:
             out = []
             for r in rows:
                 d = dict(r)
+                d.pop("reservation", None)
                 d["canonical_args"] = json.loads(d["canonical_args_json"])
                 out.append(d)
             return out
 
+    def reserve_native(self, approval_id: str) -> Optional[str]:
+        """Reserve across processes without holding a DB transaction during a plan."""
+        nonce = secrets.token_hex(16)
+        with self._lock:
+            now = time.time()
+            changed = self._conn.execute(
+                "UPDATE approvals SET reservation=?, reserved_at=? WHERE approval_id=? AND mode='native' "
+                "AND reservation IS NULL AND status='APPROVED' AND expires_at>?",
+                (nonce, now, approval_id, now))
+            return nonce if changed.rowcount else None
+
+    def release_native(self, approval_id, nonce):
+        with self._lock:
+            self._conn.execute("UPDATE approvals SET reservation=NULL, reserved_at=NULL WHERE approval_id=? AND reservation=?",
+                               (approval_id, nonce))
+
     def get_approval(self, approval_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
+            self._expire_stale_locked(time.time())
             row = self._conn.execute(
                 "SELECT * FROM approvals WHERE approval_id = ?", (approval_id,)
             ).fetchone()
             if not row:
                 return None
             d = dict(row)
+            d.pop("reservation", None)
             d["canonical_args"] = json.loads(d["canonical_args_json"])
             return d
 
     def approve(self, approval_id: str, decided_by: str = "local_user") -> Tuple[bool, str]:
-        now = time.time()
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 self._expire_stale_locked(now)
                 row = self._conn.execute(
                     "SELECT status FROM approvals WHERE approval_id = ?", (approval_id,)
                 ).fetchone()
                 if not row:
-                    self._conn.execute("ROLLBACK")
+                    self._conn.execute("COMMIT")
                     return False, f"Approval {approval_id} not found."
                 if row["status"] != "PENDING":
-                    self._conn.execute("ROLLBACK")
+                    self._conn.execute("COMMIT")
                     return False, f"Approval {approval_id} is in state {row['status']}, cannot approve."
                 self._conn.execute(
                     "UPDATE approvals SET status='APPROVED', decided_at=?, decided_by=? WHERE approval_id=?",
@@ -653,19 +695,19 @@ class GatewayRegistry:
                 raise
 
     def reject(self, approval_id: str, decided_by: str = "local_user") -> Tuple[bool, str]:
-        now = time.time()
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 self._expire_stale_locked(now)
                 row = self._conn.execute(
                     "SELECT status FROM approvals WHERE approval_id = ?", (approval_id,)
                 ).fetchone()
                 if not row:
-                    self._conn.execute("ROLLBACK")
+                    self._conn.execute("COMMIT")
                     return False, f"Approval {approval_id} not found."
                 if row["status"] != "PENDING":
-                    self._conn.execute("ROLLBACK")
+                    self._conn.execute("COMMIT")
                     return False, f"Approval {approval_id} is in state {row['status']}, cannot reject."
                 self._conn.execute(
                     "UPDATE approvals SET status='REJECTED', decided_at=?, decided_by=? WHERE approval_id=?",
@@ -688,60 +730,39 @@ class GatewayRegistry:
         schema_fingerprint: str,
         policy_revision: str,
         approval_id: Optional[str] = None,
+        mode: str = "standalone",
+        reservation: Optional[str] = None,
     ) -> Optional[Tuple[str, str]]:
         """Atomically transition matching APPROVED record to EXECUTING + create journal entry.
 
         Returns `(approval_id, journal_id)` if claimed, else `None`.
         """
-        now = time.time()
         args_hash = hash_canonical(canonical_args)
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 self._expire_stale_locked(now)
-                if approval_id:
-                    row = self._conn.execute(
-                        """SELECT approval_id FROM approvals
-                           WHERE approval_id=? AND principal_id=? AND session_id=? AND source_id=?
-                             AND tool_name=? AND canonical_args_hash=? AND schema_fingerprint=?
-                             AND policy_revision=? AND status='APPROVED' AND expires_at > ?""",
-                        (
-                            approval_id,
-                            principal_id,
-                            session_id,
-                            source_id,
-                            tool_name,
-                            args_hash,
-                            schema_fingerprint,
-                            policy_revision,
-                            now,
-                        ),
-                    ).fetchone()
-                else:
-                    row = self._conn.execute(
-                        """SELECT approval_id FROM approvals
-                           WHERE principal_id=? AND session_id=? AND source_id=?
-                             AND tool_name=? AND canonical_args_hash=? AND schema_fingerprint=?
-                             AND policy_revision=? AND status='APPROVED' AND expires_at > ?
-                           ORDER BY decided_at ASC LIMIT 1""",
-                        (
-                            principal_id,
-                            session_id,
-                            source_id,
-                            tool_name,
-                            args_hash,
-                            schema_fingerprint,
-                            policy_revision,
-                            now,
-                        ),
-                    ).fetchone()
+                if mode == "native" and (not approval_id or not reservation):
+                    self._conn.execute("COMMIT")
+                    return None
+                row = self._conn.execute(
+                    """SELECT approval_id FROM approvals
+                       WHERE mode=? AND reservation IS ? AND (? IS NULL OR approval_id=?)
+                         AND principal_id=? AND session_id=? AND source_id=? AND tool_name=?
+                         AND canonical_args_hash=? AND schema_fingerprint=? AND policy_revision=?
+                         AND status='APPROVED' AND expires_at > ?
+                       ORDER BY decided_at ASC LIMIT 1""",
+                    (mode, reservation, approval_id, approval_id, principal_id, session_id,
+                     source_id, tool_name, args_hash, schema_fingerprint, policy_revision, now),
+                ).fetchone()
                 if not row:
-                    self._conn.execute("ROLLBACK")
+                    self._conn.execute("COMMIT")
                     return None
                 aid = str(row["approval_id"])
                 jid = f"jrn_{secrets.token_hex(6)}"
                 self._conn.execute(
-                    "UPDATE approvals SET status='EXECUTING' WHERE approval_id=? AND status='APPROVED'",
+                    "UPDATE approvals SET status='EXECUTING', reservation=NULL, reserved_at=NULL WHERE approval_id=? AND status='APPROVED'",
                     (aid,),
                 )
                 self._conn.execute(

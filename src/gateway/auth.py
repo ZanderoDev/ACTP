@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import re
+import math
 import secrets
 import stat
 import threading
@@ -331,6 +332,18 @@ def redact_sensitive(obj: Any) -> Any:
 def _token_records(data):
     if not isinstance(data, dict) or not isinstance(data.get("tokens"), dict):
         raise ValueError("Invalid token store")
-    if not all(isinstance(record, dict) for record in data["tokens"].values()):
-        raise ValueError("Invalid token record")
+    for key, record in data["tokens"].items():
+        if not isinstance(record, dict):
+            raise ValueError("Invalid token record")
+        scopes = record.get("scopes")
+        created = record.get("created_at")
+        if (record.get("token_id") != key
+                or not all(isinstance(record.get(k), str) and record[k].strip()
+                           for k in ("token_id", "harness_name", "principal_id", "token_hash"))
+                or not re.fullmatch("[0-9a-f]{64}", record["token_hash"])
+                or not isinstance(scopes, list)
+                or any(scope not in ("mcp:native", "mcp:compat") for scope in scopes)
+                or not isinstance(record.get("revoked"), bool)
+                or type(created) not in (int, float) or not 0 <= created < math.inf):
+            raise ValueError("Invalid token record")
     return dict(data["tokens"])

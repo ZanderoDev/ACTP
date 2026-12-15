@@ -85,6 +85,10 @@ class PolicyConfig:
             return str(ns_cfg["risk_level"])
         return inferred_risk
 
+    def registry_risk(self, tool: Dict[str, Any]) -> str:
+        base = (tool.get("inferred_risk") or "HIGH_SINK") if self.use_autogate else self.mcp_default_risk
+        return self.effective_tool_risk(tool["tool_name"], base)
+
     def effective_value_guards(self, tool_name: str) -> List[Dict[str, Any]]:
         t_cfg = self.tools.get(tool_name, {})
         raw = t_cfg.get("value_guards", [])
@@ -137,6 +141,8 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
     for key in ("port", "cas_ttl_sec", "approval_ttl_sec"):
         if key in gw and (type(gw[key]) is not int or gw[key] <= 0):
             raise ValueError(f"gateway.{key} must be a positive integer")
+    if gw.get("approval_ttl_sec", 300) > 31536000:
+        raise ValueError("approval_ttl_sec exceeds one year")
     if gw.get("port", 1400) > 65535:
         raise ValueError("gateway.port exceeds 65535")
     if not isinstance(df.get("use_autogate", True), bool):

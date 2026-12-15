@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .registry import GatewayRegistry
-from .policies import validate_namespace
+from .crypto import reject_symlinks
+from .policies import load_policies, validate_namespace
 from .installers import _write_config, validate_gateway_url
 
 
@@ -127,6 +128,10 @@ def sync_skills(
     auto_approve: bool = False,
 ) -> List[Dict[str, Any]]:
     """Generate/update `actp-<ns>/SKILL.md` files with unified diff and approval gate."""
+    reject_symlinks(output_dir)
+    if namespace is not None:
+        validate_namespace(namespace)
+    policy = load_policies(registry.home_dir, initialize=False)
     if output_dir.exists() and not output_dir.is_dir():
         raise ValueError("Skill output must be a directory")
     cur_rev = registry.current_revision()
@@ -142,6 +147,8 @@ def sync_skills(
         ns = str(src["name"])
         validate_namespace(ns)
         tools = registry.list_tools(namespace=ns, include_deleted=False)
+        for tool in tools:
+            tool["risk_level"] = policy.registry_risk(tool)
         content = generate_namespace_skill(ns, tools, cur_rev)
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
         skill_dir = output_dir / f"actp-{ns}"

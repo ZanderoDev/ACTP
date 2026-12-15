@@ -9,6 +9,7 @@ import json
 import os
 import socket
 import socketserver
+import stat
 import sys
 import threading
 import weakref
@@ -44,7 +45,7 @@ from .binding import (
     UpstreamBinder,
     UpstreamTransportUncertainError,
 )
-from .crypto import KeyRing
+from .crypto import KeyRing, reject_symlinks
 from .policies import PolicyConfig, load_policies
 from .registry import GatewayRegistry
 
@@ -122,6 +123,8 @@ def _extract_fields(data, schema):
     if isinstance(data, str):
         try:
             data = json.loads(data)
+        except RecursionError as exc:
+            raise ACTPError("Q_EXTRACT_VIOLATION", "Input exceeds JSON nesting limit.") from exc
         except ValueError:
             fields = {}
             for line in data.splitlines():
@@ -134,6 +137,8 @@ def _extract_fields(data, schema):
             data = fields
     if not isinstance(data, dict):
         raise ACTPError("Q_EXTRACT_VIOLATION", "Expected structured fields or an extraction callback.")
+    from ..schema import _validate_tree
+    _validate_tree(data)
     result = {}
     for name, domain in schema.items():
         if name not in data:
@@ -174,6 +179,7 @@ class ACTPGatewayEngine:
         self._extractor = q_llm_extractor or _extract_fields
         self._last_use = {}
         self._active = {}
+        self._session_taint = {}
         self._principal_limit = 32
         self._lock = threading.RLock()
         self._brokers: Dict[Tuple[str, str], Tuple[ACTPBroker, int]] = {}
@@ -204,6 +210,9 @@ class ACTPGatewayEngine:
             if updated.policy_revision != self.policy.policy_revision:
                 if self._active or any(b._writes_in_flight for b, _ in self._brokers.values()):
                     raise _PolicyBusy("Policy transition pending active requests")
+                for key, (broker, _) in self._brokers.items():
+                    if broker.control_plane_taint == IntegrityLevel.UNTRUSTED:
+                        self._session_taint[key] = self._last_use[key]
                 self._brokers.clear()
                 self._last_use.clear()
             self.policy = updated
@@ -236,15 +245,16 @@ class ACTPGatewayEngine:
 
     def _effective_risk(self, t: Dict[str, Any], policy=None) -> RiskLevel:
         policy = policy or self.policy
-        # Pre-migration rows lack the original annotations. Require approval until sync.
-        base = (t.get("inferred_risk") or "HIGH_SINK") if policy.use_autogate else policy.mcp_default_risk
-        return RiskLevel[policy.effective_tool_risk(t["tool_name"], base)]
+        return RiskLevel[policy.registry_risk(t)]
 
     def _get_or_build_broker(self, principal: PrincipalContext, session_id: str) -> ACTPBroker:
         cur_rev = self.registry.current_revision()
         key = (principal.principal_id, session_id)
         with self._lock:
             now = time.monotonic()
+            for old_key, last in list(self._session_taint.items()):
+                if now - last >= max(3600, self.policy.cas_ttl_sec):
+                    del self._session_taint[old_key]
             for old_key, last in list(self._last_use.items()):
                 if now - last >= max(3600, self.policy.cas_ttl_sec) and not self._active.get(old_key):
                     old = self._brokers.get(old_key)
@@ -252,7 +262,7 @@ class ACTPGatewayEngine:
                         del self._brokers[old_key]
                         del self._last_use[old_key]
             cached = self._brokers.get(key)
-            if cached is None and sum(k[0] == key[0] for k in self._brokers) >= self._principal_limit:
+            if cached is None and sum(k[0] == key[0] and k != key for k in self._brokers.keys() | self._session_taint.keys()) >= self._principal_limit:
                 raise ACTPError("SESSION_LIMIT", "Principal session capacity reached.")
             if cached is not None and cached[1] == cur_rev:
                 self._last_use[key] = now
@@ -260,7 +270,7 @@ class ACTPGatewayEngine:
 
             if cached and (self._active.get(key) or cached[0]._writes_in_flight):
                 raise ACTPError("REGISTRY_CHANGED", "Retry after outstanding calls complete.")
-            if cached is None and len(self._brokers) >= 256:
+            if cached is None and key not in self._session_taint and len(self._brokers) + len(self._session_taint) >= 256:
                 raise ACTPError("SESSION_LIMIT", "Gateway session capacity reached.")
             _, session_secret = self.keyring.derive_secret(
                 gateway_id=self.gateway_id,
@@ -324,13 +334,13 @@ class ACTPGatewayEngine:
                     _fp: str,
                     _risk: RiskLevel,
                 ) -> Callable[[Dict[str, Any]], Any]:
-                    def _handler(call_args: Dict[str, Any], *, approval_id=None, cached=False) -> Any:
+                    def _handler(call_args: Dict[str, Any], *, approval_id=None, reservation=None, cached=False) -> Any:
                         if policy_revision != self.policy.policy_revision:
                             raise ACTPError("POLICY_CHANGED", "Policy changed. Submit a new plan.")
                         if _risk == RiskLevel.HIGH_SINK:
                             # Durable journal + atomic approval consumption
                             claimed = None if approval_id is None else self.registry.claim_approved_for_execution(
-                                approval_id=approval_id,
+                                approval_id=approval_id, mode="native", reservation=reservation,
                                 principal_id=principal.principal_id,
                                 session_id=session_id,
                                 source_id=_sid,
@@ -343,6 +353,7 @@ class ACTPGatewayEngine:
                                 raise ACTPError("INVALID_APPROVAL", "Approval no longer valid.")
                             if not claimed:
                                 apr_id = self.registry.create_approval(
+                                    mode="native",
                                     principal_id=principal.principal_id,
                                     session_id=session_id,
                                     source_id=_sid,
@@ -392,11 +403,19 @@ class ACTPGatewayEngine:
                     handler=_make_handler(source, raw_name, tname, sid, schema_fp, risk_enum),
                     egress_principal=egress,
                     untrusted_metadata=bool(t["untrusted_metadata"]),
-                    schema_hash=schema_fp,
+                    schema_hash=schema_fp, execution_source=sid,
                     value_guards=[ValueGuard(**g) for g in self.policy.effective_value_guards(tname)],
                 )
                 broker.register_tool(spec, allow_overwrite=True)
 
+            if cached is not None:
+                # Publish a complete tool snapshot while retaining session IFC,
+                # register aliases, budgets, and the write journal.
+                cached[0].tools = broker.tools
+                broker.close()
+                broker = cached[0]
+            if self._session_taint.pop(key, None) is not None:
+                broker.control_plane_taint = IntegrityLevel.UNTRUSTED
             self._brokers[key] = (broker, cur_rev)
             self._last_use[key] = now
             return broker
@@ -433,7 +452,7 @@ class ACTPGatewayEngine:
 
             if (not isinstance(arguments.get("query", "*"), str)
                     or arguments.get("detail", "compact") not in ("compact", "full", "catalog")
-                    or (arguments.get("namespace") is not None and not isinstance(arguments["namespace"], str))):
+                    or (arguments.get("namespace") is not None and (not isinstance(arguments["namespace"], str) or not arguments["namespace"].strip()))):
                 raise ACTPError("INVALID_PARAMS", "Invalid discovery parameters.")
             if "since_rev" in arguments and arguments["since_rev"] is not None:
                 delta = self.registry.get_changes_since(
@@ -477,7 +496,7 @@ class ACTPGatewayEngine:
                 aid = arguments["approval_id"]
                 apr = self.registry.get_approval(aid) if isinstance(aid, str) else None
                 current = self.registry.get_tool(apr["tool_name"]) if apr else None
-                if (apr and current and current["source_id"] == apr["source_id"]
+                if (apr and apr["mode"] == "native" and current and current["source_id"] == apr["source_id"]
                         and current["schema_fingerprint"] == apr["schema_fingerprint"]
                         and apr["status"] == "APPROVED" and apr["expires_at"] > time.time()
                         and apr["principal_id"] == principal.principal_id and apr["session_id"] == session_id
@@ -485,16 +504,27 @@ class ACTPGatewayEngine:
                         and apr["tool_name"] in broker.tools
                         and apr["schema_fingerprint"] == broker.tools[apr["tool_name"]].schema_hash
                         and broker.tools[apr["tool_name"]].risk_level == RiskLevel.HIGH_SINK):
-                    token = broker.issue_approval(apr["tool_name"], apr["canonical_args"])
-                    res = broker.run(plan, token, _gateway_approval_id=aid)
+                    reservation = self.registry.reserve_native(aid)
                 else:
+                    reservation = None
+                if not reservation:
                     res = {"ok": False, "code": "INVALID_APPROVAL", "stage": "preflight", "side_effects": 0}
+                else:
+                    try:
+                        token = broker.issue_approval(apr["tool_name"], apr["canonical_args"])
+                        try:
+                            res = broker.run(plan, token, _gateway_approval_id=aid, _reservation=reservation)
+                        finally:
+                            broker.discard_approval(token)
+                    finally:
+                        self.registry.release_native(aid, reservation)
             else:
                 def request_approval(spec, args):
                     tool = self.registry.get_tool(spec.name)
                     if not tool or tool["schema_fingerprint"] != spec.schema_hash:
                         raise ACTPError("REGISTRY_CHANGED", "Retry discovery.")
                     pending = self.registry.create_approval(
+                        mode="native",
                         principal_id=principal.principal_id, session_id=session_id,
                         source_id=tool["source_id"], tool_name=spec.name, canonical_args=args,
                         schema_fingerprint=spec.schema_hash, policy_revision=self.policy.policy_revision,
@@ -565,7 +595,7 @@ class ACTPGatewayEngine:
 
         if risk == "HIGH_SINK":
             claimed = self.registry.claim_approved_for_execution(
-                principal_id=principal.principal_id,
+                mode="compat", principal_id=principal.principal_id,
                 session_id=session_id,
                 source_id=source_id,
                 tool_name=tool_name,
@@ -575,7 +605,7 @@ class ACTPGatewayEngine:
             )
             if not claimed:
                 apr_id = self.registry.create_approval(
-                    principal_id=principal.principal_id,
+                    mode="compat", principal_id=principal.principal_id,
                     session_id=session_id,
                     source_id=source_id,
                     tool_name=tool_name,
@@ -664,6 +694,8 @@ class ACTPGatewayEngine:
         req_id = req.get("id")
         if (req_id is not None and type(req_id) not in (str, int, float)) or (type(req_id) is float and not math.isfinite(req_id)):
             return 400, _jsonrpc_err(None, -32600, "Invalid request id")
+        if "id" not in req:
+            return 202, None
         if "params" in req and not isinstance(req["params"], dict):
             return 400, _jsonrpc_err(req_id, -32602, "Expected object params")
         method = str(req["method"])
@@ -700,12 +732,6 @@ class ACTPGatewayEngine:
                 return 400, _jsonrpc_err(req_id, -32023, "HeaderMismatch: Mcp-Name does not match params.name.")
 
         proto_ver = str(meta_ver or header_protocol_version or MODERN_MCP_VERSION)
-
-        # Notifications (no id)
-        if "id" not in req:
-            if method in ("notifications/initialized", "notifications/cancelled"):
-                return 202, None
-            return 202, None
 
         if method == "ping":
             return 200, _jsonrpc_ok(req_id, {}, protocol_version=proto_ver)
@@ -868,6 +894,8 @@ class ACTPHTTPGateway:
                     self.close_connection = True
                 if body is None:
                     self.send_response(status)
+                    if self.close_connection:
+                        self.send_header("Connection", "close")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
@@ -875,6 +903,8 @@ class ACTPHTTPGateway:
                 if as_sse:
                     sse_bytes = b"event: message\ndata: " + raw + b"\n\n"
                     self.send_response(status)
+                    if self.close_connection:
+                        self.send_header("Connection", "close")
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache")
                     self.send_header("Content-Length", str(len(sse_bytes)))
@@ -882,6 +912,8 @@ class ACTPHTTPGateway:
                     self.wfile.write(sse_bytes)
                 else:
                     self.send_response(status)
+                    if self.close_connection:
+                        self.send_header("Connection", "close")
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Content-Length", str(len(raw)))
@@ -908,6 +940,9 @@ class ACTPHTTPGateway:
                     self.close_connection = True
                     self._send_json(400, _jsonrpc_err(None, -32600, "Ambiguous headers"))
                     return False
+                if self.command in ("GET", "DELETE") and self.headers.get("Content-Length", "0") != "0":
+                    self._send_json(400, _jsonrpc_err(None, -32600, "Unexpected request body"))
+                    return False
                 if not gateway.uds_path:
                     if not validate_host_header(self.headers.get("Host"), gateway.allowed_hosts):
                         self._send_json(403, _jsonrpc_err(None, -32000, "Forbidden: invalid Host header."))
@@ -932,6 +967,7 @@ class ACTPHTTPGateway:
                     return
                 if self.path in ("/mcp", "/mcp/compat"):
                     # MCP 2026-07-28 removes standalone GET SSE stream -> 405 Method Not Allowed
+                    self.close_connection = True
                     self.send_response(405)
                     self.send_header("Allow", "POST")
                     self.send_header("Content-Length", "0")
@@ -940,7 +976,9 @@ class ACTPHTTPGateway:
                 self._send_json(404, {"error": "Not found"})
 
             def do_DELETE(self) -> None:
+                self.close_connection = True
                 if self.path in ("/mcp", "/mcp/compat"):
+                    self.close_connection = True
                     self.send_response(405)
                     self.send_header("Allow", "POST")
                     self.send_header("Content-Length", "0")
@@ -1030,6 +1068,11 @@ class ACTPHTTPGateway:
             sock_path = Path(self.uds_path)
             if os.path.lexists(sock_path):
                 raise FileExistsError(f"UDS path already exists: {sock_path}")
+            reject_symlinks(sock_path.parent)
+            parent = sock_path.parent.lstat()
+            if os.name == "posix" and (not stat.S_ISDIR(parent.st_mode)
+                    or parent.st_uid != os.geteuid() or stat.S_IMODE(parent.st_mode) != 0o700):
+                raise PermissionError("UDS requires a private 0700 directory owned by the current user.")
             self._server = _UnixThreadingHTTPServer(str(sock_path), handler)
             self._uds_stat = sock_path.lstat()
             return str(sock_path), 0

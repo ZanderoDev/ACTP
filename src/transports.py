@@ -1,6 +1,7 @@
 """Vault and MCP transport adapters."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -15,6 +16,13 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional
 
 from .labels import ACTPError, IntegrityLevel, PUBLIC_READERS, RiskLevel
 from .schema import ToolSpec, _normalize_input_schema, _validate_tree
+
+
+def _discovery_pin(spec, raw):
+    # Keep the public schema hash stable. Discovery also pins security metadata.
+    material = [spec.schema_hash, raw.get("annotations"), spec.risk_level.name,
+                spec.output_integrity.name, sorted(spec.output_readers), spec.egress_principal]
+    return hashlib.sha256(json.dumps(material, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def _finite_float(value):
@@ -340,7 +348,10 @@ class MCPStdioAdapter:
             deadline = time.perf_counter() + self.rpc_timeout_sec
             while True:
                 raw_line = self._read_line_with_deadline(deadline, method)
-                line_s = raw_line.decode("utf-8", errors="replace").strip()
+                try:
+                    line_s = raw_line.decode("utf-8").strip()
+                except UnicodeDecodeError as exc:
+                    raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid UTF-8 stdio response.") from exc
                 if not line_s:
                     continue
                 resp = _rpc_json(line_s)
@@ -401,14 +412,15 @@ class MCPStdioAdapter:
                 risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
                 untrusted_metadata=True,
             )
-            if full_name in self._pinned and self._pinned[full_name] != spec.schema_hash:
+            pin = _discovery_pin(spec, t)
+            if full_name in self._pinned and self._pinned[full_name] != pin:
                 raise RuntimeError(
                     f"SECURITY_RUG_PULL_DETECTED: Schema mutated for '{full_name}' "
-                    f"({self._pinned[full_name]} -> {spec.schema_hash})"
+                    f"({self._pinned[full_name]} -> {pin})"
                 )
             if full_name in pending:
                 raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Duplicate tool")
-            pending[full_name] = spec.schema_hash
+            pending[full_name] = pin
             specs.append(spec)
         self._pinned.update(pending)
         self._discovery_locked = True
@@ -430,6 +442,8 @@ class MCPStdioAdapter:
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if fp is not None:
+            fp.close()
         raise ACTPError("SSRF_REDIRECT_BLOCKED", f"MCP HTTP adapter blocked redirect ({code}) to '{newurl}'.")
 
 
@@ -491,7 +505,7 @@ class MCPStatelessHTTPAdapter:
             method="POST",
         )
         try:
-            with urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec):
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec):
                 pass
         except urllib.error.HTTPError as exc:
             if exc.code not in (200, 202, 204):
@@ -549,7 +563,7 @@ class MCPStatelessHTTPAdapter:
         )
         deadline = time.monotonic() + self.rpc_timeout_sec
         try:
-            resp_ctx = urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec)
+            resp_ctx = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler()).open(req, timeout=self.rpc_timeout_sec)
         except urllib.error.HTTPError as exc:
             if method == "initialize" or exc.code not in (400, 404):
                 raise
@@ -613,11 +627,12 @@ class MCPStatelessHTTPAdapter:
                 risk_level=rk, egress_principal=eg, handler=self._make_caller(raw_name),
                 untrusted_metadata=True,
             )
-            if full_name in self._pinned and self._pinned[full_name] != spec.schema_hash:
+            pin = _discovery_pin(spec, t)
+            if full_name in self._pinned and self._pinned[full_name] != pin:
                 raise RuntimeError(f"SECURITY_RUG_PULL_DETECTED on stateless MCP tool '{full_name}'")
             if full_name in pending:
                 raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Duplicate tool")
-            pending[full_name] = spec.schema_hash
+            pending[full_name] = pin
             specs.append(spec)
         self._pinned.update(pending)
         self._discovery_locked = True

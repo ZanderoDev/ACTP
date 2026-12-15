@@ -48,11 +48,13 @@ UPSTREAM_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 def _local_name(raw: str) -> str:
     # Preserve ordinary identifiers. Reserve a suffix for escaped names so that
     # an upstream cannot impersonate an alias by publishing its literal spelling.
-    if raw.isidentifier() and not keyword.iskeyword(raw) and not re.search(r"__mcp_[a-f0-9]{20}$", raw):
+    if raw.isidentifier() and not raw.startswith("__") and not keyword.iskeyword(raw) and not re.search(r"__mcp_[a-f0-9]{20}$", raw):
         return raw
     stem = re.sub(r"[^a-zA-Z0-9_]", "_", raw)
     if stem[0].isdigit():
         stem = "_" + stem
+    if stem.startswith("__") or stem == "_":
+        stem = "t" + stem
     return stem[:38] + "__mcp_" + hashlib.sha256(raw.encode()).hexdigest()[:20]
 
 
@@ -272,6 +274,7 @@ class UpstreamBinder:
         self.registry = registry
         self.policy = policy
         self._session_lock = threading.RLock()
+        self._session_tools = {}
         self._sessions: Dict[str, Tuple[str, Dict[str, str]]] = {}
 
     def _discover_http(self, url: str, timeout_sec: float = 10.0) -> List[Dict[str, Any]]:
@@ -333,6 +336,7 @@ class UpstreamBinder:
         tools = collect_tool_pages(fetch)
         with self._session_lock:
             self._sessions[url] = (version, headers)
+            self._session_tools[url] = tools
         return tools
 
     def _discover_stdio(self, command: List[str], timeout_sec: float = 15.0) -> List[Dict[str, Any]]:
@@ -391,9 +395,12 @@ class UpstreamBinder:
             ok, rev = self.registry.remove_source(name)
             if ok and src:
                 self._sessions.pop(src.get("endpoint_url"), None)
+                self._session_tools.pop(src.get("endpoint_url"), None)
         return {"ok": ok, "namespace": name, "revision": rev}
 
     def sync(self, name: Optional[str] = None) -> List[Dict[str, Any]]:
+        if name is not None:
+            validate_namespace(name)
         sources = (
             [self.registry.get_source_by_name(name)]
             if name
@@ -463,6 +470,7 @@ class UpstreamBinder:
             url = str(source["endpoint_url"])
             with self._session_lock:
                 session = self._sessions.get(url)
+                snapshot = self._session_tools.get(url)
             if session is None:
                 try:
                     self._discover_http(url, timeout_sec)
@@ -470,9 +478,21 @@ class UpstreamBinder:
                     raise ACTPError("UPSTREAM_UNAVAILABLE", "MCP discovery failed before invocation.") from exc
                 with self._session_lock:
                     session = self._sessions.get(url)
+                    snapshot = self._session_tools.get(url)
                 if session is None:
                     raise ACTPError("UPSTREAM_UNAVAILABLE", "Session expired during discovery.")
             version, headers = session
+            if source.get("source_id"):
+                candidates = [item for item in snapshot or [] if isinstance(item, dict) and item.get("name") == raw_name]
+                pinned = self.registry.get_tool(f"{source['name']}.{_local_name(raw_name)}")
+                fresh = _classify_tools(source["name"], candidates, self.policy) if len(candidates) == 1 else []
+                if (not pinned or not fresh or pinned["source_id"] != source["source_id"]
+                        or pinned["raw_name"] != raw_name
+                        or any(pinned[field] != fresh[0][field] for field in
+                               ("schema_fingerprint", "inferred_risk", "summary"))
+                        or (pinned.get("autogate_ifc_json") and
+                            json.loads(pinned["autogate_ifc_json"]) != fresh[0]["autogate_ifc"])):
+                    raise ACTPError("SECURITY_RUG_PULL_DETECTED", "Upstream definition changed. Review before sync.")
             if version in LEGACY_MCP_VERSIONS:
                 call_payload["params"].pop("_meta")
         try:
@@ -489,6 +509,7 @@ class UpstreamBinder:
                 with self._session_lock:
                     if self._sessions.get(url, (None, None))[1] is headers:
                         self._sessions.pop(url, None)
+                        self._session_tools.pop(url, None)
                 raise UpstreamTransportUncertainError("Session expired during invocation.") from exc
             if exc.code not in {"UPSTREAM_PROTOCOL_ERROR", "UPSTREAM_HTTP_ERROR",
                                 "BUDGET_EXCEEDED", "OBJECT_TOO_LARGE"}:

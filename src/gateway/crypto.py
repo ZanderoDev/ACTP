@@ -15,6 +15,8 @@ import json
 import os
 import secrets
 import stat
+import threading
+import re
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -23,8 +25,15 @@ from typing import Dict, Optional, Tuple
 DEFAULT_HOME_DIR = Path.home() / ".actp"
 
 
+def reject_symlinks(path: Path) -> None:
+    path = path.absolute()
+    if any(part.is_symlink() for part in (path, *path.parents)):
+        raise ValueError("Symlinks are not supported in secure paths.")
+
+
 def ensure_secure_dir(path: Path) -> Path:
     """Create directory if missing and enforce 0700 permissions on POSIX."""
+    reject_symlinks(path)
     path.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
         os.chmod(path, 0o700)
@@ -108,50 +117,75 @@ class KeyRing:
         base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
         self.home_dir = ensure_secure_dir(base) if initialize else base
         self._initialize = initialize
+        self._lock = threading.RLock()
         self.key_path = self.home_dir / "master.key"
         self._active_key_id: str = ""
         self._keys: Dict[str, bytes] = {}
         with secret_lock(self.home_dir / "master.lock") if initialize else nullcontext():
             self._load_or_init()
 
+    def _signature(self):
+        st = self.key_path.lstat()
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("Expected a regular master.key file.")
+        return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode
+
+    def _refresh(self):
+        if self._signature() != self._sig:
+            self._load_or_init()
+
     def _load_or_init(self) -> None:
+        reject_symlinks(self.key_path)
         if not self.key_path.exists():
-            if not self._initialize:
+            if not self._initialize or self._keys:
                 raise FileNotFoundError(self.key_path)
             key_id = "k1"
             raw = secrets.token_bytes(32)
             payload = {"active_key_id": key_id, "keys": {key_id: raw.hex()}}
             atomic_write_secret(self.key_path, json.dumps(payload, indent=2).encode("utf-8"))
-            self._active_key_id = key_id
             self._keys = {key_id: raw}
+            self._active_key_id = key_id
+            self._sig = self._signature()
             return
 
+        signature = self._signature()
         if os.name == "posix":
-            mode = stat.S_IMODE(self.key_path.stat().st_mode)
+            mode = stat.S_IMODE(signature[-1])
             if mode & 0o077:
                 raise PermissionError(
                     f"Refusing to load master key {self.key_path}: insecure mode {oct(mode)} (expected 0600)."
                 )
         raw_text = self.key_path.read_text(encoding="utf-8")
-        data = json.loads(raw_text)
-        active = str(data.get("active_key_id", ""))
-        keys_raw = data.get("keys", {})
-        if not active or active not in keys_raw:
-            raise ValueError("Corrupted master.key: missing active_key_id.")
+        try:
+            data = json.loads(raw_text)
+        except RecursionError as exc:
+            raise ValueError("Invalid master.key") from exc
+        if not isinstance(data, dict):
+            raise ValueError("Invalid master.key")
+        active, keys = data.get("active_key_id"), data.get("keys")
+        if (not isinstance(keys, dict) or not isinstance(active, str) or active not in keys
+                or not all(k.strip() and isinstance(v, str) and re.fullmatch("[0-9a-fA-F]{64}", v)
+                           for k, v in keys.items())):
+            raise ValueError("Invalid master.key record")
+        self._keys = {k: bytes.fromhex(v) for k, v in keys.items()}
         self._active_key_id = active
-        self._keys = {str(k): bytes.fromhex(str(v)) for k, v in keys_raw.items()}
+        self._sig = signature
 
     @property
     def active_key_id(self) -> str:
-        return self._active_key_id
+        with self._lock:
+            self._refresh()
+            return self._active_key_id
 
     @property
     def key_ids(self) -> Tuple[str, ...]:
-        return tuple(self._keys.keys())
+        with self._lock:
+            self._refresh()
+            return tuple(self._keys)
 
     def rotate_key(self) -> str:
         """Generate a new active master key while keeping older keys for migration."""
-        with secret_lock(self.home_dir / "master.lock"):
+        with self._lock, secret_lock(self.home_dir / "master.lock"):
             if not self.key_path.exists():
                 raise FileNotFoundError(self.key_path)
             self._load_or_init()
@@ -170,6 +204,7 @@ class KeyRing:
         atomic_write_secret(self.key_path, json.dumps(payload, indent=2).encode("utf-8"))
         self._keys = keys
         self._active_key_id = new_id
+        self._sig = self._signature()
         return new_id
 
     def derive_secret(
@@ -183,10 +218,12 @@ class KeyRing:
         length: int = 32,
     ) -> Tuple[str, bytes]:
         """Derive a domain-separated secret using RFC 5869 HKDF-SHA256."""
-        kid = key_id or self._active_key_id
-        if kid not in self._keys:
-            raise KeyError(f"Unknown master key_id: {kid}")
-        ikm = self._keys[kid]
+        with self._lock:
+            self._refresh()
+            kid = key_id or self._active_key_id
+            if kid not in self._keys:
+                raise KeyError(f"Unknown master key_id: {kid}")
+            ikm = self._keys[kid]
         salt = hashlib.sha256(f"actp-salt-v1|{kid}|{gateway_id}".encode("utf-8")).digest()
         info = f"actp-hkdf-v1|{purpose}|{gateway_id}|{principal_id}|{session_id}".encode("utf-8")
         fields = [purpose, gateway_id, principal_id, session_id]
@@ -208,7 +245,7 @@ class KeyRing:
 
     def verify_record(self, domain: str, canonical_payload: str, key_id: str, expected_sig: str) -> bool:
         """Constant-time verification of a domain-separated record MAC."""
-        if key_id not in self._keys:
+        if key_id not in self.key_ids:
             return False
         _, actual = self.sign_record(domain, canonical_payload, key_id=key_id)
         return isinstance(expected_sig, str) and expected_sig.isascii() and hmac.compare_digest(actual, expected_sig)

@@ -23,7 +23,7 @@ def validate_gateway_url(gateway_url: str) -> None:
         raise ValueError("Invalid gateway URL")
     parsed = urlsplit(gateway_url)
     if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
-            or parsed.query or parsed.fragment or parsed.port == 0):
+            or "?" in gateway_url or "#" in gateway_url or parsed.port == 0):
         raise ValueError("Expected HTTP(S) gateway URL")
 
 
@@ -143,11 +143,12 @@ def _merge_config(client: str, original: str, snippet: str, template: str) -> st
         raise ValueError("Expected a client configuration mapping.")
     if not toml and before.get("mcp_servers") is None:
         before["mcp_servers"] = {}
+    empty_root = before.get("mcp_servers") == {}
     servers = before.setdefault("mcp_servers", {})
     if not isinstance(servers, dict):
         raise ValueError("Expected an MCP servers mapping.")
 
-    header = re.search(r"(?m)^mcp_servers:[ \t]*(?:\{[ \t]*\}[ \t]*)?(?:#.*)?$", original)
+    header = re.search(r"(?m)^mcp_servers:[ \t]*(?:(?:\{[ \t]*\}|null|Null|NULL|~)[ \t]*)?(?:#.*)?$", original)
     indent = 2
     if not toml and header:
         first = re.search(r"(?m)^( +)[^ #\n]", original[header.end():])
@@ -171,11 +172,11 @@ def _merge_config(client: str, original: str, snippet: str, template: str) -> st
         if count != 1:
             raise ValueError("Existing ACTP configuration differs. Use a separate --output.")
     elif not toml and header:
-        line = re.sub(r"^mcp_servers:\s*\{[ \t]*\}", "mcp_servers:", header[0])
+        line = re.sub(r"^mcp_servers:[ \t]*(?:\{[ \t]*\}|null|Null|NULL|~)", "mcp_servers:", header[0])
         merged = original[:header.start()] + line + "\n" + block(snippet) + original[header.end():]
     else:
-        if toml:
-            original = re.sub(r"(?m)^mcp_servers[ \t]*=[ \t]*\{[ \t]*\}[ \t]*(?=#|$)", "", original)
+        if toml and empty_root:
+            original = re.sub(r"(?m)^mcp_servers[ \t]*=[ \t]*\{[ \t]*\}[ \t]*(?=#|$)", "", original, count=1)
         merged = original.rstrip("\n") + "\n\n" + snippet
     servers["actp"] = parse(snippet)["mcp_servers"]["actp"]
     if parse(merged) != before:

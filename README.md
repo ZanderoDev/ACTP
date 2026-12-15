@@ -82,6 +82,11 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 
 ### Gateway behavior in this checkout
 
+- Stop older gateways before upgrading a shared registry. The first open rejects pending and approved requests without an endpoint mode. Review and submit them again. Native and compat approvals are separate. Approval TTL is capped at 365 days.
+- Native retries reserve approval before the first step. A reservation stranded for 120 seconds before the execution claim becomes `UNKNOWN` on the next approval check. Reconcile earlier writes before retrying.
+- Registry refresh preserves session taint, registers and the in-memory write journal. Cached writes retain their previous restrictions and also receive the current output restrictions. Review upstream changes before `actp sync`. Check aliases and policy rules for names starting with `__` or `--`.
+- CLI HTTP listeners support `localhost`, `127.0.0.1` and `::1` only. On POSIX, place Unix sockets in a directory you own with mode `0700`. Avoid symlinks in gateway state and SkillForge paths. The HTTP adapter ignores environment proxies.
+
 - Bind namespaces must begin with an ASCII letter and contain at most 48 ASCII letters, digits or underscores. Python keywords and `actp` are reserved. For an old invalid namespace, stop the gateway, run `actp unbind OLD_NAME`, migrate the namespace and tool rules in `policies.toml`, then bind again under the new name. Tool aliases still support upstream names with dots and hyphens.
 - Native AutoGate enforces inferred output readers and egress identity. With AutoGate disabled, the gateway uses public readers and the configured default egress identity. The active policy supplies output integrity. Compat provides per-call checks only.
 - Gateway CAS handles are bound to the policy revision. Recreate handles issued before this change or under a different policy. Restarting under the same policy preserves persistent handles. `actp doctor` checks permissions and SQLite integrity for persistent `cas.db`.

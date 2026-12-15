@@ -165,10 +165,13 @@ class LinearRegexEngine:
         return mapping[start], mapping[end]
 
     def _parse_quant(self) -> Tuple[int, int]:
+        grouped = self._peek() == "("
         frag_s, frag_e = self._parse_atom()
         if self._pos < self._len and self._peek() in ("*", "+", "?", "{"):
             ch = self._peek()
-            if self.states[frag_s].anchor or self.pattern.startswith("{,}", self._pos):
+            if ch == "{" and not re.match(r"\{(?:\d+(?:,\d*)?|,\d*)\}", self.pattern[self._pos:]):
+                return frag_s, frag_e
+            if (not grouped and self.states[frag_s].anchor) or self.pattern.startswith("{,}", self._pos):
                 raise ValueError("Invalid repetition.")
             if ch == "*":
                 self._next()
@@ -415,7 +418,7 @@ class LinearRegexEngine:
             e = self._new_state()
             s = self._new_state(out=e, anchor="$")
             return s, e
-        if ch in ("*", "+", "?") or (ch == "{" and re.match(r"\d*(?:,\d*)?\}", self.pattern[self._pos:])):
+        if ch in ("*", "+", "?") or (ch == "{" and re.match(r"(?:\d+(?:,\d*)?|,\d*)\}", self.pattern[self._pos:])):
             raise ValueError(f"Nothing to repeat before '{ch}'.")
         e = self._new_state()
         s = self._new_state(pred=lambda c, target=ch: c == target, out=e)

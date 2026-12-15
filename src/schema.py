@@ -222,6 +222,7 @@ class ToolSpec:
     untrusted_metadata: bool = False
     schema_hash: str = ""
     value_guards: List[ValueGuard] = field(default_factory=list)
+    execution_source: str = ""
 
     def __post_init__(self) -> None:
         self.input_schema = _normalize_input_schema(self.input_schema)

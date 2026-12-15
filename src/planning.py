@@ -83,8 +83,7 @@ def _infer(node: ast.AST, env: dict) -> Optional[type | frozenset[type]]:
                     return args[1]
                 if isinstance(node.args[0], ast.Constant):
                     return args[1] if node.args[0].value else args[2]
-                if None not in args[1:]:
-                    return frozenset(t for a in args[1:] for t in (a if isinstance(a, frozenset) else [a]))
+                return frozenset(t for a in args[1:] for t in (a if isinstance(a, frozenset) else [a]))
         return None
     if isinstance(node, ast.BinOp):
         source = _infer(node.left, env)
