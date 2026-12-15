@@ -186,6 +186,31 @@ class CoreContracts(unittest.TestCase):
             with self.assertRaises(ACTPError):
                 check_static_guards([ValueGuard("n", op, val)], {"n": [True]})
 
+    def test_nested_membership_is_order_independent(self):
+        from src.schema import check_static_guards
+        for value, other in (([1], [True]), ({"k": [False]}, {"k": [0]})):
+            for domain in ([other, value], [value, other]):
+                check_static_guards([ValueGuard("n", "in", domain)], {"n": value})
+            with self.assertRaises(ACTPError) as denied:
+                check_static_guards([ValueGuard("n", "in", [other])], {"n": value})
+            self.assertEqual(denied.exception.code, "VALUE_GUARD_VIOLATION")
+            for op in ("==", "!="):
+                with self.assertRaises(ACTPError) as mismatch:
+                    check_static_guards([ValueGuard("n", op, other)], {"n": value})
+                self.assertEqual(mismatch.exception.code, "GUARD_TYPE_MISMATCH")
+        with self.assertRaises(ACTPError) as invalid:
+            check_static_guards([ValueGuard("n", "in", [[1], [2.0]])], {"n": [1]})
+        self.assertEqual(invalid.exception.code, "GUARD_TYPE_MISMATCH")
+
+    def test_invalid_tool_schema_at_construction(self):
+        for schema in (None, {"properties": {"x": None}}, {"required": None},
+                       {"properties": {"x": {"maxLength": "invalid"}}},
+                       {"properties": {"x": {"enum": 123}}}):
+            with self.subTest(schema=schema), self.assertRaises(ACTPError) as error:
+                ToolSpec("demo.read", "demo", "", schema, TRUSTED, PUBLIC_READERS,
+                         RiskLevel.READ_ONLY, lambda _: None)
+            self.assertEqual(error.exception.code, "SCHEMA_VIOLATION")
+
     def test_schema_contracts(self):
         for prop in ({"type": "int"}, {"type": ["string", "invalid"]}, {"items": []},
                      {"properties": 1}, {"required": "x"}, {"enum": [[1]]}):

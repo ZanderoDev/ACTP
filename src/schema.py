@@ -104,18 +104,20 @@ def _reject_float_value(val: Any, context: str) -> None:
         )
 
 
-def _strict_json_equal(a: Any, b: Any) -> bool:
+def _strict_json_equal(a: Any, b: Any, *, membership: bool = False) -> bool:
     _reject_float_value(a, "lhs")
     _reject_float_value(b, "rhs")
     if type(a) is not type(b):
+        if membership:
+            return False
         raise ACTPError(
             "GUARD_TYPE_MISMATCH",
             f"ValueGuard strict type mismatch: {type(a).__name__} vs {type(b).__name__}.",
         )
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(_strict_json_equal(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(_strict_json_equal(a[k], b[k], membership=membership) for k in a)
     if isinstance(a, (list, tuple)):
-        return len(a) == len(b) and all(_strict_json_equal(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(_strict_json_equal(x, y, membership=membership) for x, y in zip(a, b))
     return bool(a == b)
 
 
@@ -169,12 +171,9 @@ def _eval_value_guard_predicate(guard: ValueGuard, lhs: Any, rhs: Any) -> bool:
                 "GUARD_TYPE_MISMATCH",
                 f"ValueGuard '{guard.arg} in ...' requires a list/set RHS (got {type(rhs).__name__}).",
             )
+        # Validate the entire domain even if an early candidate matches.
         _reject_float_value(rhs, "rhs")
-        for item in rhs:
-            _reject_float_value(item, "rhs_element")
-            if type(lhs) is type(item) and _strict_json_equal(lhs, item):
-                return True
-        return False
+        return any(_strict_json_equal(lhs, item, membership=True) for item in rhs)
     raise ACTPError("INVALID_VALUE_GUARD", f"Unsupported ValueGuard op '{op}'.")
 
 

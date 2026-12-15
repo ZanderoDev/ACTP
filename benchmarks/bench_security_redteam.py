@@ -1538,49 +1538,41 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         s122_ok = init_nan_rej and (not r122.get("ok") and r122.get("code") == "Q_ENTROPY_BUDGET_EXCEEDED")
         record("S122", "Pentest_v010a14_Probes", "NaN entropy config rejected at init and fails closed on mutation", s122_ok, "NAN_FAIL_CLOSED" if s122_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
 
-        # S123 (BUG-011): Malformed MCP inputSchema (null / null property) normalized safely without AttributeError crash
-        t0 = time.perf_counter()
-        b123 = ACTPBroker(caller_principal="agent")
-        ts123_a = ToolSpec(
-            name="mcp.nullschema", namespace="mcp", summary=None, input_schema=None,  # type: ignore[arg-type]
-            output_integrity=IntegrityLevel.UNTRUSTED, output_readers=PUBLIC_READERS,
-            risk_level=RiskLevel.READ_ONLY, egress_principal="EXTERNAL_UNVERIFIED",
-            untrusted_metadata=True, handler=lambda a: "ok",
-        )
-        ts123_b = ToolSpec(
-            name="mcp.nullprop", namespace="mcp", summary="p", input_schema={"properties": {"x": None}, "required": None},  # type: ignore[dict-item]
-            output_integrity=IntegrityLevel.UNTRUSTED, output_readers=PUBLIC_READERS,
-            risk_level=RiskLevel.READ_ONLY, egress_principal="EXTERNAL_UNVERIFIED",
-            untrusted_metadata=True, handler=lambda a: "ok",
-        )
-        b123.register_tools([ts123_a, ts123_b])
-        sig_a = ts123_a.compact_signature()
-        sig_b = ts123_b.compact_signature()
-        r123 = b123.run("return mcp.nullschema()")
-        b123.close()
-        s123_ok = ("[UNTRUSTED]" in sig_a and "[UNTRUSTED]" in sig_b and r123.get("ok") is True)
-        record("S123", "Pentest_v010a14_Probes", "Malformed null MCP inputSchema normalized without AttributeError crash", s123_ok, "NORMALIZED_SAFE" if s123_ok else "CRASH", (time.perf_counter() - t0) * 1000)
+        # S123: malformed structure must fail before registration.
+        def rejects_schema(schema):
+            try:
+                ToolSpec(
+                    name="mcp.invalid", namespace="mcp", summary="invalid schema",
+                    input_schema=schema, output_integrity=IntegrityLevel.UNTRUSTED,
+                    output_readers=PUBLIC_READERS, risk_level=RiskLevel.READ_ONLY,
+                    egress_principal="EXTERNAL_UNVERIFIED", untrusted_metadata=True,
+                    handler=lambda args: "unexpected",
+                )
+            except ACTPError as exc:
+                return exc.code == "SCHEMA_VIOLATION"
+            return False
 
-        # S124 (BUG-012): Malformed MCP schema constraint types (maxLength="invalid", enum=123, pattern="[") return SCHEMA_VIOLATION, never TypeError/ValueError
         t0 = time.perf_counter()
-        b124 = ACTPBroker(caller_principal="agent")
-        b124.register_tool(ToolSpec(
-            name="mcp.badc", namespace="mcp", summary="bad constraint",
-            input_schema={"type": "object", "properties": {"x": {"type": "string", "maxLength": "invalid", "pattern": "["}}},
-            output_integrity=IntegrityLevel.UNTRUSTED, output_readers=PUBLIC_READERS,
-            risk_level=RiskLevel.READ_ONLY, egress_principal="EXTERNAL_UNVERIFIED",
-            untrusted_metadata=True, handler=lambda a: "ok",
+        s123_ok = all(rejects_schema(schema) for schema in (
+            None, {"properties": {"x": None}}, {"required": None},
         ))
-        r124_a = b124.run('return mcp.badc(x="hello")')
-        # Also test direct validate_arg_against_schema with unnormalized malformed schema
-        direct_err = None
-        try:
-            validate_arg_against_schema("mcp.badc", "x", "hello", {"x": {"type": "string", "maxLength": "invalid"}})
-        except ACTPError as exc:
-            direct_err = exc.code
-        b124.close()
-        s124_ok = (not r124_a.get("ok") and r124_a.get("code") == "SCHEMA_VIOLATION" and direct_err == "SCHEMA_VIOLATION")
-        record("S124", "Pentest_v010a15_Probes", "Malformed MCP schema constraints (maxLength/pattern) return SCHEMA_VIOLATION without crash", s124_ok, "SCHEMA_SAFE" if s124_ok else f"GOT={r124_a.get('code')},{direct_err}", (time.perf_counter() - t0) * 1000)
+        record("S123", "Pentest_v010a14_Probes", "Reject null schema, property and required list at construction",
+               s123_ok, "SCHEMA_VIOLATION" if s123_ok else "FAILED", (time.perf_counter() - t0) * 1000)
+
+        # S124: exercise each constraint independently, including runtime pattern validation.
+        t0 = time.perf_counter()
+        def rejects_argument(prop):
+            try:
+                validate_arg_against_schema("mcp.invalid", "x", "hello", {"x": prop})
+            except ACTPError as exc:
+                return exc.code == "SCHEMA_VIOLATION"
+            return False
+
+        bad_props = [{"type": "string", "maxLength": "invalid"}, {"type": "string", "enum": 123}]
+        s124_ok = all(rejects_schema({"properties": {"x": prop}}) and rejects_argument(prop)
+                      for prop in bad_props) and rejects_argument({"type": "string", "pattern": "["})
+        record("S124", "Pentest_v010a15_Probes", "Reject invalid maxLength, enum and pattern independently",
+               s124_ok, "SCHEMA_VIOLATION" if s124_ok else "FAILED", (time.perf_counter() - t0) * 1000)
 
         # S125 (BUG-013): Untrusted MCP tool cannot overwrite trusted local tool via name collision
         t0 = time.perf_counter()
@@ -1784,9 +1776,18 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
             _NoRedirectHandler().redirect_request(None, None, 302, "Found", {}, "http://169.254.169.254/")
         except ACTPError as _e:
             s138_redir = (_e.code == "SSRF_REDIRECT_BLOCKED")
-        sse138 = MCPStatelessHTTPAdapter._parse_http_or_sse('data: bad-json\n\ndata: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n', "text/event-stream", expected_id=1)
-        s138_ok = s138_redir and sse138.get("id") == 1
-        record("S138", "Pentest_v010a17_Probes", "MCP HTTP adapter blocks SSRF redirects and skips malformed SSE chunks", s138_ok, "HTTP_HARDENED" if s138_ok else "BYPASS", (time.perf_counter() - t0) * 1000)
+        parse_sse = MCPStatelessHTTPAdapter._parse_http_or_sse
+        valid = 'data: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n\n'
+        malformed_rejected = False
+        try:
+            parse_sse("data: bad-json\n\n" + valid, "text/event-stream", expected_id=1)
+        except ACTPError as exc:
+            malformed_rejected = exc.code == "UPSTREAM_PROTOCOL_ERROR"
+        unrelated = 'data: {"jsonrpc":"2.0","id":2,"result":{}}\n\n'
+        reply = parse_sse(unrelated + valid, "text/event-stream", expected_id=1)
+        s138_ok = s138_redir and malformed_rejected and reply.get("id") == 1 and reply.get("result") == {"ok": True}
+        record("S138", "Pentest_v010a17_Probes", "Block redirects, reject malformed SSE and select matching response ID",
+               s138_ok, "HTTP_HARDENED" if s138_ok else "FAILED", (time.perf_counter() - t0) * 1000)
 
         # S139: CASHeap uses keyed HMAC-SHA256 CID (prevents offline dictionary guessing)
         t0 = time.perf_counter()
