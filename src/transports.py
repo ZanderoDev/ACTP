@@ -298,16 +298,25 @@ class MCPStdioAdapter:
             self._close_locked()
 
     def _close_locked(self):
-        if self._proc is not None:
-            for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
-                if stream is not None and not stream.closed:
-                    stream.close()
-            self._proc.terminate()
+        proc = self._proc
+        try:
+            if proc is None:
+                return
             try:
-                self._proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-                self._proc.wait(timeout=1)
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=1)
+            finally:
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream is not None and not stream.closed:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+        finally:
             self._proc = None
             self._read_buf.clear()
 
@@ -431,7 +440,9 @@ class MCPStdioAdapter:
             res = self._rpc("tools/call", {"name": raw_name, "arguments": args})
             content = _tool_content(res)
             if res.get("isError"):
-                err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
+                err_txt = content[0].get("text") if content else None
+                if not isinstance(err_txt, str):
+                    err_txt = "MCP tool returned isError=true"
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
             if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")
@@ -580,9 +591,9 @@ class MCPStatelessHTTPAdapter:
                 return self._rpc(method, params, _retry_init=False)
             raise
         with resp_ctx as resp:
-            sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
-            if sid:
-                if any(ord(c) < 32 or ord(c) == 127 for c in sid) or len(sid) > 512:
+            sid = resp.headers.get("Mcp-Session-Id", resp.headers.get("mcp-session-id"))
+            if sid is not None:
+                if not isinstance(sid, str) or not re.fullmatch(r"[!-~]{1,512}", sid):
                     raise ACTPError("MCP_INVALID_HEADER", "Invalid control characters or excessive length in Mcp-Session-Id.")
                 with self._session_lock:
                     if self._session_id == session and (method == "initialize" or not self._needs_init):
@@ -643,7 +654,9 @@ class MCPStatelessHTTPAdapter:
             res = self._rpc("tools/call", {"name": raw_name, "arguments": args})
             content = _tool_content(res)
             if res.get("isError"):
-                err_txt = content[0].get("text", "MCP tool returned isError=true") if content and isinstance(content[0], dict) else str(res)
+                err_txt = content[0].get("text") if content else None
+                if not isinstance(err_txt, str):
+                    err_txt = "MCP tool returned isError=true"
                 raise ACTPError("MCP_TOOL_ERROR", err_txt)
             if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
                 txt = content[0].get("text", "")

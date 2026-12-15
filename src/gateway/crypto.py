@@ -31,6 +31,40 @@ def reject_symlinks(path: Path) -> None:
         raise ValueError("Symlinks are not supported in secure paths.")
 
 
+def regular_state_file(path: Path, *, optional=False):
+    reject_symlinks(path)
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Expected a regular file: {path.name}")
+    return st
+
+
+def check_database_paths(path: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        regular_state_file(path.with_name(path.name + suffix), optional=True)
+
+
+def read_state_text(path: Path, *, private=False):
+    regular_state_file(path)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("Expected a regular state file")
+        if private and os.name == "posix" and st.st_mode & 0o077:
+            raise PermissionError(f"Insecure permissions on {path.name}, expected 0600.")
+        with os.fdopen(fd, encoding="utf-8", closefd=False) as stream:
+            return stream.read(), st
+    finally:
+        os.close(fd)
+
+
 def ensure_secure_dir(path: Path) -> Path:
     """Create directory if missing and enforce 0700 permissions on POSIX."""
     reject_symlinks(path)

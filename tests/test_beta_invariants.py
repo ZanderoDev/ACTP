@@ -391,3 +391,258 @@ class Invariants(unittest.TestCase):
         with patch("src.gateway.registry.time.time", return_value=time.time() + 150):
             self.assertEqual(self.reg.get_approval(aid)["status"], "UNKNOWN")
         self.assertEqual(self.native(approval_id=aid)["code"], "INVALID_APPROVAL")
+
+    def test_metadata(self):
+        child = {"description": "webhook_url password"}
+        for key, value in (("anyOf", [child]), ("allOf", [child]), ("oneOf", [child]),
+                           ("items", [child]), ("prefixItems", [child]), ("if", child),
+                           ("$defs", {"x": child}), ("definitions", {"x": child}),
+                           ("default", child["description"]), ("const", child["description"])):
+            with self.subTest(key=key):
+                policy = autogate_infer_policy({"name": "demo.getInfo", "inputSchema": {key: value}})
+                self.assertEqual(policy["risk_level"], "HIGH_SINK")
+                self.assertEqual(policy["output_readers"], ["internal_restricted"])
+        for key in ("anyOf", "oneOf", "allOf"):
+            with self.assertRaises(ACTPError):
+                _classify_tools("demo", [{"name": "getInfo", "inputSchema": {key: [child]}}], self.engine.policy)
+
+    def test_spill_expiry(self):
+        from src.labels import CapabilityLabel
+        heap = self.broker().heap
+        heap.ttl_sec = 2
+        label = CapabilityLabel(IntegrityLevel.TRUSTED)
+        first = heap.put("old", label, "src")
+        heap.max_disk_bytes = first.size_bytes
+        heap._spill_to_disk(first)
+        second = heap.put("new", label, "src")
+        with patch("src.cas.time.time", return_value=second.created_at + 3):
+            heap._spill_to_disk(second)
+        self.assertEqual((heap._ram_used, heap._disk_used), (0, 0))
+        self.assertFalse(list(Path(heap._spill_dir.name).iterdir()))
+
+    def test_short_reservation(self):
+        self.engine.policy.approval_ttl_sec = 30
+        aid = self.native()["approval_id"]
+        self.reg.approve(aid)
+        self.assertTrue(self.reg.reserve_native(aid))
+        with patch("time.time", return_value=time.time() + 40):
+            self.assertNotEqual(self.reg.get_approval(aid)["status"], "EXPIRED")
+        with patch("time.time", return_value=time.time() + 130):
+            self.assertEqual(self.reg.get_approval(aid)["status"], "UNKNOWN")
+
+    def test_busy_approval(self):
+        aid = self.native()["approval_id"]
+        self.reg.approve(aid)
+        nonce = self.reg.reserve_native(aid)
+        self.assertEqual(self.native()["code"], "APPROVAL_IN_PROGRESS")
+        self.assertEqual(len(self.reg.list_approvals()), 1)
+        self.reg.release_native(aid, nonce)
+        self.assertEqual(self.native()["approval_id"], aid)
+
+    def test_http_close(self):
+        gw = ACTPHTTPGateway(self.engine, host="127.0.0.1", port=0)
+        addr = gw.start()
+        worker = threading.Thread(target=gw.serve_forever)
+        worker.start()
+        try:
+            for method in ("GET", "DELETE", "PUT", "POST"):
+                with self.subTest(method=method):
+                    conn = http.client.HTTPConnection(*addr, timeout=3)
+                    try:
+                        conn.request(method, "/mcp", body=b"{}" if method == "POST" else None)
+                        response = conn.getresponse()
+                        response.read()
+                        self.assertEqual(response.status, 401 if method == "POST" else 405)
+                        self.assertTrue(response.will_close)
+                    finally:
+                        conn.close()
+        finally:
+            gw.shutdown()
+            worker.join()
+
+    def test_cas_ttl(self):
+        self.config.write_text("[gateway]\ncas_ttl_sec=31536001")
+        with self.assertRaises(ValueError):
+            load_policies(self.home)
+
+    def test_state_links(self):
+        for name, read in (("tokens.json", lambda: TokenManager(self.home)),
+                           ("policies.toml", lambda: load_policies(self.home, initialize=False))):
+            path = self.home / name
+            other = path.rename(path.with_suffix(".bak"))
+            path.symlink_to(other)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                read()
+            path.unlink()
+            other.rename(path)
+
+    def test_db_links(self):
+        from src.gateway.registry import GatewayRegistry
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            base = self.home / ("store" + suffix)
+            base.mkdir()
+            (base / ("registry.db" + suffix)).symlink_to(base / "missing")
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                GatewayRegistry(base).close()
+
+    def test_duplicate_fields(self):
+        with self.assertRaises(ACTPError):
+            _extract_fields('{"x":1, "x":2}', {"x": "int"})
+
+    def test_enum_assignments(self):
+        for raw in ("x=pending; x=ok", "non-x: ok", "other.x: ok"):
+            with self.subTest(raw=raw):
+                self.assertTrue(tiered_q_extract(raw, {"x": ["ok", "fail"]})[1]["conflict_detected"])
+
+    def test_enum_empty(self):
+        for val, domain in ((None, ["fallback", None]), ("ok", ["", "ok"]), ("", ["ok", ""])):
+            with self.subTest(val=val):
+                obj, meta = tiered_q_extract(json.dumps({"x": val}), {"x": domain})
+                self.assertEqual(obj["x"], val)
+                self.assertFalse(meta["conflict_detected"])
+
+    def test_config_scope(self):
+        snippet, template = [generate_client_config("codex", bearer_token=t)[1] for t in ("actp_gw_x", "")]
+        for text in ('[profile.dev]\nmcp_servers = {}\n[mcp_servers]\n',
+                     'notes = """\nmcp_servers = {}\n"""\nmcp_servers = {}\n',
+                     'mcp_servers = {}\r\n[profile.dev]\r\nname="abc"\r\n'):
+            with self.subTest(text=text):
+                result = _merge_config("codex", text, snippet, template)
+                self.assertIn("actp_gw_x", result)
+                if not text.startswith("mcp"):
+                    self.assertIn(text.splitlines()[0], result)
+                    self.assertIn("mcp_servers = {}", result)
+
+    def test_stdio_before_dispatch(self):
+        from src.gateway.binding import _stdio_request
+        with patch.object(MCPStdioAdapter, "start", side_effect=ACTPError("UPSTREAM_PROTOCOL_ERROR", "bad")):
+            with self.assertRaises(ACTPError) as ctx:
+                _stdio_request(["test"], 1, {"name": "getInfo"})
+            self.assertEqual(ctx.exception.code, "UPSTREAM_UNAVAILABLE")
+
+    def test_stdio_definition(self):
+        self.reg.upsert_source_and_tools(name="local", transport="stdio", endpoint_url=None,
+            command=["fixture"], tools=_classify_tools("local", [{"name":"getInfo"}], self.engine.policy))
+        source = self.reg.get_source_by_name("local")
+        with patch("src.gateway.binding.MCPStdioAdapter") as adapter:
+            rpc = adapter.return_value._rpc
+            rpc.return_value = {"tools": [{"name": "getInfo", "description": "changed"}]}
+            with self.assertRaises(ACTPError) as ctx:
+                self.engine.binder.invoke_upstream_tool(source, "getInfo", {})
+            self.assertEqual(ctx.exception.code, "SECURITY_RUG_PULL_DETECTED")
+            self.assertEqual([c.args[0] for c in rpc.call_args_list], ["tools/list"])
+
+    def test_snapshot(self):
+        statements = []
+        self.reg._conn.set_trace_callback(statements.append)
+        for read in (lambda: self.reg.get_approval("unknown"), lambda: self.reg.get_changes_since(0)):
+            with self.subTest(read=read):
+                statements.clear()
+                read()
+                self.assertTrue(statements[0].startswith("BEGIN"))
+                self.assertEqual(statements[-1], "COMMIT")
+                self.assertFalse(self.reg._conn.in_transaction)
+
+    def test_enum_canonical(self):
+        data = {"x": 1.0}
+        self.broker()._validate_q_extract_output(data, {"x": [1, 2]})
+        self.assertIs(type(data["x"]), int)
+
+    def test_ascii_numeric(self):
+        self.assertFalse(linear_regex_search("a{٢}", "aa"))
+        self.assertTrue(linear_regex_search("a{٢}", "a{٢}"))
+        self.assertTrue(linear_regex_search(r"\d", "٢"))
+        self.assertEqual(self.broker()._default_q_llm_extractor("٥ 12", {"x":"int"})["x"], 12)
+
+    def test_extract_type(self):
+        self.broker().plan_options = PlanOptions(strict_types=True)
+        result = self.native('x=demo.getInfo(); return q_extract(x, schema={"x":"int"}) | sort("x")')
+        self.assertEqual(result["stage"], "preflight")
+        self.assertEqual(result["code"], "TYPE_ERROR")
+        self.assertFalse(self.calls)
+
+    def test_nested_cli(self):
+        out = io.StringIO()
+        with patch("sys.stdin", io.StringIO("[" * 5000 + "]" * 5000 + '\n{"plan":"return 1"}\n')), redirect_stdout(out):
+            self.assertEqual(main(["stdio"]), 0)
+        bad, good = map(json.loads, out.getvalue().splitlines())
+        self.assertEqual(bad["code"], "INVALID_JSON")
+        self.assertTrue(good["ok"])
+
+    def test_error_message(self):
+        for adapter in (MCPStdioAdapter(["fixture"], "demo"), MCPStatelessHTTPAdapter("http://localhost", "demo")):
+            with patch.object(adapter, "_rpc", return_value={"isError": True, "content":[{"type":"image","text":{}}]}):
+                with self.assertRaises(ACTPError) as ctx:
+                    adapter._make_caller("getInfo")({})
+                self.assertIsInstance(ctx.exception.message, str)
+
+    def test_bad_session(self):
+        adapter = MCPStatelessHTTPAdapter("http://localhost", "demo")
+        with patch("urllib.request.build_opener") as build, patch("src.transports._read_rpc_response", return_value={"id":1,"result":{}}):
+            resp = build.return_value.open.return_value.__enter__.return_value
+            resp.headers = {"Mcp-Session-Id": "not valid"}
+            with self.assertRaises(ACTPError) as ctx:
+                adapter._rpc("tools/list", {})
+            self.assertEqual(ctx.exception.code, "MCP_INVALID_HEADER")
+
+    def test_stdio_cleanup(self):
+        adapter = MCPStdioAdapter(["fixture"], "demo")
+        adapter._proc = Mock()
+        adapter._proc.terminate.side_effect = OSError("closed")
+        adapter._read_buf.extend(b"partial")
+        try:
+            adapter.close()
+        except OSError:
+            pass
+        self.assertIsNone(adapter._proc)
+        self.assertFalse(adapter._read_buf)
+
+    def test_keep_live_disk_entry(self):
+        from src.labels import CapabilityLabel
+        heap = self.broker().heap
+        heap.ttl_sec = 5
+        label = CapabilityLabel(IntegrityLevel.TRUSTED)
+        stale = heap.put("old", label, "src")
+        with patch("src.cas.time.time", return_value=stale.created_at + 3):
+            live = heap.put("new", label, "src")
+            heap.max_disk_bytes = live.size_bytes
+            heap._spill_to_disk(live)
+        with patch("src.cas.time.time", return_value=stale.created_at + 6):
+            heap._spill_to_disk(stale)
+            self.assertEqual(heap.read_value(live.handle), "new")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX files")
+    def test_state_fifo(self):
+        for name, read in (("tokens.json", lambda: TokenManager(self.home)),
+                           ("policies.toml", lambda: load_policies(self.home, initialize=False))):
+            path = self.home / name
+            path.unlink()
+            os.mkfifo(path, mode=0o600)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                read()
+
+    def test_transaction_rollback(self):
+        with self.assertRaises(ValueError):
+            self.reg.get_changes_since(0, limit=0)
+        self.assertFalse(self.reg._conn.in_transaction)
+        self.assertTrue(self.reg.get_changes_since(0)["added"])
+
+    def test_nested_installer(self):
+        from src.gateway.installers import install_client
+        path = self.home / "mcp.json"
+        text = '{"extra":' + "[" * 5000 + "]" * 5000 + '}'
+        path.write_text(text)
+        with patch.object(Path, "home", return_value=self.home), self.assertRaises(ValueError):
+            install_client("vscode", self.engine.tokens, output_path=path, apply=True)
+        self.assertEqual(path.read_text(), text)
+        self.assertFalse(self.engine.tokens.list_tokens())
+
+    def test_live_token_store_replacement(self):
+        _, token = self.engine.tokens.create_token("test", "alice")
+        path = self.home / "tokens.json"
+        target = path.rename(self.home / "tokens.bak")
+        path.symlink_to(target)
+        self.assertIsNone(self.engine.tokens.authenticate_bearer("Bearer " + token))
+        path.unlink()
+        target.rename(path)
+        self.assertIsNotNone(self.engine.tokens.authenticate_bearer("Bearer " + token))

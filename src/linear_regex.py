@@ -8,9 +8,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from .labels import ACTPError
 
 
-_REDOS_REPEATED_GROUP = re.compile(r"\([^)]*\)\s*([+*?]|\{\d+(?:,\d*)?\})")
-_UNBOUNDED_QUANT = re.compile(r"(?<!\\)([+*]|\{\d+,\s*\})")
-_BOUNDED_QUANT = re.compile(r"\{(\d*)(?:,(\d*))?\}")
+_REDOS_REPEATED_GROUP = re.compile(r"\([^)]*\)\s*([+*?]|\{[0-9]+(?:,[0-9]*)?\})")
+_UNBOUNDED_QUANT = re.compile(r"(?<!\\)([+*]|\{[0-9]+,\s*\})")
+_BOUNDED_QUANT = re.compile(r"\{([0-9]*)(?:,([0-9]*))?\}")
 MAX_REGEX_INPUT_CHARS = 4096
 
 _CONTROL_ESCAPES = {"a": "\a", "n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v"}
@@ -169,7 +169,7 @@ class LinearRegexEngine:
         frag_s, frag_e = self._parse_atom()
         if self._pos < self._len and self._peek() in ("*", "+", "?", "{"):
             ch = self._peek()
-            if ch == "{" and not re.match(r"\{(?:\d+(?:,\d*)?|,\d*)\}", self.pattern[self._pos:]):
+            if ch == "{" and not re.match(r"\{(?:[0-9]+(?:,[0-9]*)?|,[0-9]*)\}", self.pattern[self._pos:]):
                 return frag_s, frag_e
             if (not grouped and self.states[frag_s].anchor) or self.pattern.startswith("{,}", self._pos):
                 raise ValueError("Invalid repetition.")
@@ -205,7 +205,7 @@ class LinearRegexEngine:
                 self._add_eps(frag_e, e)
                 frag_s, frag_e = s, e
             elif ch == "{":
-                m = re.match(r"\{(\d*)(?:,(\d*))?\}", self.pattern[self._pos:])
+                m = re.match(r"\{([0-9]*)(?:,([0-9]*))?\}", self.pattern[self._pos:])
                 if m and (m.group(1) != "" or (m.group(2) is not None and m.group(2) != "")):
                     self._pos += m.end()
                     if self._peek() == "?":
@@ -273,7 +273,7 @@ class LinearRegexEngine:
                             self._add_eps(cur_e, ps)
                             cur_e = pe
                         frag_s, frag_e = cur_s, cur_e
-        if self._peek() in ("*", "+", "?") or re.match(r"\{(?:\d+(?:,\d*)?|,\d+)\}", self.pattern[self._pos:]):
+        if self._peek() in ("*", "+", "?") or re.match(r"\{(?:[0-9]+(?:,[0-9]*)?|,[0-9]+)\}", self.pattern[self._pos:]):
             raise ValueError(f"Multiple repeat quantifier '{self._peek()}' is disallowed.")
         return frag_s, frag_e
 
@@ -418,7 +418,7 @@ class LinearRegexEngine:
             e = self._new_state()
             s = self._new_state(out=e, anchor="$")
             return s, e
-        if ch in ("*", "+", "?") or (ch == "{" and re.match(r"(?:\d+(?:,\d*)?|,\d*)\}", self.pattern[self._pos:])):
+        if ch in ("*", "+", "?") or (ch == "{" and re.match(r"(?:[0-9]+(?:,[0-9]*)?|,[0-9]*)\}", self.pattern[self._pos:])):
             raise ValueError(f"Nothing to repeat before '{ch}'.")
         e = self._new_state()
         s = self._new_state(pred=lambda c, target=ch: c == target, out=e)

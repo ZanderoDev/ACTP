@@ -735,7 +735,7 @@ class ACTPBroker:
                 extracted[field_name] = bool(re.search(r"\b(?:errors?|crash|true)\b", low)) and not re.search(
                     r"\b(?:no errors?|errors?\s*[:=]\s*(?:none|false|0))\b", low)
             elif domain == "int":
-                m = re.search(r"\b(\d+)\b", text)
+                m = re.search(r"\b([0-9]+)\b", text)
                 extracted[field_name] = min(4095, max(0, int(m.group(1).lstrip("0")[:5] or "0"))) if m else 0
             else:
                 raise ACTPError("UNSAFE_Q_SCHEMA", f"q_extract domain for '{field_name}' must be finite enum, 'bool', or 'int'.")
@@ -768,7 +768,11 @@ class ACTPBroker:
         for k, dom in schema.items():
             v = extracted[k]
             if isinstance(dom, list):
-                if not any(_enum_equal(v, opt) for opt in dom):
+                for opt in dom:
+                    if _enum_equal(v, opt):
+                        extracted[k] = opt
+                        break
+                else:
                     raise ACTPError("Q_EXTRACT_VIOLATION", f"Out-of-domain enum value for '{k}'; allowed: {dom}.")
             elif dom == "bool":
                 if not isinstance(v, bool):
@@ -1315,6 +1319,8 @@ class ACTPBroker:
                                     "q_extract failed inside restricted confidentiality context (details redacted).",
                                 ) from q_exc
                             raise
+                        if isinstance(extracted, dict):
+                            extracted = dict(extracted)  # Leave callback-owned data unchanged.
                         self._validate_q_extract_output(extracted, schema)
                         with self._metrics_lock:
                             self.metrics.q_extract_input_tokens += estimate_tokens(src_val) + estimate_tokens(schema) + 60

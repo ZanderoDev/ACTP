@@ -45,7 +45,7 @@ from .binding import (
     UpstreamBinder,
     UpstreamTransportUncertainError,
 )
-from .crypto import KeyRing, reject_symlinks
+from .crypto import KeyRing, reject_symlinks, check_database_paths
 from .policies import PolicyConfig, load_policies
 from .registry import GatewayRegistry
 
@@ -122,7 +122,12 @@ def _extract_fields(data, schema):
             data = content[0].get("text")
     if isinstance(data, str):
         try:
-            data = json.loads(data)
+            def unique_fields(pairs):
+                obj = dict(pairs)
+                if len(obj) != len(pairs):
+                    raise ACTPError("Q_EXTRACT_VIOLATION", "Expected unique field assignments.")
+                return obj
+            data = json.loads(data, object_pairs_hook=unique_fields)
         except RecursionError as exc:
             raise ACTPError("Q_EXTRACT_VIOLATION", "Input exceeds JSON nesting limit.") from exc
         except ValueError:
@@ -186,6 +191,7 @@ class ACTPGatewayEngine:
         self._cas_backend: Optional[SQLiteCASBackend] = None
         if self.policy.cas_mode == "persistent":
             cas_path = self.keyring.home_dir / "cas.db"
+            check_database_paths(cas_path)
             self._cas_backend = SQLiteCASBackend(str(cas_path))
             if os.name == "posix" and cas_path.exists():
                 os.chmod(cas_path, 0o600)
@@ -928,6 +934,7 @@ class ACTPHTTPGateway:
                 if self.command not in ("GET", "POST", "DELETE"):
                     self.close_connection = True
                     self.send_response(405)
+                    self.send_header("Connection", "close")
                     self.send_header("Allow", "GET" if self.path == "/health" else "POST")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
@@ -969,6 +976,7 @@ class ACTPHTTPGateway:
                     # MCP 2026-07-28 removes standalone GET SSE stream -> 405 Method Not Allowed
                     self.close_connection = True
                     self.send_response(405)
+                    self.send_header("Connection", "close")
                     self.send_header("Allow", "POST")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
@@ -976,10 +984,10 @@ class ACTPHTTPGateway:
                 self._send_json(404, {"error": "Not found"})
 
             def do_DELETE(self) -> None:
-                self.close_connection = True
                 if self.path in ("/mcp", "/mcp/compat"):
                     self.close_connection = True
                     self.send_response(405)
+                    self.send_header("Connection", "close")
                     self.send_header("Allow", "POST")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
@@ -1002,6 +1010,7 @@ class ACTPHTTPGateway:
                 if principal is None:
                     self.close_connection = True
                     self.send_response(401)
+                    self.send_header("Connection", "close")
                     self.send_header("WWW-Authenticate", 'Bearer realm="actp-gateway"')
                     body = json.dumps(_jsonrpc_err(None, -32001, "Unauthorized: valid Bearer token required.")).encode("utf-8")
                     self.send_header("Content-Type", "application/json; charset=utf-8")

@@ -291,13 +291,16 @@ class CASHeap:
                 self._spill_to_disk(entry)
 
     def _spill_to_disk(self, entry: CASEntry) -> None:
-        if not entry.in_ram:
+        if self._entries.get(entry.handle) is not entry or not entry.in_ram:
             return
         raw = entry.data if isinstance(entry.data, bytes) else self._serialize(entry.data)
         if self._backend is not None:
             spill_path = f"sqlite://{entry.cid}"
         else:
-            self._ensure_disk_budget(len(raw))
+            self._ensure_disk_budget(len(raw), spilling=entry)
+            # Budget reclamation may expire this same entry.
+            if self._entries.get(entry.handle) is not entry or not entry.in_ram:
+                return
             if self._disk_used + len(raw) > self.max_disk_bytes:
                 raise ACTPError("DISK_BUDGET_EXCEEDED", "Disk budget exhausted during spill.")
             spill_path = os.path.join(self._spill_dir.name, f"{entry.cid}.json")
@@ -313,10 +316,12 @@ class CASHeap:
         if self._backend is not None:
             self._backend.put_meta(self.session_id, entry)
 
-    def _ensure_disk_budget(self, incoming: int) -> None:
+    def _ensure_disk_budget(self, incoming: int, *, spilling: Optional[CASEntry] = None) -> None:
         if self._disk_used + incoming <= self.max_disk_bytes:
             return
         self._expire_all()
+        if spilling is not None and self._entries.get(spilling.handle) is not spilling:
+            return  # Do not evict a live disk entry for an expired spill.
         for h, entry in list(self._entries.items()):
             if self._disk_used + incoming <= self.max_disk_bytes:
                 break

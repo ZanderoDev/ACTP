@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 from itertools import islice
 import math
@@ -15,7 +16,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .crypto import DEFAULT_HOME_DIR, ensure_secure_dir
+from ..labels import ACTPError
+from .crypto import DEFAULT_HOME_DIR, ensure_secure_dir, check_database_paths
 
 
 APPROVAL_TERMINAL_STATES = {"REJECTED", "CONSUMED", "FAILED", "UNKNOWN", "EXPIRED"}
@@ -36,6 +38,7 @@ class GatewayRegistry:
         self.home_dir = ensure_secure_dir(Path(home_dir) if home_dir else DEFAULT_HOME_DIR)
         self.db_path = self.home_dir / "registry.db"
         self._lock = threading.RLock()
+        check_database_paths(self.db_path)
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         if os.name == "posix" and self.db_path.exists():
@@ -187,6 +190,18 @@ class GatewayRegistry:
         except Exception:
             self._conn.execute("ROLLBACK")
             raise
+
+    @contextmanager
+    def _transaction(self, *, write=False):
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            try:
+                yield
+                self._conn.execute("COMMIT")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     def current_revision(self) -> int:
         with self._lock:
@@ -488,7 +503,7 @@ class GatewayRegistry:
         allowed=None,
     ) -> Dict[str, Any]:
         """Incremental delta discovery for Revision Engine."""
-        with self._lock:
+        with self._transaction():
             cur_rev = self.current_revision()
             if limit <= 0 or offset < 0:
                 raise ValueError("Invalid pagination")
@@ -546,7 +561,7 @@ class GatewayRegistry:
             ("Interrupted plan. Reconcile earlier writes before retrying.", now - 120),
         )
         self._conn.execute(
-            "UPDATE approvals SET status='EXPIRED' WHERE status IN ('PENDING', 'APPROVED') AND expires_at <= ?",
+            "UPDATE approvals SET status='EXPIRED' WHERE status IN ('PENDING', 'APPROVED') AND reservation IS NULL AND expires_at <= ?",
             (now,),
         )
 
@@ -576,14 +591,17 @@ class GatewayRegistry:
                 self._expire_stale_locked(now)
                 # Reuse an identical pending or approved request without consuming it.
                 existing = self._conn.execute(
-                    """SELECT approval_id FROM approvals
+                    """SELECT approval_id, reservation, status FROM approvals
                        WHERE mode=? AND principal_id=? AND session_id=? AND source_id=? AND tool_name=?
                          AND canonical_args_hash=? AND schema_fingerprint=? AND policy_revision=?
-                         AND status IN ('PENDING','APPROVED') AND expires_at > ?""",
+                         AND (status='EXECUTING' OR (status IN ('PENDING','APPROVED')
+                              AND (reservation IS NOT NULL OR expires_at > ?)))""",
                     (mode, principal_id, session_id, source_id, tool_name, args_hash, schema_fingerprint, policy_revision, now),
                 ).fetchone()
                 if existing:
                     self._conn.execute("COMMIT")
+                    if existing["reservation"] is not None or existing["status"] == "EXECUTING":
+                        raise ACTPError("APPROVAL_IN_PROGRESS", "Another plan holds this approval.")
                     return str(existing["approval_id"])
 
                 approval_id = f"apr_{secrets.token_hex(6)}"
@@ -610,7 +628,8 @@ class GatewayRegistry:
                 self._conn.execute("COMMIT")
                 return approval_id
             except Exception:
-                self._conn.execute("ROLLBACK")
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
                 raise
 
     def list_approvals(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -657,7 +676,7 @@ class GatewayRegistry:
                                (approval_id, nonce))
 
     def get_approval(self, approval_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
+        with self._transaction(write=True):
             self._expire_stale_locked(time.time())
             row = self._conn.execute(
                 "SELECT * FROM approvals WHERE approval_id = ?", (approval_id,)

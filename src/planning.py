@@ -74,6 +74,8 @@ def _infer(node: ast.AST, env: dict) -> Optional[type | frozenset[type]]:
         for kw in node.keywords:
             _infer(kw.value, env)
         if isinstance(node.func, ast.Name):
+            if node.func.id == "q_extract":
+                return dict
             if node.func.id == "template":
                 return str
             if node.func.id == "get" and not _accepts(args[0], (dict,)):

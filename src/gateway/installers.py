@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from .auth import TokenManager
+from ..schema import _validate_tree
+from ..labels import ACTPError
 from .binding import MODERN_MCP_VERSION
 
 
@@ -112,6 +114,7 @@ def _write_config(target: Path, content: str) -> None:
 def _merge_config(client: str, original: str, snippet: str, template: str) -> str:
     """Preserve custom text and verify the resulting mapping before replacement."""
     from .policies import tomllib
+    original = original.replace("\r\n", "\n")
     if not original.strip():
         return snippet
     toml = client == "codex"
@@ -175,9 +178,21 @@ def _merge_config(client: str, original: str, snippet: str, template: str) -> st
         line = re.sub(r"^mcp_servers:[ \t]*(?:\{[ \t]*\}|null|Null|NULL|~)", "mcp_servers:", header[0])
         merged = original[:header.start()] + line + "\n" + block(snippet) + original[header.end():]
     else:
-        if toml and empty_root:
-            original = re.sub(r"(?m)^mcp_servers[ \t]*=[ \t]*\{[ \t]*\}[ \t]*(?=#|$)", "", original, count=1)
         merged = original.rstrip("\n") + "\n\n" + snippet
+        if toml and empty_root:
+            # A table accepts a subtable directly. An inline {} is sealed.
+            # Only remove a line proven by the parser to define the root key.
+            try:
+                parse(merged)
+            except tomllib.TOMLDecodeError:
+                pattern = r"""(?m)^[ \t]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[ \t]*=[ \t]*\{[ \t]*\}[ \t]*(?=#|$)"""
+                for match in re.finditer(pattern, original):
+                    candidate = original[:match.start()] + original[match.end():]
+                    if "mcp_servers" not in parse(candidate):
+                        merged = candidate.rstrip("\n") + "\n\n" + snippet
+                        break
+                else:
+                    raise ValueError("Cannot safely extend mcp_servers")
     servers["actp"] = parse(snippet)["mcp_servers"]["actp"]
     if parse(merged) != before:
         raise ValueError("Cannot merge without changing other settings. Use a separate --output.")
@@ -229,7 +244,8 @@ def install_client(
             if text.strip() and c in ("vscode", "claude"):
                 try:
                     existing = json.loads(text)
-                except json.JSONDecodeError as exc:
+                    _validate_tree(existing)
+                except (ValueError, RecursionError, ACTPError) as exc:
                     raise ValueError(
                         "Expected strict JSON. For JSONC or invalid JSON, use a separate --output file."
                     ) from exc

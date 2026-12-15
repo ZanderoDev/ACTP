@@ -6,11 +6,9 @@ import hashlib
 import hmac
 import ipaddress
 import json
-import os
 import re
 import math
 import secrets
-import stat
 import threading
 import time
 from contextlib import contextmanager, nullcontext
@@ -19,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-from .crypto import secret_lock, DEFAULT_HOME_DIR, atomic_write_secret, ensure_secure_dir
+from .crypto import regular_state_file, read_state_text, secret_lock, DEFAULT_HOME_DIR, atomic_write_secret, ensure_secure_dir
 
 
 LOOPBACK_HOSTS: Set[str] = {"127.0.0.1", "localhost", "::1", "[::1]"}
@@ -74,61 +72,45 @@ class TokenManager:
         with self._lock, secret_lock(self.home_dir / "tokens.lock"):
             yield
 
+    @staticmethod
+    def _signature(st):
+        return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_ctime_ns)
+
     def _stat_sig(self) -> Optional[Tuple[int, ...]]:
+        st = regular_state_file(self.token_path, optional=True)
+        return None if st is None else self._signature(st)
+
+    def _read_records(self):
+        text, st = read_state_text(self.token_path, private=True)
         try:
-            st = os.stat(self.token_path)
-            return (st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_ctime_ns)
-        except FileNotFoundError:
-            return None
+            self._records = _token_records(json.loads(text))
+        except RecursionError as exc:
+            raise ValueError("Excessive nesting in token store") from exc
+        self._file_sig = self._signature(st)
 
     def _load(self) -> None:
         with self._lock:
-            if not self.token_path.exists():
+            if self._stat_sig() is None:
                 if not self._initialize:
                     raise FileNotFoundError(self.token_path)
                 self._records = {}
                 self._save()
                 return
-            st = self.token_path.stat()
-            if os.name == "posix":
-                mode = stat.S_IMODE(st.st_mode)
-                if mode & 0o077:
-                    raise PermissionError(
-                        f"Refusing to load token store {self.token_path}: insecure mode {oct(mode)} (expected 0600)."
-                    )
-            data = json.loads(self.token_path.read_text(encoding="utf-8"))
-            self._records = _token_records(data)
-            self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_ctime_ns)
+            self._read_records()
 
     def _reload_if_changed(self, *, fail_closed: bool = True) -> None:
         with self._lock:
-            sig = self._stat_sig()
-            if sig is None:
-                self._records = {}
-                self._file_sig = None
-                return
-            if sig == self._file_sig:
-                return
             try:
-                st = self.token_path.stat()
-                if os.name == "posix":
-                    mode = stat.S_IMODE(st.st_mode)
-                    if mode & 0o077:
-                        if fail_closed:
-                            self._records = {}
-                            self._file_sig = None
-                            return
-                        raise PermissionError(
-                            f"Refusing to load token store {self.token_path}: insecure mode {oct(mode)} (expected 0600)."
-                        )
-                data = json.loads(self.token_path.read_text(encoding="utf-8"))
-                self._records = _token_records(data)
-                self._file_sig = (st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode, st.st_ctime_ns)
-            except (OSError, ValueError, RecursionError):
-                if fail_closed:
+                sig = self._stat_sig()
+                if sig is None:
                     self._records = {}
                     self._file_sig = None
-                else:
+                elif sig != self._file_sig:
+                    self._read_records()
+            except (OSError, ValueError):
+                self._records = {}
+                self._file_sig = None
+                if not fail_closed:
                     raise
 
     def _save(self) -> None:

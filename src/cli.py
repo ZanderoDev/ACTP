@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, TextIO
 
 from . import __version__
 from .actp_core import ACTPError, ACTPBroker, RiskLevel
+from .schema import _validate_tree
 from .gateway import (
     ACTPGatewayEngine,
     ACTPHTTPGateway,
@@ -311,7 +312,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     continue
                 try:
                     req = json.loads(s)
-                except json.JSONDecodeError as exc:
+                    _validate_tree(req)
+                except (ValueError, RecursionError, ACTPError) as exc:
                     print(json.dumps({"ok": False, "code": "INVALID_JSON", "error": str(exc)}), flush=True)
                     continue
                 if not isinstance(req, dict):

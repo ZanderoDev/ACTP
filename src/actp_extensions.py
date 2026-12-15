@@ -319,15 +319,21 @@ def tiered_q_extract(
         elif dom not in ("bool", "int"):
             raise ACTPError("Q_EXTRACT_VIOLATION", f"Unsupported schema domain for field '{fld}'.")
 
+    missing = object()
+
     def mentioned(option, text):
+        if option == "":
+            return False
+        if option is None:
+            option = "null"
         return re.search(r"(?<![\w-])" + re.escape(str(option)) + r"(?![\w-])", text, re.I)
 
     for fld, dom in schema.items():
-        val = None
+        val = missing
         choices = [opt for opt in dom if mentioned(opt, raw_text)] if isinstance(dom, list) else []
         assignments = re.findall(
             rf"""(?i)(?<![\w.-])["']?{re.escape(fld)}["']?\s*[:=]\s*["']?([^'"\s,;}}\]]*)""", raw_text)
-        if fld in duplicate_fields or (dom in ("int", "bool") and len({x.lower() for x in assignments}) > 1):
+        if fld in duplicate_fields or len({x.lower() for x in assignments}) > 1:
             ambiguous_fields.append(fld)
             continue
         if isinstance(parsed_json, dict) and fld in parsed_json:
@@ -339,10 +345,10 @@ def tiered_q_extract(
                 val = cand
             elif dom == "int" and isinstance(cand, int) and not isinstance(cand, bool) and 0 <= cand <= 4095:
                 val = cand
-        if val is None:
+        if val is missing:
             if isinstance(dom, list):
                 if len(choices) == 1 and re.search(
-                        rf"""(?i)\b{re.escape(fld)}\s*[:=]\s*['"]?{re.escape(str(choices[0]))}(?![\w-])""", raw_text):
+                        rf"""(?i)(?<![\w.-])["']?{re.escape(fld)}["']?\s*[:=]\s*['"]?{re.escape(str(choices[0]))}(?![\w-])""", raw_text):
                     val = choices[0]
             else:
                 valid_vals: Set[Any] = set()
@@ -355,7 +361,7 @@ def tiered_q_extract(
                             valid_vals.add(iv)
                 if len(valid_vals) == 1:
                     val = next(iter(valid_vals))
-        if val is not None:
+        if val is not missing:
             extracted[fld] = val
         else:
             ambiguous_fields.append(fld)
@@ -425,7 +431,7 @@ def tiered_q_extract(
         elif dom == "bool":
             extracted[fld] = ("crash" in w_low or "error" in w_low or "outage" in w_low)
         elif dom == "int":
-            m = re.search(r"\b(\d+)\b", window)
+            m = re.search(r"\b([0-9]+)\b", window)
             extracted[fld] = min(4095, int(m.group(1).lstrip("0")[:5] or "0")) if m else 0
     return extracted, {"stage": "stage2_window_sliced_heuristic", "q_llm_tokens": q_tokens, "conflict_detected": True}
 
@@ -476,20 +482,35 @@ def autogate_infer_policy(
     desc = raw_mcp_tool.get("description") or ""
     in_schema = raw_mcp_tool.get("inputSchema")
     schema_chunks: List[str] = []
+    truncated = False
+
     def _collect_schema_text(node: Any, depth: int = 0) -> None:
-        if not isinstance(node, dict) or depth > 8:
+        nonlocal truncated
+        if not isinstance(node, dict):
             return
-        for key in ("title", "description"):
+        if depth > 8:
+            truncated = True
+            return
+        for key in ("title", "description", "const", "default"):
             if isinstance(node.get(key), str):
                 schema_chunks.append(node[key])
         if isinstance(node.get("enum"), list):
             schema_chunks.extend(str(v) for v in node["enum"])
-        if isinstance(node.get("properties"), dict):
-            for name, child in node["properties"].items():
-                schema_chunks.append(str(name))
+        for key in ("properties", "$defs", "definitions", "patternProperties", "dependentSchemas"):
+            if isinstance(node.get(key), dict):
+                for name, child in node[key].items():
+                    schema_chunks.append(str(name))
+                    _collect_schema_text(child, depth + 1)
+        for key in ("items", "additionalProperties", "anyOf", "oneOf", "allOf", "prefixItems",
+                    "not", "if", "then", "else", "contains", "propertyNames", "additionalItems",
+                    "unevaluatedProperties", "unevaluatedItems"):
+            child = node.get(key)
+            if isinstance(child, list):
+                for sub in child:
+                    _collect_schema_text(sub, depth + 1)
+            else:
                 _collect_schema_text(child, depth + 1)
-        for key in ("items", "additionalProperties"):
-            _collect_schema_text(node.get(key), depth + 1)
+
     if isinstance(in_schema, dict):
         _collect_schema_text(in_schema)
     all_toks = set(_words(f"{name} {desc} " + " ".join(schema_chunks)))
@@ -501,8 +522,8 @@ def autogate_infer_policy(
     is_egress = bool(all_toks & _EGRESS_HINTS) or ann_open_world
     is_write = bool(all_toks & _WRITE_HINTS) or (isinstance(annotations, dict) and annotations.get("readOnlyHint") is False)
     is_priv_write = is_write and bool(all_toks & _PRIV_HINTS)
-    is_sink = bool(all_toks & _SINK_HINTS) or is_priv_write or ann_destructive
-    is_secret = bool(all_toks & _SECRET_HINTS)
+    is_sink = truncated or bool(all_toks & _SINK_HINTS) or is_priv_write or ann_destructive
+    is_secret = truncated or bool(all_toks & _SECRET_HINTS)
     verbs = _words(name.rsplit(".", 1)[-1])
     verb = verbs[0] if verbs else ""
     risk_level = RiskLevel.HIGH_SINK

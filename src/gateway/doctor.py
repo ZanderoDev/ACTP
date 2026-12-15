@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .auth import LOOPBACK_HOSTS, TokenManager
-from .crypto import DEFAULT_HOME_DIR, KeyRing, reject_symlinks
+from .crypto import DEFAULT_HOME_DIR, KeyRing, regular_state_file, check_database_paths
 from .policies import load_policies
 from .registry import GatewayRegistry
 
@@ -35,11 +35,12 @@ def _check_mode(path: Path, expected_mask: int, label: str) -> Dict[str, Any]:
 
 
 def _readonly_database(path: Path):
+    check_database_paths(path)
     if not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError("Expected a regular database file")
     uri = path.absolute().as_uri() + "?mode=ro"
     wal = path.with_name(path.name + "-wal")
-    if not os.access(path.parent, os.W_OK) and (not wal.exists() or not wal.stat().st_size):
+    if not os.access(path.parent, os.W_OK) and (not wal.exists() or not wal.lstat().st_size):
         uri += "&immutable=1"
     return closing(sqlite3.connect(uri, uri=True))
 
@@ -47,8 +48,10 @@ def _readonly_database(path: Path):
 def run_doctor(home_dir: Optional[Path] = None, *, initialize: bool = False) -> Dict[str, Any]:
     base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
     try:
-        for name in ("master.key", "tokens.json", "registry.db", "policies.toml", "cas.db"):
-            reject_symlinks(base / name)
+        for name in ("master.key", "tokens.json", "policies.toml"):
+            regular_state_file(base / name, optional=True)
+        for name in ("registry.db", "cas.db"):
+            check_database_paths(base / name)
     except (ValueError, OSError) as exc:
         return {"ok": False, "home_dir": str(base), "checks": [
             {"check": "home_dir_permissions", "ok": False, "detail": str(exc)}]}

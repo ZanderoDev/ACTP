@@ -16,7 +16,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib
 
-from .crypto import DEFAULT_HOME_DIR, ensure_secure_dir
+from .crypto import DEFAULT_HOME_DIR, ensure_secure_dir, regular_state_file, read_state_text, secret_lock, atomic_write_secret
 
 
 NAMESPACE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,47}")
@@ -111,17 +111,17 @@ class PolicyConfig:
 def ensure_default_policies(home_dir: Optional[Path] = None) -> Path:
     base = ensure_secure_dir(Path(home_dir) if home_dir else DEFAULT_HOME_DIR)
     path = base / "policies.toml"
-    if not path.exists():
-        path.write_text(DEFAULT_POLICIES_TOML, encoding="utf-8")
-        if os.name == "posix":
-            os.chmod(path, 0o600)
+    if regular_state_file(path, optional=True) is None:
+        with secret_lock(base / "policies.lock"):
+            if regular_state_file(path, optional=True) is None:
+                atomic_write_secret(path, DEFAULT_POLICIES_TOML.encode("utf-8"))
     return path
 
 
 def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -> PolicyConfig:
     base = Path(home_dir) if home_dir else DEFAULT_HOME_DIR
     path = ensure_default_policies(base) if initialize else base / "policies.toml"
-    raw = path.read_text(encoding="utf-8")
+    raw, _ = read_state_text(path)
     data = tomllib.loads(raw)
     def reject_unknown(table, supported, section):
         unknown = set(table) - supported
@@ -141,8 +141,9 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
     for key in ("port", "cas_ttl_sec", "approval_ttl_sec"):
         if key in gw and (type(gw[key]) is not int or gw[key] <= 0):
             raise ValueError(f"gateway.{key} must be a positive integer")
-    if gw.get("approval_ttl_sec", 300) > 31536000:
-        raise ValueError("approval_ttl_sec exceeds one year")
+    for key in ("approval_ttl_sec", "cas_ttl_sec"):
+        if gw.get(key, 0) > 31536000:
+            raise ValueError(f"{key} exceeds one year")
     if gw.get("port", 1400) > 65535:
         raise ValueError("gateway.port exceeds 65535")
     if not isinstance(df.get("use_autogate", True), bool):

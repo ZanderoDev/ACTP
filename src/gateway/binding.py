@@ -171,7 +171,7 @@ def _http_post_jsonrpc(
         with _SAFE_HTTP_OPENER.open(req, timeout=timeout_sec) as resp:
             if extra_headers is not None and payload.get("method") == "initialize":
                 sid = resp.headers.get("Mcp-Session-Id")
-                if sid:
+                if sid is not None:
                     if not re.fullmatch(r"[!-~]{1,512}", sid):
                         raise ACTPError("UPSTREAM_PROTOCOL_ERROR", "Invalid MCP session header.")
                     extra_headers["Mcp-Session-Id"] = sid
@@ -199,15 +199,36 @@ def _http_post_jsonrpc(
         raise ACTPError("UPSTREAM_HTTP_ERROR", f"HTTP {exc.code}: {err_body[:200]}") from exc
 
 
-def _stdio_request(command: List[str], timeout: float, call: Optional[Dict[str, Any]] = None) -> Any:
+def _stdio_request(command: List[str], timeout: float, call: Optional[Dict[str, Any]] = None,
+                   *, verify=None) -> Any:
     adapter = MCPStdioAdapter(command, "gateway", rpc_timeout_sec=timeout)
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        adapter.rpc_timeout_sec = deadline - time.monotonic()
+        if adapter.rpc_timeout_sec <= 0:
+            raise ACTPError("UPSTREAM_UNAVAILABLE", "Stdio discovery deadline exceeded.")
+
+    def page(params):
+        remaining()
+        return adapter._rpc("tools/list", params)
+
     try:
         try:
             adapter.start(LEGACY_MCP_VERSION)
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ACTPError) as exc:
             raise ACTPError("UPSTREAM_UNAVAILABLE", "Stdio initialization failed.") from exc
         if call is None:
-            return collect_tool_pages(lambda params: adapter._rpc("tools/list", params))
+            return collect_tool_pages(page)
+        if verify is not None:
+            # Every stdio launch is a new session. Verify the actual process
+            # that will execute the call, without granting each page a new timeout.
+            try:
+                snapshot = collect_tool_pages(page)
+            except (OSError, RuntimeError, ACTPError) as exc:
+                raise ACTPError("UPSTREAM_UNAVAILABLE", "Stdio discovery failed before invocation.") from exc
+            verify(snapshot)
+        remaining()
         return adapter._rpc("tools/call", call)
     except RuntimeError as exc:
         raise ACTPError("UPSTREAM_TOOL_ERROR" if call else "UPSTREAM_ERROR", str(exc)) from exc
@@ -452,6 +473,19 @@ class UpstreamBinder:
         timeout_sec: float = 15.0,
     ) -> Any:
         """Invoke a bound upstream MCP tool. Raises UpstreamTransportUncertainError on post-send drop."""
+        def verify(snapshot):
+            if source.get("source_id"):
+                candidates = [item for item in snapshot or [] if isinstance(item, dict) and item.get("name") == raw_name]
+                pinned = self.registry.get_tool(f"{source['name']}.{_local_name(raw_name)}")
+                fresh = _classify_tools(source["name"], candidates, self.policy) if len(candidates) == 1 else []
+                if (not pinned or not fresh or pinned["source_id"] != source["source_id"]
+                        or pinned["raw_name"] != raw_name
+                        or any(pinned[field] != fresh[0][field] for field in
+                               ("schema_fingerprint", "inferred_risk", "summary"))
+                        or (pinned.get("autogate_ifc_json") and
+                            json.loads(pinned["autogate_ifc_json"]) != fresh[0]["autogate_ifc"])):
+                    raise ACTPError("SECURITY_RUG_PULL_DETECTED", "Upstream definition changed. Review before sync.")
+
         call_payload = {
             "jsonrpc": "2.0",
             "id": 10,
@@ -482,17 +516,7 @@ class UpstreamBinder:
                 if session is None:
                     raise ACTPError("UPSTREAM_UNAVAILABLE", "Session expired during discovery.")
             version, headers = session
-            if source.get("source_id"):
-                candidates = [item for item in snapshot or [] if isinstance(item, dict) and item.get("name") == raw_name]
-                pinned = self.registry.get_tool(f"{source['name']}.{_local_name(raw_name)}")
-                fresh = _classify_tools(source["name"], candidates, self.policy) if len(candidates) == 1 else []
-                if (not pinned or not fresh or pinned["source_id"] != source["source_id"]
-                        or pinned["raw_name"] != raw_name
-                        or any(pinned[field] != fresh[0][field] for field in
-                               ("schema_fingerprint", "inferred_risk", "summary"))
-                        or (pinned.get("autogate_ifc_json") and
-                            json.loads(pinned["autogate_ifc_json"]) != fresh[0]["autogate_ifc"])):
-                    raise ACTPError("SECURITY_RUG_PULL_DETECTED", "Upstream definition changed. Review before sync.")
+            verify(snapshot)
             if version in LEGACY_MCP_VERSIONS:
                 call_payload["params"].pop("_meta")
         try:
@@ -501,7 +525,7 @@ class UpstreamBinder:
                                           timeout_sec=timeout_sec, extra_headers=headers)
             else:
                 call_payload["params"].pop("_meta")
-                result = _stdio_request(list(source["command"] or []), timeout_sec, call_payload["params"])
+                result = _stdio_request(list(source["command"] or []), timeout_sec, call_payload["params"], verify=verify)
                 resp = {"result": result}
         except ACTPError as exc:
             if exc.code == "UPSTREAM_SESSION_EXPIRED" and source["transport"] == "http":
