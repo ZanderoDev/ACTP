@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Algebraic Capability Transport Protocol (ACTP) - Specification, IETF Draft &amp; Research</title>
-  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp), Dual-Lattice IFC security audit (155/155 blocked), and MCP vs ACTP research benchmarks for Algebraic Capability Transport Protocol (ACTP) v1.2.1.">
+  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp), Dual-Lattice IFC security audit (155/155 passed), and paired live extraction and local load measurements for Algebraic Capability Transport Protocol (ACTP) v1.2.2.">
   <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
   <meta name="author" content="M. Ilham Mufid">
   <link rel="canonical" href="https://zanderodev.github.io/ACTP/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.1">
+  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.2">
   <meta property="og:description" content="Sandbox-free LLM agent tool execution with ACTP-IR, Dual-Lattice Information Flow Control, and Dual-Era MCP Gateway. Read the ACTP Internet-Draft on the IETF Datatracker.">
   <meta property="og:url" content="https://zanderodev.github.io/ACTP/">
   <meta property="og:image" content="https://zanderodev.github.io/ACTP/assets/actp_architecture.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.1">
-  <meta name="twitter:description" content="ACTP Internet-Draft, 155/155 red-team security audit, and ACTP vs MCP token benchmarks.">
+  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.2">
+  <meta name="twitter:description" content="ACTP Internet-Draft, 155/155 project security checks, and paired live extraction benchmarks.">
   <link rel="stylesheet" href="./styles.css">
   <script type="application/ld+json">
   {
@@ -31,7 +31,7 @@
           "url": "https://github.com/ZanderoDev"
         },
         "datePublished": "2026-12-10",
-        "dateModified": "2026-12-14",
+        "dateModified": "2026-12-16",
         "url": "https://zanderodev.github.io/ACTP/",
         "sameAs": [
           "https://datatracker.ietf.org/doc/draft-mufid-actp/",
@@ -49,7 +49,7 @@
       {
         "@type": "SoftwareSourceCode",
         "name": "ACTP",
-        "version": "1.2.1",
+        "version": "1.2.2",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "codeRepository": "https://github.com/ZanderoDev/ACTP",
         "programmingLanguage": ["Python", "Rust"],
@@ -70,7 +70,7 @@
     <div class="container nav-bar">
       <a class="brand" href="#top">
         <span>ACTP</span>
-        <span class="brand-version">v1.2.1</span>
+        <span class="brand-version">v1.2.2</span>
       </a>
       <button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <nav aria-label="Primary navigation">
@@ -90,7 +90,7 @@
     <section id="top" class="masthead">
       <div class="container masthead-grid">
         <div>
-          <p class="kicker">Research prototype &nbsp; / &nbsp; Apache 2.0</p>
+          <p class="kicker">Python release &nbsp; / &nbsp; Apache 2.0</p>
           <h1>Algebraic<br>Capability<br>Transport Protocol<span>.</span></h1>
           <p class="lead">An AI agent writes a plan. ACTP checks permissions, runs the tools and returns only the data the caller can read.</p>
           <div class="action-row">
@@ -110,7 +110,7 @@
           </div>
           <a href="https://pypi.org/project/actp/">PyPI ↗</a>
           <a href="https://github.com/ZanderoDev/ACTP-RS">Rust ↗</a>
-          <a href="#guides">Integration guides ↓</a>
+          <a href="./ietf/draft-mufid-actp-04.xml" download>Draft XML for review ↓</a>
         </div>
       </div>
     </section>
@@ -134,7 +134,7 @@
               <li><strong>Total-functional AST:</strong> Bounded acyclic dataflow pipelines (<code>filter</code>, <code>sort</code>, <code>select</code>, <code>slice</code>, <code>join</code>, <code>group_count</code>, <code>count</code>) with no loops, recursion, <code>import</code>, or <code>eval</code>.</li>
               <li><strong>Strict tool naming:</strong> Every callable tool must match <code>namespace.tool</code> with reserved <code>actp.*</code> protection and explicit <code>allow_overwrite</code> collision guards.</li>
               <li><strong>State-Budgeted Thompson NFA:</strong> Compile-time NFA state/epsilon budgets (<code>&lt;= 512</code> states, <code>&lt;= 1,024</code> epsilons, depth <code>&lt;= 16</code>) with pre-allocation bounded-repeat explosion checks guarantee linear <code>O(|P| * |T|)</code> matching with zero backtracking.</li>
-              <li><strong>Capability handles &amp; monotonic registers:</strong> Large tool outputs stay in the broker CAS and return signed <code>cap://&lt;id&gt;.&lt;hmac&gt;</code> handles alongside compact append-only session register aliases (<code>$0..$255</code>, resolved via <code>cap("$0")</code>).</li>
+              <li><strong>Capability handles &amp; monotonic registers:</strong> Large tool outputs stay in the broker CAS and return signed <code>cap://&lt;id&gt;.&lt;hmac&gt;</code> handles alongside compact append-only session register aliases (<code>$0..$255</code>, resolved via <code>cap("$0")</code>). After exhaustion, new handles omit the alias by default. Strict mode rejects allocation.</li>
             </ul>
           </div>
           <div class="code-wrap">
@@ -155,7 +155,7 @@ return summary</code></pre>
               <li><strong>Confidentiality lattice:</strong> Tracks explicit reader sets (<code>PUBLIC</code>, principal allowlists) so restricted records cannot leak into external egress sinks.</li>
               <li><strong>Integrity lattice:</strong> Separates <code>TRUSTED</code> control-plane inputs from <code>UNTRUSTED</code> external tool data; untrusted data cannot trigger <code>HIGH_SINK</code> actions without an explicit single-use approval token.</li>
               <li><strong>Control-plane tainting:</strong> Branching or templating on untrusted values propagates integrity taint to prevent indirect prompt injection laundering.</li>
-              <li><strong>Declarative linear ValueGuards &amp; atomic approvals:</strong> Broker-side loop-free predicates (<code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>in</code>, <code>startswith</code>, plus 1-level <code>$0.field</code> column projection) authorize <code>ENDORSED -&gt; HIGH_SINK</code> calls under <code>TRUSTED</code> control-plane taint; single-use approval tokens remain bound to tool name and canonical argument hash under 20-thread race tests.</li>
+              <li><strong>Write policy</strong> — LOW_WRITE accepts trusted or endorsed inputs by default. A guard can authorize only its named endorsed argument under trusted control flow. Gateway approvals are single-use. Reconcile unknown outcomes before retrying.</li>
             </ul>
           </div>
           <div class="code-wrap">
@@ -175,7 +175,7 @@ Replay:     approval.status == CONSUMED =&gt; REJECT (0 upstream re-runs)</code>
               <li><strong>Dual-Era MCP:</strong> Serves MCP <code>2026-07-28</code> stateless core (<code>server/discover</code>, strict <code>MCP-Protocol-Version</code> parity) alongside legacy <code>2025-11-25</code> / <code>2025-06-18</code> / <code>2025-03-26</code> clients.</li>
               <li><strong>Per-harness isolation:</strong> Dedicated Bearer tokens with live hot-reload revocation (instant HTTP 401 without daemon restart), Host/Origin loopback guards, and HKDF-SHA256 CAS separation.</li>
               <li><strong>Universal Binding:</strong> Binds external HTTP or Stdio MCP servers behind a single gateway with strict <code>http</code>/<code>https</code> URL validation, redirect protection, and upstream tool name allowlists.</li>
-              <li><strong>SkillForge:</strong> Generates sanitized per-namespace <code>SKILL.md</code> files with NFKC + zero-width/bidi stripping before prompt-injection filtering.</li>
+              <li><strong>SkillForge:</strong> Omits upstream descriptions from generated skills. Review each diff before approval.</li>
             </ul>
           </div>
           <div class="code-wrap">
@@ -207,58 +207,11 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
 
     <section id="benchmarks" class="section">
       <div class="container">
-        <h2>ACTP vs MCP benchmarks</h2>
-        <p class="section-intro">
-          Measured effective token cost across multi-turn tool workloads from <code>results/head_to_head_benchmarks.csv</code> and latency stress profiles from <code>results/latency_stress_results.json</code>.
-        </p>
-
-        <div class="controls-row">
-          <div class="toggle-group" role="group" aria-label="Select tokenizer">
-            <button class="toggle-btn" type="button" data-tokenizer="bpe" aria-pressed="true">BPE Approx</button>
-            <button class="toggle-btn" type="button" data-tokenizer="token_re" aria-pressed="false">Token Regex</button>
-          </div>
-          <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/head_to_head_benchmarks.csv" rel="noopener">View raw CSV on GitHub</a>
-        </div>
-
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Workload</th>
-                <th>Architecture</th>
-                <th class="num">Turns</th>
-                <th class="num">Uncached In</th>
-                <th class="num">Cached In</th>
-                <th class="num">Output</th>
-                <th class="num">Effective Cost</th>
-              </tr>
-            </thead>
-            <tbody id="bench-tbody"></tbody>
-          </table>
-        </div>
-
-        <div class="metrics-grid" aria-label="Latency and stress test results">
-          <div class="metric-item">
-            <p class="metric-val">0.634 ms</p>
-            <p class="metric-label">Plan p50 latency (500 plans x 200 rows)</p>
-          </div>
-          <div class="metric-item">
-            <p class="metric-val">0.932 ms</p>
-            <p class="metric-label">Plan p99 latency (pure Python broker)</p>
-          </div>
-          <div class="metric-item">
-            <p class="metric-val">52.72 ms</p>
-            <p class="metric-label">20,000-row join with CAS spillover</p>
-          </div>
-          <div class="metric-item">
-            <p class="metric-val">99.6%</p>
-            <p class="metric-label">Effective cost reduction vs MCP-Naive (Workload A, BPE)</p>
-          </div>
-        </div>
-
+        <h2>Live extraction and gateway load</h2>
+        <p class="section-intro">Both methods produced six exact answers on the same six synthetic documents. Tiered extraction used 93.43% fewer input and output tokens. Summed API time increased by 2.308 seconds. This compares two extraction strategies on gpt-6.2-astra.</p>
         <figure class="figure-box">
-          <img src="./assets/actp_benchmark_analysis.png" alt="Standard MCP and ACTP token use, turns and elapsed time for two recorded tasks." width="1200" height="675" loading="lazy">
-          <figcaption>Figure 3. Two tasks measured with standard MCP and ACTP. <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json">View the inputs and measurements</a>.</figcaption>
+          <img src="./assets/actp_benchmark_analysis.png" alt="Full input used 11,650 tokens versus 765 tiered. The local gateway completed 72,000 requests without an error." width="1200" height="600" loading="lazy">
+          <figcaption>Figure 3. <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/paired_extraction_astra.json">Provider counts by document</a> and <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/qualification.json">gateway results</a>. The one-hour Linux test used 20 local sessions without model calls. The 95th percentile was 29.12 ms.</figcaption>
         </figure>
       </div>
     </section>
@@ -267,7 +220,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
       <div class="container">
         <h2>Security test results</h2>
         <p class="section-intro">
-          The project’s <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json">test report</a> records 155 of 155 probes blocked. ACTP is a research prototype and has not undergone an independent production security audit.
+          The project’s <a href="https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json">test report</a> reports 155 of 155 checks passed. ACTP has not undergone an independent production security audit.
         </p>
 
         <div class="controls-row">
@@ -282,35 +235,35 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
           <table>
             <thead>
               <tr>
-                <th>Adversarial Probe Category</th>
+                <th>Security check category</th>
                 <th class="num">Blocked / Total</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody id="sec-tbody">
-            <tr><td>AST Sandbox Escape</td><td class="num">12 / 12</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Template Traversal</td><td class="num">4 / 4</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>ReDoS Protection</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Dual Lattice IFC</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Q Extract Entropy</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Runtime Schema Guard</td><td class="num">2 / 2</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Crypto Handle Approval</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Vault And DoS</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Reviewer Exploit Probes</td><td class="num">14 / 14</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Deep Self Audit Probes</td><td class="num">17 / 17</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>External Audit Probes</td><td class="num">10 / 10</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a6 Probes</td><td class="num">4 / 4</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a7 Probes</td><td class="num">5 / 5</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a8 Probes</td><td class="num">4 / 4</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Autonomous Deep Audit Probes</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Full Repo Audit Probes</td><td class="num">6 / 6</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a12 Probes</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a14 Probes</td><td class="num">5 / 5</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a15 Probes</td><td class="num">3 / 3</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a16 Probes</td><td class="num">2 / 2</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>Pentest v010a17 Probes</td><td class="num">19 / 19</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            <tr><td>ValueGuard &amp; Register Probes</td><td class="num">8 / 8</td><td><span class="status-pass">BLOCKED</span></td></tr>
-            </tbody>
+            <tr><td>AST Sandbox Escape</td><td class="num">12 / 12</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Template Traversal</td><td class="num">4 / 4</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>ReDoS Protection</td><td class="num">6 / 6</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Dual Lattice IFC</td><td class="num">8 / 8</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Q Extract Entropy</td><td class="num">3 / 3</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Runtime Schema Guard</td><td class="num">2 / 2</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Crypto Handle Approval</td><td class="num">6 / 6</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Vault And DoS</td><td class="num">3 / 3</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Reviewer Exploit Probes</td><td class="num">14 / 14</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Deep Self Audit Probes</td><td class="num">17 / 17</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>External Audit Probes</td><td class="num">10 / 10</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a6 Probes</td><td class="num">4 / 4</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a7 Probes</td><td class="num">5 / 5</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a8 Probes</td><td class="num">4 / 4</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Autonomous Deep Audit Probes</td><td class="num">6 / 6</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Full Repo Audit Probes</td><td class="num">6 / 6</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a12 Probes</td><td class="num">8 / 8</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a14 Probes</td><td class="num">5 / 5</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a15 Probes</td><td class="num">3 / 3</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a16 Probes</td><td class="num">2 / 2</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>Pentest v010a17 Probes</td><td class="num">19 / 19</td><td><span class="status-pass">PASS</span></td></tr>
+            <tr><td>v110 ValueGuard Probes</td><td class="num">8 / 8</td><td><span class="status-pass">PASS</span></td></tr>
+          </tbody>
           </table>
         </div>
       </div>
@@ -353,7 +306,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
         <div class="two-col">
           <div class="code-wrap">
             <div class="code-head">
-              <span>Python (ACTP v1.2.1)</span>
+              <span>Python (ACTP v1.2.2)</span>
               <button class="copy-btn" type="button" data-copy-target="code-py">Copy</button>
             </div>
             <pre><code id="code-py">pip install actp
@@ -378,7 +331,7 @@ cargo run --release --bin actp-cli -- doctor</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-row">
-      <div>Algebraic Capability Transport Protocol (ACTP) v1.2.1 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
+      <div>Algebraic Capability Transport Protocol (ACTP) v1.2.2 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
       <div class="footer-links">
         <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/" rel="noopener">IETF Datatracker</a>
         <a href="https://pypi.org/project/actp/" rel="noopener">PyPI</a>

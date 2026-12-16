@@ -80,7 +80,7 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
-### Gateway behavior in this checkout
+### Gateway behavior and upgrade notes
 
 See [stability criteria](STABILITY.md) for the clean wheel test, dependency decisions, session migration and release requirements.
 
@@ -124,7 +124,7 @@ Once all 256 aliases are allocated, new handles still succeed without `reg` and 
 
 - **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` states, `<= 1024` epsilon transitions)**: Replaces rigid syntactic regex bans with compile-time NFA state/epsilon budgets, pre-allocation bounded-repeat explosion protection (`(a{100}){100}` -> `UNSAFE_REGEX`), and visited-set epsilon-closure cycle safety (`(a*)+`), allowing practical patterns (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) in guaranteed `O(|P| * |T|)` linear time.
-- **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JCS arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval only for guarded arguments when both PC and control plane are trusted and every guard passes.
+- **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JSON arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval only for guarded arguments when both PC and control plane are trusted and every guard passes.
 
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
@@ -181,68 +181,21 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 
 ---
 
-## Empirical Benchmark Summary (Synced with `results/`)
+## Live extraction and gateway reliability
 
-| Evaluation | Measured Result (`results/`) | Scope / Caveat |
-|---|---|---|
-| **Core, Gateway & Feature Suites** | **16/16** core · **8/8** gateway · **4/4** features PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, [feature tests](tests/) (0 warnings) |
-| **Adversarial Security Probes** | **155/155 BLOCKED (100.0%)** (`results/security_audit_results.json`) | All 155 vectors (22 categories) (State-Budgeted NFA DoS `(a{100}){100}` / `(a*)+`, forged register `$00`, `ValueGuard` bypasses, terminal `readers`, parallel idempotency, Saga-on-CAS-fail, pinned RAM, SQLite restart, 20-thread TOCTOU) |
-| **Fuzzing & 20-Thread Concurrency Gate** | **100,020 ops · 0 failures** (`1.13 s`) | Reproducible `benchmarks/bench_fuzz_concurrency.py` (AST/NFA/CAS/register/ValueGuard + 20-thread TOCTOU) |
-| **Rust Reference Parity (`ACTP-RS`)** | **41/41 PASS** (`cargo test --release`, 0 warnings) | 37 conformance/security + 4 gateway tests in [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
-| **Simulated Baselines - Workload A** *(100 tools, 4,820 logs, `~4c/tok`)* | **1,765.3** (**244.07×** vs MCP-Naive, **34.54×** vs MCP-Cached, **19.1%** vs VMP, **+0.5%** vs Code Mode) | `baselines.py` simulates MCP/VMP/Code Mode payloads & cost weights ($\alpha=0.1, \beta=5.0$) |
-| **Simulated Baselines - Workload B** *(3,190-tok Full-Read, `~4c/tok`)* | **5,280.9** in 3 turns (**-12.5%** & 2 fewer turns vs VMP) | Simulated baseline comparison |
-| **Simulated Baselines - Workload C** *(250 tools, 4-hop, `~4c/tok`)* | **1,801.7** (**433.43×** vs MCP-Naive, **80.29×** vs MCP-Cached, **+2.8%** vs Code Mode) | Simulated baseline comparison |
-| **Broker Latency & Spillover** | 500 plans (200 rows): **p50 0.634 ms** (`p99 0.932 ms`); 20k-row join+spillover: **52.72 ms** | Single-machine local run (`results/latency_stress_results.json`) |
-| **Extensions Stress** *(1,000-tool SGIE, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87.5%** (5.77 ms, 0 MB neural); Tiered `q_extract` **-97.87%** tokens & **5/5** spoof conflicts caught; AutoGate **18/18 TPR / 0/12 FPR** | Evaluated on 16 discovery queries, 25 synthetic docs, and 30 synthetic tools |
-| **Live LLM & Q-LLM Pilot** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** accuracy, **0/6** hijacked, **-97.4%** Q-LLM tokens (`23,538 -> 611`) | Small pilot ($n=8, n=6$, single model); requires external API key via env vars (`bench_live_llm.py`) |
+![Total API tokens for six documents and separate gateway load test](assets/actp_benchmark_analysis.png)
 
-> **Scope & Limitations:** ACTP is a research prototype, not a production-certified security boundary. Multi-model LLM benchmarks (e.g., AgentDojo/BFCL), exact `tiktoken` BPE billing, full MCP HTTP SSE support, distributed Redis/S3 CAS clustering, OS-level process isolation for hard-killing hung tool handler threads (current `handler_timeout_sec` returns timeout via `ThreadPoolExecutor` without killing the background thread), and OS-level egress isolation for obfuscated malicious MCP tools remain future work.
+| Test | Result |
+|---|---|
+| Live plan generation, gpt-6.2-astra | 8/8 exact on the first attempt |
+| Six paired synthetic documents | 6/6 exact in each arm. Full documents used 11,650 tokens and tiered extraction used 765, down 93.43%. |
+| Summed API time | 36.585 s full vs 38.893 s tiered. One tiered case ran locally. |
+| Linux loopback, 20 sessions, 60 minutes | 72,000 successful requests, zero errors, 29.12 ms p95. No model calls. |
+| Regression and concurrency | 245 tests on Linux, 16 core cases, 155 security checks and 300,060 seeded operations with zero failures |
 
----
+Token counts include input and output. These fixed cases compare extraction strategies on one model. They cannot predict general savings against MCP or Code Mode. The project has no independent production security certification.
 
-## Repository Structure
-
-```text
-ACTP/
-├── assets/
-│   ├── actp_banner.jpg                  # Repository hero banner
-│   └── actp_architecture.png           # ACTP architecture schematic
-├── docs/
-│   ├── paper_actp_en.tex                # Publication-ready English LaTeX paper
-│   └── SECURITY_AND_BENCHMARK_AUDIT.md  # Security & benchmark audit report
-├── src/
-│   ├── __init__.py
-│   ├── actp_core.py                     # Core ACTP engine (pure Python stdlib)
-│   ├── actp_extensions.py               # FuelBoundedAlgebraicVM, ACTP-SGIE, tiered_q_extract, AutoGate
-│   └── baselines.py                     # Simulated baseline runners
-├── benchmarks/
-│   ├── run_all.py                       # Runs all 5 offline suites (requires numpy)
-│   ├── test_core_16.py
-│   ├── bench_security_redteam.py        # 155 adversarial security probes (22 categories)
-│   ├── bench_fuzz_concurrency.py        # Reproducible 100,020-op fuzz + 20-thread concurrency gate
-│   ├── bench_head_to_head.py            # Simulated baseline + latency benchmarks
-│   ├── bench_discovery_scale.py         # 500-tool BM25 vs SVD discovery
-│   ├── bench_breakthroughs.py           # 1,000-tool SGIE, Tiered q_extract, AutoGate, PC-Taint VM
-│   └── bench_live_llm.py                # Optional live LLM/Q-LLM pilot (env-var configured)
-├── results/                             # Raw JSON & CSV benchmark evidence
-├── requirements.txt
-├── LICENSE
-├── README.md                            # English README
-└── README.id.md                         # Indonesian README
-```
-
-## Live LLM Benchmark: Standard MCP vs. ACTP
-
-![ACTP and MCP token use, turns and elapsed time](assets/actp_benchmark_analysis.png)
-
-*(Raw evidence: [`results/live_mcp_vs_actp_gpt62.json`](results/live_mcp_vs_actp_gpt62.json); reproduction script: [`benchmarks/bench_live_mcp_vs_actp.py`](benchmarks/bench_live_mcp_vs_actp.py).)*
-
-Real API token usage and end-to-end latency measured live against the official `mcp-server-time` (`stdio`) and a 500-row production log triage task (zero retries, zero grammar-constrained decoding):
-
-| Live Workload | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | ACTP Advantage |
-|---|---|---|---|
-| **W1: Live `mcp-server-time` (5 RPCs)** | `2,592 tok` (3 turns, `44.21 s`) | **`397 tok`** (1 turn, `19.90 s`, broker `14.64 ms`) | **6.53× less tokens (-84.7%)**, **2.22× faster** |
-| **W2: 500-Row Log Triage (`ans = 36`)** | `2,146 tok` (2 turns, `22.76 s`) | **`153 tok`** (1 turn, `9.43 s`, broker `5.20 ms`) | **14.03× less tokens (-92.9%)**, **2.41× faster** |
+[Paired usage](results/paired_extraction_astra.json) · [Test data](results/qualification.json) · [Method and limits](STABILITY.md) · [Draft XML for review](docs/ietf/draft-mufid-actp-04.xml)
 
 ## Reproducing Offline Benchmarks
 

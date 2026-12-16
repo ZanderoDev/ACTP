@@ -25,7 +25,7 @@
   <img src="https://img.shields.io/badge/License-Apache-blue" alt="Apache License" />
 </p>
 
-**ACTP** (*Algebraic Capability Transport Protocol*) adalah prototipe riset lapisan *broker* transport antara LLM agen dan *tools*. ACTP menyatukan bahasa pipa *total-functional* (`ACTP-IR`) dengan `branch()` ber-PC-taint, bus memori *content-addressed* bertanda tangan HMAC 128-bit (`cap://`) dengan pemulihan `SQLite` lintas *restart*, kontrol aliran informasi *Dual-Lattice* yang ditegakkan hingga batas output akhir (`caller_principal`), serta adaptor transport MCP/vault *fail-closed*.
+**ACTP** (*Algebraic Capability Transport Protocol*) adalah implementasi referensi lapisan *broker* transport antara LLM agen dan *tools*. ACTP menyatukan bahasa pipa *total-functional* (`ACTP-IR`) dengan `branch()` ber-PC-taint, bus memori *content-addressed* bertanda tangan HMAC 128-bit (`cap://`) dengan pemulihan `SQLite` lintas *restart*, kontrol aliran informasi *Dual-Lattice* yang ditegakkan hingga batas output akhir (`caller_principal`), serta adaptor transport MCP/vault *fail-closed*.
 
 Seluruh suite *offline* dapat direproduksi lokal melalui `python3 benchmarks/run_all.py` (inti `src/actp_core.py` memakai Python *stdlib*; `run_all.py` memerlukan `numpy` untuk benchmark *discovery*/ekstensi - lihat `requirements.txt`).
 
@@ -132,7 +132,7 @@ Saat 256 alias terpakai, respons baru tetap berhasil tanpa `reg` dan menyertakan
 
 - **Session Register Alias Monotonik (`$0..$255`)**: Alias append-only per sesi untuk handle `cap://<cid>.<tag>` (dikembalikan sebagai `"reg": "$N"` dan diselesaikan lewat `cap("$0")`) tanpa silent eviction serta penolakan out-of-bounds (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` state, `<= 1024` transisi epsilon)**: Mengganti larangan sintaks regex kaku dengan pagar anggaran state/epsilon NFA saat kompilasi, proteksi ledakan repetisi sebelum alokasi memori (`(a{100}){100}` -> `UNSAFE_REGEX`), dan pelacakan siklus epsilon-closure (`(a*)+`), sehingga pola praktis (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) berjalan dalam waktu linear `O(|P| * |T|)`.
-- **Declarative Linear Value Guards (`ValueGuard`)**: Predikat deterministik bebas-loop di sisi broker (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) atas argumen JCS (konstanta statis atau referensi `$ref` berstatus `TRUSTED`, disiplin tipe ketat menolak float/koersi via `GUARD_TYPE_MISMATCH`), yang mengizinkan input `ENDORSED` ke `HIGH_SINK` tanpa approval manual hanya untuk argumen yang dijaga saat PC dan control plane tepercaya dan seluruh guard lolos.
+- **Declarative Linear Value Guards (`ValueGuard`)**: Predikat deterministik bebas-loop di sisi broker (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) atas argumen JSON (konstanta statis atau referensi `$ref` berstatus `TRUSTED`, disiplin tipe ketat menolak float/koersi via `GUARD_TYPE_MISMATCH`), yang mengizinkan input `ENDORSED` ke `HIGH_SINK` tanpa approval manual hanya untuk argumen yang dijaga saat PC dan control plane tepercaya dan seluruh guard lolos.
 
 
 Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server eksternal (HTTP & Stdio) di balik **Dual-Era MCP**, autentikasi Bearer per harness, Dual-Lattice IFC, persistent CAS berbasis HKDF, Approval Queue atomik, dan SkillForge:
@@ -189,35 +189,21 @@ Mekanisme inti di `src/actp_core.py` & `src/actp_extensions.py`:
 
 ---
 
-## Ringkasan Hasil Uji Empiris (Selaras dengan `results/`)
+## Ekstraksi live dan keandalan gateway
 
-| Evaluasi | Hasil Terukur (`results/`) | Ruang Lingkup / Catatan |
-|---|---|---|
-| **Uji Inti, Gateway & Fitur** | **16/16** inti · **8/8** gateway · **4/4** fitur PASS (`-W error`) | `benchmarks/test_core_16.py`, `tests/test_gateway_vnext.py`, [uji fitur](tests/) (0 warning) |
-| **Probe Keamanan Adversarial** | **155/155 BLOCKED (100,0%)** (`results/security_audit_results.json`) | Seluruh 155 vektor uji (22 kategori) (NFA DoS `(a{100}){100}` / `(a*)+`, pemalsuan register `$00`, bypass `ValueGuard`, *terminal readers*, *parallel idempotency*, Saga saat CAS gagal, batas keras RAM, pemulihan SQLite, TOCTOU 20 *thread*) |
-| **Fuzzing & Konkurensi 20-Thread** | **100.020 ops · 0 gagal** (`1,13 dtk`) | Skrip reprodusibel `benchmarks/bench_fuzz_concurrency.py` (AST/NFA/CAS/register/ValueGuard + TOCTOU 20 *thread*) |
-| **Paritas Referensi Rust (`ACTP-RS`)** | **41/41 PASS** (`cargo test --release`, 0 warning) | 37 uji konformansi/keamanan + 4 uji gateway di [`ZanderoDev/ACTP-RS`](https://github.com/ZanderoDev/ACTP-RS) |
-| **Simulated Baselines - Workload A** *(100 tool, 4.820 log, `~4c/tok`)* | **1.765,3** (**244,07×** vs MCP-Naive, **34,54×** vs MCP-Cached, **19,1%** vs VMP, **+0,5%** vs Code Mode) | `baselines.py` mensimulasikan *payload* MCP/VMP/Code Mode & bobot biaya ($\alpha=0.1, \beta=5.0$) |
-| **Simulated Baselines - Workload B** *(Full-Read 3.190 tok, `~4c/tok`)* | **5.280,9** dalam 3 giliran (**-12,5%** & 2 giliran lebih cepat vs VMP) | Perbandingan *simulated baseline* |
-| **Simulated Baselines - Workload C** *(250 tool, 4-hop, `~4c/tok`)* | **1.801,7** (**433,43×** vs MCP-Naive, **80,29×** vs MCP-Cached, **+2,8%** vs Code Mode) | Perbandingan *simulated baseline* |
-| **Latensi & Spillover** | 500 rencana (200 baris): **p50 0.634 ms** (`p99 0.932 ms`); 20k baris `join+spillover`: **52.72 ms** | Eksekusi lokal 1 mesin (`results/latency_stress_results.json`) |
-| **Uji Ekstensi** *(SGIE 1.000 tool, Tiered `q_extract`, AutoGate, `converge` VM)* | SGIE-1000 Hard Sem R@5 **87,5%** (5.77 ms, 0 MB neural); Tiered `q_extract` **-97,87%** token & **5/5** konflik *spoof*; AutoGate **18/18 TPR / 0/12 FPR** | Diuji pada 16 kueri, 25 dokumen sintetis, & 30 *tool* sintetis |
-| **Pilot LLM & Q-LLM Nyata** *(`nemotron-3.5-super-vl:free`, 0 CFG)* | `ACTP-IR` First-Try Compile & Exact **8/8**; Live Q-LLM `tiered_q_extract` **6/6** akurat, **0/6** ter-hijack, **-97,4%** token Q-LLM (`23.538 -> 611`) | Uji pilot kecil ($n=8, n=6$, 1 model); butuh env var API (`bench_live_llm.py`) |
+![Token API untuk enam dokumen dan uji beban gateway terpisah](assets/actp_benchmark_analysis.png)
 
-> **Ruang Lingkup & Batasan:** ACTP adalah prototipe riset, bukan sistem *production-certified*. Evaluasi multi-model (seperti AgentDojo/BFCL), tokenizer `tiktoken` aktual, dukungan SSE penuh MCP HTTP, klaster CAS terdistribusi (Redis/S3), isolasi proses level OS untuk menghentikan paksa *thread handler* yang macet (`handler_timeout_sec` saat ini mengembalikan timeout lewat `ThreadPoolExecutor` tanpa membunuh *thread* latar belakang), dan isolasi *egress* level OS untuk *tool* MCP berskema netral merupakan pengembangan lanjutan.
+| Pengujian | Hasil |
+|---|---|
+| Pembuatan rencana oleh gpt-6.2-astra | 8/8 tepat pada percobaan pertama |
+| Enam dokumen sintetis yang sama | Kedua metode benar 6/6. Dokumen penuh memakai 11.650 token dan ekstraksi bertingkat 765 token, hemat 93,43%. |
+| Total waktu panggilan API | Dokumen penuh 36,585 detik dan ekstraksi bertingkat 38,893 detik. Satu kasus selesai secara lokal. |
+| Linux lokal, 20 sesi, 60 menit | 72.000 permintaan berhasil, 0 gagal, p95 29,12 ms. Tanpa panggilan model. |
+| Regresi dan konkurensi | 245 tes Linux, 16 kasus inti, 155 pemeriksaan keamanan dan 300.060 operasi tanpa kegagalan |
 
-## Benchmark Live LLM: Standard MCP vs. ACTP
+Token mencakup input dan output. Sampel ini membandingkan dua metode ekstraksi pada satu model. Hasilnya tidak mengukur penghematan terhadap MCP atau Code Mode. ACTP belum menjalani audit keamanan produksi independen.
 
-![Penggunaan token, jumlah giliran, dan waktu ACTP dan MCP](assets/actp_benchmark_analysis.png)
-
-*(Data mentah: [`results/live_mcp_vs_actp_gpt62.json`](results/live_mcp_vs_actp_gpt62.json); skrip reproduksi: [`benchmarks/bench_live_mcp_vs_actp.py`](benchmarks/bench_live_mcp_vs_actp.py).)*
-
-Penggunaan token API asli dan latensi *end-to-end* yang diukur langsung melawan server resmi `mcp-server-time` (`stdio`) dan triage 500 baris log produksi (0 retry, 0 grammar-constrained decoding):
-
-| Beban Kerja Live | Standard MCP (Tool-Calling) | **ACTP (`ACTP-IR` 1-Shot)** | Keunggulan ACTP |
-|---|---|---|---|
-| **W1: Live `mcp-server-time` (5 RPC)** | `2.592 tok` (3 turn, `44,21 dtk`) | **`397 tok`** (1 turn, `19,90 dtk`, broker `14,64 ms`) | **6,53× lebih hemat (-84,7%)**, **2,22× lebih cepat** |
-| **W2: Triage 500 Baris Log (`ans = 36`)** | `2.146 tok` (2 turn, `22,76 dtk`) | **`153 tok`** (1 turn, `9,43 dtk`, broker `5,20 ms`) | **14,03× lebih hemat (-92,9%)**, **2,41× lebih cepat** |
+[Token per dokumen](results/paired_extraction_astra.json) · [Data uji](results/qualification.json) · [Metode dan batasan](STABILITY.md) · [XML draf untuk ditinjau](docs/ietf/draft-mufid-actp-04.xml)
 
 ## Cara Menjalankan Ulang
 

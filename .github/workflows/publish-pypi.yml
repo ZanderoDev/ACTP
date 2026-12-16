@@ -2,6 +2,8 @@ name: Publish ACTP to PyPI (Trusted Publishing)
 
 on:
   push:
+    branches: [main]
+    paths: ["RELEASE.md"]
     tags:
       - "v*"
   release:
@@ -13,6 +15,7 @@ permissions:
 
 jobs:
   verify-and-build:
+    if: github.event_name != 'push' || github.ref_type == 'tag' || github.event.head_commit.message == '[qualify] Release ACTP 1.2.2'
     name: Verify Suite & Build Distributions
     runs-on: ubuntu-latest
     steps:
@@ -26,6 +29,23 @@ jobs:
 
       - name: Install build tooling
         run: python -m pip install --upgrade pip build twine
+
+      - name: Check stable version and tag
+        env:
+          RELEASE_REF: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import os, tomllib
+          from packaging.version import Version
+          version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          if Version(version).is_prerelease or Version(version).is_devrelease:
+              raise SystemExit("Stable versions only")
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              if os.environ["RELEASE_REF"].removeprefix("v") != version:
+                  raise SystemExit("Tag and package version differ")
+          elif os.environ["GITHUB_EVENT_NAME"] == "push" and version != "1.2.2":
+              raise SystemExit("Unexpected release version")
+          PY
 
       - name: Run core, gateway (-W error), and red-team security suites
         run: |
@@ -67,3 +87,24 @@ jobs:
           # A GitHub release can follow an already published tag.
           skip-existing: ${{ github.event_name == 'release' }}
           print-hash: true
+
+  github-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: pypi-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: actp-python-dists
+          path: dist/
+      - name: Tag the published commit and attach the verified distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum dist/* > SHA256SUMS
+          gh release create 1.2.2 --target "$GITHUB_SHA" --title "ACTP 1.2.2" --notes-file RELEASE.md dist/* SHA256SUMS docs/ietf/draft-mufid-actp-04.xml

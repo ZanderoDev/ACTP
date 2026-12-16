@@ -1,0 +1,965 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!DOCTYPE rfc [
+  <!ENTITY nbsp    "&#160;">
+  <!ENTITY zwsp   "&#8203;">
+  <!ENTITY nbhy   "&#8209;">
+  <!ENTITY wj     "&#8288;">
+]>
+<?xml-stylesheet type="text/xsl" href="rfc2629.xslt" ?>
+<rfc xmlns:xi="http://www.w3.org/2001/XInclude" ipr="trust200902" docName="draft-mufid-actp-04" category="exp" submissionType="independent" tocInclude="true" sortRefs="true" symRefs="true" version="3">
+  <front>
+    <title abbrev="ACTP">Algebraic Capability Transport Protocol (ACTP)</title>
+    <seriesInfo name="Internet-Draft" value="draft-mufid-actp-04"/>
+    <author initials="M. I." surname="Mufid" fullname="M. Ilham Mufid">
+      <address>
+        <postal>
+          <country>Indonesia</country>
+        </postal>
+        <email>xzvdeveloper@gmail.com</email>
+      </address>
+    </author>
+    <date year="2026" month="December" day="16"/>
+    <area>Security</area>
+    <workgroup>Independent Submission</workgroup>
+    <keyword>LLM</keyword>
+    <keyword>AI Agents</keyword>
+    <keyword>Tool Calling</keyword>
+    <keyword>Information Flow Control</keyword>
+    <keyword>Capability Security</keyword>
+    <keyword>MCP</keyword>
+    <keyword>HKDF</keyword>
+    <keyword>Gateway</keyword>
+    <abstract>
+      <t>This document specifies an experimental interface between an agent and a broker that executes tool calls. A client discovers tools and submits a bounded dataflow plan. The broker can retain intermediate values and return session-scoped references. Integrity labels and reader sets constrain how values flow between operations. The experiment examines whether separate implementations agree on results, disclosure decisions, and tool invocation counts under the same policy. The document identifies a read-only subset for comparison and records limitations of two implementations.</t>
+    </abstract>
+  </front>
+  <middle>
+    <section anchor="introduction">
+      <name>Introduction</name>
+      <t>A client that needs a count over a remote table can send the filter and count together. The broker calls the source once and can return the count without placing the table in the model context. A separate concern is which values may reach another tool or the caller. The broker applies the host policy even when the client selected the wrong plan.</t>
+      <t>ACTP defines the interface at the client and broker boundary. A host supplies the tool registry, caller identity, session, and policy. The client selects operations. The broker validates and executes them. Tool handlers can depend on external state. Determinism claims in this document assume fixed inputs, handler results, resource limits, and policy.</t>
+      <t>The experiment in <xref target="experiment"/> separates observable behavior from the internal data structures of the broker. Agreement on a read-only result provides limited evidence. It does not establish agreement on all security decisions or compatibility of persistent storage.</t>
+      <section anchor="requirements-language">
+        <name>Requirements Language</name>
+        <t>The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 <xref target="RFC2119"/> <xref target="RFC8174"/> when, and only when, they appear in all capitals, as shown here.</t>
+      </section>
+    </section>
+    <section anchor="terminology">
+      <name>Terminology</name>
+      <dl>
+        <dt>Broker:</dt>
+        <dd>
+          <t>The trusted runtime component sitting between an LLM agent (the caller) and registered tools. It compiles plans, manages out-of-band storage, enforces IFC policies, and invokes tool handlers.</t>
+        </dd>
+        <dt>Caller Principal:</dt>
+        <dd>
+          <t>The identity string representing the agent or user session invoking the broker (for example, <tt>internal_ops</tt> or <tt>public_user</tt>). Terminal outputs are checked against this principal before leaving the broker.</t>
+        </dd>
+        <dt>Egress Principal:</dt>
+        <dd>
+          <t>The destination trust boundary declared by a tool (for example, <tt>internal_ops</tt> or <tt>EXTERNAL_UNVERIFIED</tt>). Confidentiality checks verify whether data is allowed to leave to this principal.</t>
+        </dd>
+        <dt>Capability Handle:</dt>
+        <dd>
+          <t>An opaque, session-bound reference formatted as <tt>cap://&lt;cid&gt;.&lt;tag&gt;</tt> that points to a value and its security label inside the broker's Content-Addressed Storage (CAS).</t>
+        </dd>
+        <dt>ACTP-IR:</dt>
+        <dd>
+          <t>The bounded, acyclic plan language submitted by an agent to <tt>actp.run</tt>.</t>
+        </dd>
+        <dt>Dual-Lattice Label:</dt>
+        <dd>
+          <t>A tuple <tt>(integrity, readers, provenance)</tt> attached to every value inside the broker, combining Biba-style integrity with decentralized reader-set confidentiality.</t>
+        </dd>
+        <dt>Quarantined Extractor (<tt>q_extract</tt>):</dt>
+        <dd>
+          <t>A broker-enforced extraction boundary that reads untrusted data and outputs only strictly typed, finite-domain values (bounded enums, booleans, or 12-bit integers) under hard entropy budgets.</t>
+        </dd>
+      </dl>
+    </section>
+    <section anchor="architecture-overview">
+      <name>Architecture Overview</name>
+      <t>An ACTP deployment separates control from data across four planes:</t>
+      <artwork><![CDATA[
++---------------------------------------------------------------+
+|                       LLM Agent (Caller)                      |
+|   Calls only 2 kernel primitives: actp.find() and actp.run()  |
++------------------------------+--------------------------------+
+                               |
+                               v
++---------------------------------------------------------------+
+|             ACTP Gateway Daemon (Optional Local Proxy)        |
+|  - Loopback HTTP / UDS / Stdio (Dual-Era MCP 2026-07-28/Leg.) |
+|  - Per-Harness Bearer Auth (Live Revoke) & Approval Queue     |
+|  - HKDF-SHA256 Master KeyRing & Persistent Registry           |
++------------------------------+--------------------------------+
+                               |
+                               v
++---------------------------------------------------------------+
+|                         ACTP Broker                           |
+|  1. Compiler & Preflight Verifier (AST whitelist + static IFC)|
+|  2. Out-of-Band CAS Memory Bus (cap://<cid>.<tag>, RAM/Disk)  |
+|  3. Runtime Engine (Pipes, branch, q_extract, Saga, Idem)     |
+|  4. Credential Vault (vault:// injection + output scrubbing)  |
++------------------------------+--------------------------------+
+                               |
+          +--------------------+--------------------+
+          v                                         v
++-------------------+                     +---------------------+
+| Local / Vaulted   |                     | External MCP Tools  |
+| Tools             |                     | (Stdio / HTTP)      |
+| (Declared policy) |                     | (Fail-closed + Pin) |
++-------------------+                     +---------------------+
+]]></artwork>
+      <section anchor="two-primitive-kernel-interface">
+        <name>Two-Primitive Kernel Interface</name>
+        <t>Instead of injecting hundreds of raw tool JSON schemas into every LLM turn, an ACTP broker exposes a fixed two-primitive kernel:</t>
+        <ol spacing="normal" type="1"><li>
+            <t><strong><tt>actp.find(query, detail="compact", k=5)</tt></strong>
+Discovers tools on demand.
+            </t>
+            <ul spacing="normal">
+              <li>
+                <t><tt>query="*"</tt> or <tt>detail="catalog"</tt>: Returns a compact namespace index (<tt>{"m": "cat", "n": &lt;count&gt;, "ns": {...}}</tt>).</t>
+              </li>
+              <li>
+                <t><tt>detail="compact"</tt>: Returns concise typed signatures (<tt>ns.fn(req:type,opt?:enum1|enum2)-&gt;ret !R|W|H</tt>), marking untrusted tools with the word <tt>UNTRUSTED</tt> enclosed in square brackets.</t>
+              </li>
+              <li>
+                <t><tt>detail="full"</tt>: Returns schema information (structural fields only for untrusted native gateway metadata) along with <tt>risk</tt>, <tt>egress</tt>, <tt>integrity</tt>, and a schema fingerprint in the <tt>hash</tt> field. The Python broker uses 16 hexadecimal characters for locally registered tools. Clients treat the fingerprint as opaque. For untrusted tools, free-text schema fields (<tt>description</tt>, <tt>title</tt>, <tt>examples</tt>, <tt>$comment</tt>) <bcp14>MUST</bcp14> be stripped, summaries <bcp14>MUST</bcp14> be sanitized and truncated to 160 characters, and ASCII control characters <bcp14>MUST</bcp14> be removed from tool and namespace names.</t>
+              </li>
+              <li>
+                <t>Returning any untrusted tool metadata from <tt>actp.find</tt> <bcp14>MUST</bcp14> taint the broker's <tt>control_plane_taint</tt> to <tt>UNTRUSTED</tt> so subsequent high-risk actions require explicit approval.</t>
+              </li>
+            </ul>
+          </li>
+          <li>
+            <t><strong><tt>actp.run(plan, approval_token=None)</tt></strong>
+Compiles, statically verifies (pre-flight), and executes an <tt>ACTP-IR</tt> plan. If pre-flight fails, zero tool handlers <bcp14>MUST</bcp14> be executed (<tt>side_effects = 0</tt>).</t>
+          </li>
+        </ol>
+        <t>Local tool registrations <bcp14>MUST</bcp14> conform to the dotted identifier syntax <tt>^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$</tt> (rejecting malformed names with <tt>INVALID_TOOL_NAME</tt>). The <tt>actp</tt> namespace is reserved (case-insensitive) for kernel primitives and <bcp14>MUST</bcp14> be rejected on local tool registration with <tt>RESERVED_NAMESPACE</tt>. Duplicate registrations for an existing tool name <bcp14>MUST</bcp14> fail with <tt>TOOL_COLLISION</tt> unless the host explicitly sets <tt>allow_overwrite=true</tt>. Tool metadata imported from untrusted remote sources <bcp14>MAY</bcp14> undergo control-character sanitization while preserving its <tt>UNTRUSTED</tt> integrity classification.</t>
+      </section>
+      <section anchor="wire-payload-examples">
+        <name>Wire Payload Examples</name>
+        <t>These examples show logical ACTP messages. In the native MCP binding the client invokes <tt>tools/call</tt> with the ACTP method as <tt>name</tt> and the parameters as <tt>arguments</tt>. The client reads the ACTP response from <tt>structuredContent</tt> when available. A text mirror of the same response is not a separate result. Transport errors and ACTP execution errors are distinct. The logical request below omits transport framing. Clients should supply an explicit <tt>k</tt> when a discovery limit matters. The Python broker and its native MCP gateway default to 5 and 10 respectively. The response examples illustrate independent outcomes.</t>
+        <section anchor="request-actprun">
+          <name>Request (<tt>actp.run</tt>)</name>
+          <sourcecode type="json"><![CDATA[
+{
+  "method": "actp.run",
+  "params": {
+    "plan": "a = ops.logs(svc=\"pay\")\nreturn a | slice(0, 5)"
+  }
+}
+]]></sourcecode>
+        </section>
+        <section anchor="inline-response-trusted-within-inlinecaptokens">
+          <name>Inline Response (<tt>TRUSTED</tt> within <tt>inline_cap_tokens</tt>)</name>
+          <t>The handle strings below are illustrative. Remove the final backslash and the following line break from each folded handle before parsing the JSON.</t>
+          <artwork><![CDATA[
+{
+  "ok": true,
+  "cap": "cap://04bd6c15c95faeb1057214015ad02ed5.\
+e10e3d97dad7bc7f0e87af64d06168ca",
+  "val": [
+    {"id": 2, "svc": "pay", "level": "ERROR", "ms": 840}
+  ]
+}
+]]></artwork>
+        </section>
+        <section anchor="reference-fingerprint-response-untrusted-content-withheld">
+          <name>Reference Fingerprint Response (<tt>UNTRUSTED</tt> Content Withheld)</name>
+          <artwork><![CDATA[
+{
+  "ok": true,
+  "mode": "ref",
+  "fp": {
+    "cap": "cap://9c41f0b238a7c11e5d2041f8b6739a01.\
+4b8e21a90f3c7d12e55a6081c39f42b7",
+    "type": "table",
+    "bytes": 18420,
+    "storage": "ram",
+    "integrity": "UNTRUSTED",
+    "readers": ["*"],
+    "meta": {"rows": 120, "col_count": 4},
+    "content_withheld": true,
+    "hint": "Use q_extract(handle, schema={...}) to extract."
+  }
+}
+]]></artwork>
+        </section>
+        <section anchor="structured-error-response-pre-flight-ifc-block">
+          <name>Structured Error Response (Pre-flight IFC Block)</name>
+          <sourcecode type="json"><![CDATA[
+{
+  "ok": false,
+  "stage": "preflight",
+  "code": "IFC_CONFIDENTIALITY_BLOCK",
+  "error": "Blocked flow into web.post.body.",
+  "side_effects": 0
+}
+]]></sourcecode>
+        </section>
+      </section>
+      <section anchor="adaptive-inline-vs-reference-return">
+        <name>Adaptive Inline vs. Reference Return</name>
+        <t>At the end of a successful <tt>actp.run</tt> execution:</t>
+        <ol spacing="normal" type="1"><li>
+            <t>The broker <bcp14>MUST</bcp14> check that the terminal value's <tt>readers</tt> set allows egress to <tt>caller_principal</tt>. If not, the broker <bcp14>MUST</bcp14> reject the return with <tt>IFC_TERMINAL_CONFIDENTIALITY_BLOCK</tt>.</t>
+          </li>
+          <li>
+            <t>If the plan ends in an assignment and therefore has no terminal expression, the broker returns <tt>completed_caps</tt>, filtered to include ONLY handles whose labels allow egress to <tt>caller_principal</tt>.</t>
+          </li>
+          <li>
+            <t>If the terminal value has <tt>integrity &gt;= UNTRUSTED</tt>, the broker <bcp14>MUST</bcp14> return a reference fingerprint (<tt>mode = "ref"</tt>) with <tt>content_withheld = true</tt> and redacted column/key names (<tt>col_count</tt> / <tt>key_count</tt> instead of raw strings), unless the host explicitly opted into raw untrusted returns (which <bcp14>MUST</bcp14> taint <tt>control_plane_taint = UNTRUSTED</tt>).</t>
+          </li>
+          <li>
+            <t>If the terminal value is <tt>TRUSTED</tt> or <tt>ENDORSED</tt> and its estimated token size is within <tt>inline_cap_tokens</tt> (default: <tt>8000</tt>), it is returned inline along with its <tt>cap://</tt> handle; otherwise it is returned as a <tt>ref</tt> fingerprint.</t>
+          </li>
+        </ol>
+      </section>
+    </section>
+    <section anchor="plan-language-specification-actp-ir">
+      <name>Plan Language Specification (ACTP-IR)</name>
+      <t><tt>ACTP-IR</tt> is parsed into an Abstract Syntax Tree (AST) and interpreted directly by the broker. Implementations <bcp14>MUST NOT</bcp14> pass plan text to <tt>eval()</tt>, <tt>exec()</tt>, or any general-purpose scripting runtime.</t>
+      <section anchor="formal-grammar-abnf">
+        <name>Formal Grammar (ABNF)</name>
+        <t>The following ABNF <xref target="RFC5234"/> with case-sensitive strings <xref target="RFC7405"/> defines the core syntax and operator precedence of <tt>ACTP-IR</tt> (where <tt>WSP</tt> and <tt>CRLF</tt> follow RFC 5234 and comments starting with <tt>#</tt> to end-of-line are ignored outside string literals):</t>
+        <sourcecode type="abnf"><![CDATA[
+plan          = *WSP *31( assignment sep ) final [ sep ] *WSP
+sep           = *WSP ( ";" *WSP *eol / 1*eol )
+eol           = ( CRLF / LF ) *WSP
+final         = assignment / return-stmt / expr
+assignment    = ident *WSP "=" *WSP expr
+return-stmt   = %s"return" 1*WSP expr
+
+expr          = atom *( *WSP "|" *WSP pipe-op )
+atom          = literal / list-lit / tuple-lit / dict-lit
+              / builtin-call / tool-call / ident
+
+tool-call     = ident "." ident "(" [ kwarg *( comma kwarg ) ] ")"
+builtin-call  = ( %s"cap" / %s"get" / %s"template"
+                / %s"branch" / %s"q_extract" )
+                "(" [ call-arg *( comma call-arg ) ] ")"
+call-arg      = kwarg / expr
+kwarg         = ident *WSP "=" *WSP expr
+comma         = *WSP "," *WSP
+
+pipe-op       = %s"filter(" pred-or ")"
+              / %s"select(" expr *( comma expr ) ")"
+              / %s"sort(" expr [ comma %s"desc=" expr ] ")"
+              / %s"group_count(" expr ")"
+              / %s"join(" expr comma %s"on=" expr ")"
+              / ( %s"slice" / %s"lines" ) "(" expr [ comma expr ] ")"
+              / %s"count()"
+
+pred-or       = pred-and *( 1*WSP %s"or" 1*WSP pred-and )
+pred-and      = pred-not *( 1*WSP %s"and" 1*WSP pred-not )
+pred-not      = %s"not" 1*WSP pred-not / pred-atom
+pred-atom     = "(" pred-or ")"
+              / ( %s"contains" / %s"regex" )
+                "(" ident comma string-lit ")"
+              / ident *WSP cmp-op *WSP pred-val
+              / ident 1*WSP member-op 1*WSP member-set
+cmp-op        = "==" / "!=" / "<=" / ">=" / "<" / ">"
+member-op     = %s"in" / %s"not" 1*WSP %s"in"
+member-set    = string-lit / "[" *WSP [ literal
+                *( comma literal ) ] *WSP "]"
+pred-val      = ident / literal
+ident         = ( ALPHA / "_" ) *( ALPHA / DIGIT / "_" )
+literal       = string-lit / number-lit / %s"True" / %s"False"
+              / %s"None"
+list-lit      = "[" *WSP [ expr *( comma expr ) ] *WSP "]"
+tuple-lit     = "(" *WSP expr comma [ expr *( comma expr ) ]
+                *WSP ")"
+dict-lit      = "{" *WSP [ dict-pair *( comma dict-pair ) ]
+                *WSP "}"
+dict-pair     = string-lit *WSP ":" *WSP expr
+string-lit    = DQUOTE *( %x20-21 / %x23-5B / %x5D-7E
+                / escape ) DQUOTE
+              / %x27 *( %x20-26 / %x28-5B / %x5D-7E / escape )
+                %x27
+escape        = %x5C ( DQUOTE / %x27 / %x5C / %s"n"
+                / %s"t" / %s"r" )
+number-lit    = [ "-" ] ( "0" / %x31-39 *DIGIT ) [ "." 1*DIGIT ]
+]]></sourcecode>
+        <t>A plan <bcp14>MUST</bcp14> have between 1 and 32 statements. Adjacent statements require a separator. Only assignments may precede another statement. A final bare expression returns its value. Pipelines associate to the left. Identifiers are case-sensitive and <bcp14>MUST NOT</bcp14> start with two underscores. The words <tt>return</tt>, <tt>and</tt>, <tt>or</tt>, <tt>not</tt>, <tt>in</tt>, <tt>True</tt>, <tt>False</tt>, and <tt>None</tt> are reserved. The grammar describes syntax. Binding, type, and arity checks still apply. The portable examples use a single LF or a semicolon between statements.</t>
+        <t>String literals use single or double quotes with backslash escaping (<tt>\"</tt>, <tt>\'</tt>, <tt>\\</tt>, <tt>\n</tt>, <tt>\t</tt>, <tt>\r</tt>). Non-finite floating-point constants (<tt>NaN</tt>, <tt>Infinity</tt>) <bcp14>MUST</bcp14> be rejected.</t>
+      </section>
+      <section anchor="semantics-of-built-ins-and-pipe-operators">
+        <name>Semantics of Built-ins and Pipe Operators</name>
+        <t>For ordering in <tt>filter</tt> and <tt>sort</tt>, brokers <bcp14>MUST</bcp14> compare integer operands exactly within their supported range. A comparison with a finite floating-point operand uses the value represented by that operand. A broker <bcp14>MUST NOT</bcp14> round an integer to a floating-point value in a way that changes the ordering. Equal numeric keys retain input order. The rule applies to values available to the evaluator. An upstream parser might already have lost information.</t>
+        <t>For example, given rows with integer keys 9007199254740993 and 9007199254740992 in that order, the predicate <tt>n &gt; 9007199254740992</tt> selects only the first row. Ascending sort places the second row first. This is a local precision test for implementations supporting that range. The portable exchange subset below uses smaller integers.</t>
+        <ul spacing="normal">
+          <li>
+            <t><strong>Built-in operators (5):</strong>
+            </t>
+            <ul spacing="normal">
+              <li>
+                <t><tt>cap("cap://&lt;cid&gt;.&lt;tag&gt;")</tt> or <tt>cap("$N")</tt>: Dereferences a previously issued capability handle or monotonic session register alias (<tt>$0..$255</tt>). The handle argument <bcp14>MUST</bcp14> be a static string literal at pre-flight.</t>
+              </li>
+              <li>
+                <t><tt>get(obj, "key")</tt>: Single-key object lookup (rejects empty or <tt>__dunder__</tt> keys).</t>
+              </li>
+              <li>
+                <t><tt>template("fmt {a}", a=expr)</tt>: Single-pass string interpolation using strict <tt>{identifier}</tt> placeholders only (no attribute access, no indexing, no format specifiers; max 32 placeholders; max <tt>65,536</tt> output characters).</t>
+              </li>
+              <li>
+                <t><tt>branch(cond_expr, then_expr, else_expr)</tt>: Lazy conditional evaluation that pushes the condition's label onto the program-counter stack (<tt>pc_stack</tt>) while evaluating the selected branch.</t>
+              </li>
+              <li>
+                <t><tt>q_extract(src_expr, schema={...})</tt>: Invokes the quarantined finite-domain extractor.</t>
+              </li>
+            </ul>
+          </li>
+          <li>
+            <t><strong>Dataflow pipe operators (<tt>|</tt>, 8):</strong>
+            </t>
+            <ul spacing="normal">
+              <li>
+                <t><tt>filter(predicate)</tt>: Filters list rows or string lines using strict typed comparisons (no <tt>bool</tt>/<tt>int</tt> conflation, no cross-type string/number ordering), <tt>contains()</tt>, and <tt>regex()</tt>.</t>
+              </li>
+              <li>
+                <t><tt>select("col1", ...)</tt>: Projects specified fields from a table or object.</t>
+              </li>
+              <li>
+                <t><tt>sort("col", desc=False)</tt>: Stable sort by the specified field. For portable execution, use one scalar type and a present, non-null key in every row. Relative ordering of heterogeneous keys is outside the comparison subset.</t>
+              </li>
+              <li>
+                <t><tt>group_count("col")</tt>: Counts occurrences per key. Clients compare JSON objects by member name and count, independent of member order.</t>
+              </li>
+              <li>
+                <t><tt>join(other, on="key")</tt>: Inner hash-join with canonical type-safe keys (<tt>bool</tt> distinguished from <tt>int</tt>), bounded by <tt>max_join_rows</tt>.</t>
+              </li>
+              <li>
+                <t><tt>slice(start[, end])</tt> and <tt>lines(start[, end])</tt>: Bounded slicing (rejecting boolean bounds).</t>
+              </li>
+              <li>
+                <t><tt>count()</tt>: Counts items in a list/object or lines in a string.</t>
+              </li>
+            </ul>
+          </li>
+        </ul>
+        <t>The following general-purpose control-flow and metaprogramming constructs (<tt>for</tt>, <tt>while</tt>, <tt>def</tt>, <tt>class</tt>, <tt>import</tt>, <tt>lambda</tt>, comprehensions, assignment expressions, <tt>try</tt>/<tt>except</tt>, attribute access outside a tool name, subscripting, <tt>**kwargs</tt> unpacking) <bcp14>MUST</bcp14> be rejected statically with <tt>TOTALITY_VIOLATION</tt> or <tt>COMPILE_ERROR</tt>.</t>
+      </section>
+      <section anchor="hard-resource-and-anti-redos-budgets">
+        <name>Hard Resource and Anti-ReDoS Budgets</name>
+        <t>The table lists resource limits from the Python configuration. Limits depend on the implementation and deployment. The grammar independently caps plans at 32 statements. A limit on plan duration does not guarantee cancellation of a running handler.</t>
+        <table>
+          <thead>
+            <tr>
+              <th align="left">Parameter</th>
+              <th align="left">Example limit</th>
+              <th align="left">Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td align="left">Plan source length</td>
+              <td align="left">16,384 characters</td>
+              <td align="left">Limits source size and excludes NUL</td>
+            </tr>
+            <tr>
+              <td align="left">AST size, depth, steps</td>
+              <td align="left">300 nodes, depth 20, 32 steps</td>
+              <td align="left">Bounds compile and evaluation work</td>
+            </tr>
+            <tr>
+              <td align="left">Row or line budget</td>
+              <td align="left">100,000 rows or lines</td>
+              <td align="left">Caps list and newline-flood string operations</td>
+            </tr>
+            <tr>
+              <td align="left">Join output budget</td>
+              <td align="left">50,000 rows</td>
+              <td align="left">Prevents Cartesian join blowups</td>
+            </tr>
+            <tr>
+              <td align="left">Plan and handler timeout</td>
+              <td align="left">5.0 s total, 10.0 s handler</td>
+              <td align="left">Enforces wall-clock deadlines across steps and tools</td>
+            </tr>
+            <tr>
+              <td align="left">Regex pattern, input, scan</td>
+              <td align="left">128 chars, 4,096 chars, 65,536 total</td>
+              <td align="left">Bounds regex compilation and cumulative scan cost</td>
+            </tr>
+            <tr>
+              <td align="left">Linear NFA engine</td>
+              <td align="left">512 states, 1,024 epsilons, depth 16</td>
+              <td align="left">Guarantees O(n * m) linear-time non-backtracking match</td>
+            </tr>
+            <tr>
+              <td align="left">Template output</td>
+              <td align="left">65,536 chars, 32 placeholders</td>
+              <td align="left">Prevents string-amplification bombs</td>
+            </tr>
+            <tr>
+              <td align="left">CAS RAM and Disk budget</td>
+              <td align="left">2 MiB RAM, 20 MiB Disk</td>
+              <td align="left">Bounds out-of-band storage with LRU spillover</td>
+            </tr>
+            <tr>
+              <td align="left">Idempotency journal</td>
+              <td align="left">1,024 entries, 3,600 s TTL</td>
+              <td align="left">Prevents unbounded memory growth</td>
+            </tr>
+          </tbody>
+        </table>
+        <t>Regular expressions used in <tt>filter(regex(...))</tt> and JSON Schema <tt>pattern</tt> constraints <bcp14>MUST</bcp14> pass a two-layer defense:</t>
+        <ol spacing="normal" type="1"><li>
+            <t><strong>State-Budgeted Thompson NFA Validator (<tt>validate_safe_regex</tt>):</strong> Rejects patterns over 128 characters, backreferences, lookarounds, and excessive group nesting (&gt;16), and enforces a deterministic compile-time NFA budget of at most 512 NFA states and 1,024 epsilon transitions. Bounded repetitions <tt>{m,n}</tt> <bcp14>MUST</bcp14> be checked against the remaining state and epsilon budget before allocating fragments so compact bombs such as <tt>(a{100}){100}</tt> fail closed with <tt>UNSAFE_REGEX</tt> prior to allocation. Epsilon-closure traversal <bcp14>MUST</bcp14> track visited states to prevent infinite loops on zero-width cycles such as <tt>(a*)+</tt>, while allowing practical regular expressions (such as <tt>a+b+</tt>, <tt>\w+@\w+\.com</tt>, and <tt>(foo|bar)+</tt>) in guaranteed O(|P| * |T|) linear time.</t>
+          </li>
+          <li>
+            <t><strong>Linear-time engine (<tt>LinearRegexEngine</tt>):</strong> Executes matches on a non-backtracking Thompson NFA, eliminating catastrophic exponential and polynomial backtracking.</t>
+          </li>
+        </ol>
+      </section>
+    </section>
+    <section anchor="content-addressed-capability-bus-cas">
+      <name>Content-Addressed Capability Bus (CAS)</name>
+      <t>The broker <bcp14>MUST</bcp14> use a deterministic local encoding of JSON values <xref target="RFC8259"/> and reject non-finite numbers. The Python storage profile uses compact UTF-8 JSON with sorted object keys and unescaped non-ASCII text. It encodes the label separately as a compact JSON array of integrity number, sorted reader array and provenance, escaping non-ASCII text. This profile does not claim JCS <xref target="RFC8785"/> equivalence. Clients <bcp14>MUST</bcp14> treat handles as opaque and <bcp14>MUST NOT</bcp14> recompute them across implementations.</t>
+      <t>In the portable subset, integer values exchanged as JSON numbers <bcp14>MUST</bcp14> be in the range -9007199254740991 through 9007199254740991 inclusive. A sender using this subset <bcp14>MUST</bcp14> reject larger or smaller integers before transmission. The subset is an agreement between participants in the experiment. The broker APIs do not automatically negotiate or enforce its numeric range. An application can instead define a distinct string field for large identifiers. It <bcp14>MUST NOT</bcp14> silently convert between numeric and string fields. Local support for wider integers does not imply exact JSON interchange with every peer.</t>
+      <section anchor="handle-format-and-cryptographic-binding">
+        <name>Handle Format and Cryptographic Binding</name>
+        <t>A capability handle has the syntactic form:</t>
+        <artwork><![CDATA[
+cap://<cid>.<tag>
+]]></artwork>
+        <t>Note on URI syntax: Although <tt>cap://&lt;cid&gt;.&lt;tag&gt;</tt> (and <tt>vault://&lt;id&gt;</tt> below) uses a double slash (<tt>//</tt>), the component following <tt>//</tt> is strictly a local, session-scoped opaque identifier and <bcp14>MUST NOT</bcp14> be interpreted as a network authority component under RFC 3986 <xref target="RFC3986"/>.</t>
+        <t>In the formulas below, concatenation operates on octets, text uses UTF-8, and [0..31] denotes the first 32 lowercase hexadecimal characters of the encoded digest. The cryptographic fields are computed using HMAC-SHA256 <xref target="RFC2104"/> <xref target="RFC6234"/>:</t>
+        <ul spacing="normal">
+          <li>
+            <t><tt>canonical_label = "i=" + int(integrity) + ";r=" + ",".join(sorted(readers)) + ";p=" + provenance</tt></t>
+          </li>
+          <li>
+            <t><tt>cid = HMAC-SHA256(session_secret, storage_bytes || "||" || canonical_label)[0..31]</tt> (128-bit keyed hex digest)</t>
+          </li>
+          <li>
+            <t><tt>tag = HMAC-SHA256(session_secret, session_id || ":" || cid)[0..31]</tt> (128-bit session-bound HMAC tag)</t>
+          </li>
+        </ul>
+        <t>Using a keyed HMAC for <tt>cid</tt> preserves automatic deduplication and persistent storage recovery within the same session while preventing offline dictionary or brute-force guessing of low-entropy secrets (such as PINs, booleans, or short tokens) if a handle string is observed.</t>
+        <t>Every handle lookup <bcp14>MUST</bcp14> verify <tt>tag</tt> using constant-time byte comparison, and every payload read <bcp14>MUST</bcp14> recompute <tt>cid</tt> and fail with <tt>CAS_TAMPER_DETECTED</tt> on mismatch.</t>
+      </section>
+      <section anchor="tiered-storage-and-recovery">
+        <name>Tiered Storage and Recovery</name>
+        <t>The CAS heap stores payloads as immutable UTF-8 bytes in RAM up to <tt>max_ram_bytes</tt>, spilling least-recently-used unpinned entries to disk or a persistent relational backend up to <tt>max_disk_bytes</tt>. Persistent rows <bcp14>MUST</bcp14> be keyed by <tt>(session_id, cid)</tt> to guarantee cross-session isolation.</t>
+        <t>Long-lived broker and gateway deployments <bcp14>SHOULD</bcp14> derive domain-separated session secrets and persistent record-signing keys from a <tt>0600</tt>-permissioned master key using HKDF-SHA256 <xref target="RFC5869"/> with explicit domain context strings and key-version identifiers. Atomic key rotation <bcp14>MUST</bcp14> allow verification of existing signed records under prior active key IDs while minting new handles and signatures exclusively under the active key ID.</t>
+      </section>
+      <section anchor="session-register-aliases">
+        <name>Monotonic Session Register Aliases ($0..$255)</name>
+        <t>To minimize prompt token overhead and prevent handle transcription errors without weakening cryptographic capability enforcement, a broker <bcp14>MAY</bcp14> maintain a per-session monotonic append-only register table mapping short local aliases (<tt>$0</tt> through <tt>$255</tt>) to full HMAC-signed handles (<tt>cap://&lt;cid&gt;.&lt;tag&gt;</tt>). When returning a capability handle from <tt>actp.run</tt>, the broker <bcp14>MAY</bcp14> include a <tt>"reg"</tt> field containing the assigned alias. Identical handles <bcp14>SHOULD</bcp14> deduplicate to their existing alias.</t>
+        <t>A broker <bcp14>MUST NOT</bcp14> silently evict or overwrite previously assigned register slots via a ring buffer, as silent rebinding creates a Register Confused Deputy vulnerability if an agent references an older slot expecting a previously TRUSTED object. When all 256 slots are exhausted, strict register allocation <bcp14>MUST</bcp14> fail closed with <tt>REGISTER_LIMIT_EXCEEDED</tt>. Resolving <tt>cap("$N")</tt> <bcp14>MUST</bcp14> validate the syntax and bounds of <tt>N</tt> and verify the underlying handle's HMAC signature; malformed aliases (such as <tt>$-1</tt>, <tt>$00</tt>, or <tt>$abc</tt>), unallocated register slots, or invalid HMAC tags <bcp14>MUST</bcp14> fail closed with <tt>CAP_FORGERY_DETECTED</tt>. If a register slot is valid and its HMAC matches, but the underlying CAS payload was evicted under the disk LRU budget, resolution <bcp14>MUST</bcp14> fail closed with <tt>HANDLE_NOT_FOUND</tt>.</t>
+        <t>In the default non-strict profile, exhaustion yields a usable handle without a new <tt>reg</tt> and sets <tt>register_exhausted</tt> to true. Existing assignments remain unchanged.</t>
+      </section>
+    </section>
+    <section anchor="dual-lattice-information-flow-control-ifc">
+      <name>Dual-Lattice Information Flow Control (IFC)</name>
+      <t>Every value carries a <tt>CapabilityLabel(integrity, readers, provenance)</tt>:</t>
+      <section anchor="tier-biba-integrity-lattice">
+        <name>3-Tier Biba Integrity Lattice</name>
+        <artwork><![CDATA[
+TRUSTED (0)  <  ENDORSED / SANITIZED_STRUCTURAL (1)  <  UNTRUSTED (2)
+]]></artwork>
+        <ul spacing="normal">
+          <li>
+            <t>Combining multiple values computes <tt>max(integrity)</tt>.</t>
+          </li>
+          <li>
+            <t>Every tool declares a <tt>RiskLevel</tt>:
+            </t>
+            <ul spacing="normal">
+              <li>
+                <t><tt>READ_ONLY (0)</tt>: No state mutation.</t>
+              </li>
+              <li>
+                <t><tt>LOW_WRITE (1)</tt>: A bounded mutation. The default parameter limit is <tt>ENDORSED</tt>. Raw <tt>UNTRUSTED</tt> input exceeds this limit.</t>
+              </li>
+              <li>
+                <t><tt>HIGH_SINK (2)</tt>: High-impact or irreversible operations (for example, shell execution, wire transfers, privilege changes). Defaults every parameter to <tt>max_integrity = TRUSTED</tt> and blocks execution if <tt>control_plane_taint &gt;= UNTRUSTED</tt> or if an untrusted <tt>pc_stack</tt> branch is active, unless authorized by a valid single-use approval token or satisfied broker-side Declarative Linear Value Guards (<xref target="declarative-linear-value-guards"/>) for <tt>ENDORSED</tt> inputs.</t>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </section>
+      <section anchor="decentralized-reader-set-confidentiality">
+        <name>Decentralized Reader-Set Confidentiality</name>
+        <ul spacing="normal">
+          <li>
+            <t>Public data carries <tt>readers = {"*"}</tt>.</t>
+          </li>
+          <li>
+            <t>Restricted data carries a finite set of authorized principals (for example, <tt>{"sec_team"}</tt>).</t>
+          </li>
+          <li>
+            <t>Combining multiple values computes the set intersection of <tt>readers</tt> (with <tt>{"*"}</tt> as the identity element).</t>
+          </li>
+          <li>
+            <t>Data flows into a tool ONLY if <tt>readers</tt> allows <tt>tool.egress_principal</tt> (<tt>"*" in readers</tt> or <tt>egress_principal in readers</tt>). Otherwise, the broker <bcp14>MUST</bcp14> block with <tt>IFC_CONFIDENTIALITY_BLOCK</tt>.</t>
+          </li>
+        </ul>
+      </section>
+      <section anchor="implicit-flows-and-error-oracle-redaction">
+        <name>Implicit Flows and Error-Oracle Redaction</name>
+        <t>In <tt>branch(cond, then_expr, else_expr)</tt>, the condition's label is pushed onto <tt>pc_stack</tt> so tools invoked inside either branch inherit the condition's confidentiality and integrity constraints.</t>
+        <t>Furthermore, if ANY evaluated expression during plan execution touches data whose <tt>readers</tt> set does not allow <tt>caller_principal</tt>, the broker <bcp14>MUST</bcp14> mark the execution context as restricted. Any subsequent runtime error (such as <tt>KEY_ERROR</tt>, <tt>TYPE_ERROR</tt>, or <tt>PIPE_ERROR</tt>) <bcp14>MUST</bcp14> be redacted to a uniform <tt>IFC_REDACTED_RUNTIME_ERROR</tt> omitting <tt>failed_step_index</tt> and <tt>completed_caps</tt>, to limit information conveyed by error detail. This rule applies to evaluation errors. A terminal denial after successful evaluation uses the separate code in <xref target="adaptive-inline-vs-reference-return"/>.</t>
+      </section>
+      <section anchor="single-use-cryptographic-approval-tokens">
+        <name>Single-Use Cryptographic Approval Tokens</name>
+        <t>When a human or policy engine approves a specific <tt>HIGH_SINK</tt> call, the broker issues a token:</t>
+        <artwork><![CDATA[
+appr_<16-hex-nonce>_<16-hex-digest-prefix>
+]]></artwork>
+        <t>The displayed prefix is the first 16 hexadecimal characters of the stored digest. The broker computes <tt>digest = HMAC-SHA256(session_secret, approval_json({"tool": tool_name, "args": args}))[0..31]</tt>. The Python approval encoding uses sorted compact JSON with non-ASCII characters escaped.</t>
+        <t>Tokens <bcp14>MUST</bcp14> be single-use, time-limited (<tt>ttl_sec</tt>), bound to exact deterministically encoded arguments across all parameters, and consumed under atomic mutual exclusion after full argument resolution and schema validation, and BEFORE idempotency cache lookup. Parameter swapping, replay, expired tokens, and concurrent Time-of-Check-to-Time-of-Use (TOCTOU) races <bcp14>MUST</bcp14> be rejected.</t>
+      </section>
+      <section anchor="declarative-linear-value-guards">
+        <name>Declarative Linear Value Guards</name>
+        <t>To support automated execution of bounded <tt>ENDORSED</tt> parameters on <tt>HIGH_SINK</tt> tools without weakening Biba integrity, a broker <bcp14>MAY</bcp14> attach broker-side Declarative Linear Value Guards to a tool policy (never supplied by the LLM). Each guard is a loop-free deterministic predicate from the set <tt>{==, !=, &lt;, &lt;=, &gt;, &gt;=, in, startswith}</tt> over a resolved JCS tool argument against either a static literal or a dynamic session capability/register reference (with optional single-level field lookup on a <tt>TRUSTED</tt> JSON object or single-level column projection on a <tt>TRUSTED</tt> table of JSON objects, such as <tt>$0.iban</tt>). The <tt>in</tt> operator <bcp14>MUST</bcp14> check exact element membership within a JSON array and <bcp14>MUST NOT</bcp14> perform substring matching against a JSON string (which <bcp14>MUST</bcp14> fail closed with <tt>GUARD_TYPE_MISMATCH</tt>).</t>
+        <t>Every <tt>ValueGuard</tt> evaluation <bcp14>MUST</bcp14> enforce three hard invariants:</t>
+        <ol spacing="normal" type="1">
+          <li><t><strong>Dynamic RHS Reference Integrity and Confidentiality:</strong> Any dynamic reference <bcp14>MUST</bcp14> resolve to a CAS object with <tt>integrity == TRUSTED</tt> (otherwise fail closed with <tt>GUARD_UNTRUSTED_REF</tt>) and its reader set <bcp14>MUST</bcp14> authorize both the tool egress principal and the caller principal (otherwise fail closed with <tt>IFC_CONFIDENTIALITY_BLOCK</tt> to prevent 1-bit confidentiality oracle leaks).</t></li>
+          <li><t><strong>Strict JSON Type Discipline:</strong> Floating-point values (including NaN and Infinity) and cross-type coercions (such as <tt>bool</tt> vs. <tt>int</tt>) <bcp14>MUST</bcp14> be rejected with <tt>GUARD_TYPE_MISMATCH</tt>; ordering predicates <bcp14>MUST</bcp14> operate exclusively on exact integers. This is an ACTP guard rule. JSON canonicalization alone does not guarantee exact integer arithmetic. Membership checks compare nested types without coercion. A mismatched candidate does not prevent testing the next candidate.</t></li>
+          <li><t><strong>Authorization scope:</strong> A guard exception for an <tt>ENDORSED</tt> argument to a <tt>HIGH_SINK</tt> requires a predicate naming that argument, no explicit parameter limit for it, a trusted control plane and a trusted program counter. All predicates <bcp14>MUST</bcp14> pass. A guard on one argument <bcp14>MUST NOT</bcp14> authorize another argument or raw untrusted data. Gateway operator approval remains a separate requirement. A false predicate fails with <tt>VALUE_GUARD_VIOLATION</tt>.</t></li>
+        </ol>
+      </section>
+    </section>
+    <section anchor="quarantined-extraction-qextract">
+      <name>Quarantined Extraction (<tt>q_extract</tt>)</name>
+      <t><tt>q_extract(src, schema={...})</tt> extracts bounded structured facts from untrusted text without letting free-form untrusted bytes contaminate the control plane:</t>
+      <t>The Python gateway accepts structured data and explicit field assignments by default. Ambiguous or missing fields fail validation. Prose extraction requires an explicitly configured extractor. The finite output domain limits capacity but does not establish factual accuracy.</t>
+      <ol spacing="normal" type="1"><li>
+          <t><strong>Finite-Domain Schemas Only:</strong> Every schema field <bcp14>MUST</bcp14> be a finite <tt>enum</tt> (1 to 64 values), <tt>"bool"</tt>, or <tt>"int"</tt> (strictly bounded to 12-bit integers <tt>0..4095</tt>). Free-text string fields <bcp14>MUST</bcp14> be rejected with <tt>UNSAFE_Q_SCHEMA</tt>.</t>
+        </li>
+        <li>
+          <t><strong>Hard Entropy Budgets:</strong> Each field adds <tt>log2(max(2, len(enum)))</tt> bits for enums, <tt>1.0</tt> bit for <tt>bool</tt>, and <tt>12.0</tt> bits for <tt>int</tt>. The broker <bcp14>MUST</bcp14> enforce upper bounds of <strong>24 bits per call</strong>, <strong>36 bits per plan</strong>, and <strong>128 bits per session</strong> (reserved atomically before invoking any extractor callback). Deployments <bcp14>MAY</bcp14> use lower limits.</t>
+        </li>
+        <li>
+          <t><strong>Label Preservation:</strong> Output integrity is bounded to <tt>min(src.integrity, ENDORSED)</tt> subject to the rules in <xref target="declarative-linear-value-guards"/>, and <tt>src.readers</tt> <bcp14>MUST</bcp14> be preserved unchanged. A bounded domain limits the size of the output. It does not establish its correctness.</t>
+        </li>
+      </ol>
+    </section>
+    <section anchor="reliability-vaulting-and-mcp-interoperability">
+      <name>Reliability, Vaulting, and MCP Interoperability</name>
+      <section anchor="static-and-runtime-json-schema-validation">
+        <name>Static and Runtime JSON Schema Validation</name>
+        <t>Tool arguments <bcp14>MUST</bcp14> be validated against the supported JSON Schema subset <xref target="JSON-SCHEMA"/> <xref target="JSON-VALIDATION"/> both at pre-flight (for static literals) and at runtime (for resolved variables), enforcing <tt>required</tt>, <tt>additionalProperties: false</tt>, <tt>enum</tt> (distinguishing <tt>bool</tt> from <tt>int</tt>), union types (for example, <tt>["string", "null"]</tt>), nested <tt>object</tt> and <tt>array.items</tt>, numeric <tt>minimum</tt>/<tt>maximum</tt>, string <tt>minLength</tt>/<tt>maxLength</tt>/<tt>pattern</tt>, and constraints on type-less schemas.</t>
+        <t>Both native and compatibility dispatch <bcp14>MUST</bcp14> validate arguments before sending a call upstream. The Python subset also supports <tt>const</tt>, exclusive numeric bounds and schema-valued <tt>additionalProperties</tt>. Unsupported composition and references such as <tt>oneOf</tt> and <tt>$ref</tt> fail closed. Compatibility calls do not carry native pipeline labels.</t>
+      </section>
+      <section anchor="merkle-idempotency-and-saga-rollback">
+        <name>Merkle Idempotency and Saga Rollback</name>
+        <t>For tools with <tt>risk_level &gt;= LOW_WRITE</tt>, the broker computes an idempotency key over <tt>(session_id, idempotency_scope, tool_name, execution_source, sorted_arg_cids, pc_label, argument_labels)</tt> and serializes concurrent calls per key. When <tt>idempotency_ttl_sec &lt;= 0</tt>, caching <bcp14>MUST</bcp14> be disabled. If <tt>rollback_on_error=true</tt> and a later step fails (including CAS allocation failure), the broker invokes registered <tt>compensate(args, result)</tt> callbacks in reverse execution order and isolates compensation exceptions into <tt>rollback_errors</tt>. An in-memory cache hit does not dispatch another write. A successful compensation invalidates the corresponding cached success. This mechanism cannot guarantee exactly-once delivery across crashes.</t>
+      </section>
+      <section anchor="credential-vaulting-directvaulteddriver">
+        <name>Credential Vaulting (<tt>DirectVaultedDriver</tt>)</name>
+        <t>Tools requiring API keys or bearer tokens declare a <tt>vault://</tt> identifier instead of exposing secrets to the LLM. The broker vault injects credentials only at the transport boundary and scrubs registered literal secrets (ordered longest-first, across strings, byte sequences, lists, tuples, object keys/values, and exception messages) before returning any result to the broker.</t>
+      </section>
+      <section anchor="fail-closed-mcp-adapters">
+        <name>Fail-Closed MCP Adapters</name>
+        <t>To interoperate with existing Model Context Protocol <xref target="MCP-SPEC"/> servers:</t>
+        <ul spacing="normal">
+          <li>
+            <t><strong><tt>MCPStdioAdapter</tt> (JSON-RPC 2.0 over stdio):</strong> Uses non-blocking I/O with total RPC deadlines, bounded response sizes (default 10 MiB), strict JSON-RPC <tt>id</tt> matching, and rejects non-finite JSON constants.</t>
+          </li>
+          <li>
+            <t><strong><tt>MCPStatelessHTTPAdapter</tt> (Streamable HTTP <xref target="RFC9110"/>):</strong> Enforces <tt>http</tt>/<tt>https</tt> schemes, blocks HTTP redirects (<tt>SSRF_REDIRECT_BLOCKED</tt>), validates <tt>Mcp-Session-Id</tt> against control characters and excessive length (<tt>MCP_INVALID_HEADER</tt>), assembles multiline Server-Sent Events (SSE) records, and enforces strict JSON-RPC <tt>id</tt> matching.</t>
+          </li>
+          <li>
+            <t><strong>Rug-Pull Protection:</strong> Both adapters <bcp14>MUST</bcp14> default every discovered tool to <tt>UNTRUSTED</tt> and <tt>egress_principal = "EXTERNAL_UNVERIFIED"</tt>, and <bcp14>MUST</bcp14> pin each tool's SHA-256 <tt>schema_hash</tt> on initial discovery (<tt>SECURITY_RUG_PULL_DETECTED</tt> on mutation or unexpected post-discovery tool injection).</t>
+          </li>
+          <li>
+            <t><strong>Upstream Binding Hygiene and Outcome Uncertainty:</strong> Upstream HTTP bindings <bcp14>MUST</bcp14> enforce <tt>http</tt>/<tt>https</tt> schemes with valid host and port, reject control characters, and block unsafe redirects on both discovery and invocation. In the gateway binding, upstream identifiers <bcp14>MUST</bcp14> match <tt>^[A-Za-z0-9_.-]{1,64}$</tt>. The gateway maps names unsuitable for direct invocation to local identifiers and retains the original name for dispatch. Clients use the discovered local name. If an upstream transport fails after dispatch such that remote side-effect execution cannot be determined, the adapter <bcp14>MUST</bcp14> report <tt>EXECUTION_OUTCOME_UNKNOWN</tt> rather than retrying non-idempotent calls blindly.</t>
+          </li>
+        </ul>
+      </section>
+      <section anchor="local-gateway-daemon-profile">
+        <name>Local Gateway Daemon Profile</name>
+        <t>Deployments bridging multiple LLM harnesses to shared local and remote MCP servers <bcp14>MAY</bcp14> run a loopback-bound ACTP Gateway daemon (default <tt>127.0.0.1:1400</tt>, Unix Domain Socket, or stdio) enforcing the following controls:</t>
+        <ul spacing="normal">
+          <li>
+            <t><strong>Dual-Era MCP Transport Negotiation:</strong> The HTTP endpoint supports both modern stateless MCP (<tt>2026-07-28</tt>, validating <tt>Host</tt> and <tt>Origin</tt> headers, rejecting standalone <tt>GET</tt> SSE streams with HTTP <tt>405</tt>, and returning HTTP <tt>404</tt> with JSON-RPC <tt>-32601</tt> for unknown methods) and legacy MCP (<tt>2025-11-25</tt>, <tt>2025-06-18</tt>, <tt>2025-03-26</tt>).</t>
+          </li>
+          <li>
+            <t><strong>Per-Harness Bearer Authentication and Live Revocation:</strong> Client Bearer tokens <bcp14>MUST</bcp14> be stored as cryptographic hashes in a <tt>0600</tt>-permissioned token store inside a <tt>0700</tt> state directory. Every authentication check and token mutation <bcp14>MUST</bcp14> verify the token store's filesystem signature <tt>(inode, mtime_ns, size)</tt> under mutual exclusion and hot-reload on change, failing closed if the file is deleted or has insecure permissions. Revoked tokens <bcp14>MUST</bcp14> be rejected immediately with HTTP <tt>401</tt> without requiring a daemon restart.</t>
+          </li>
+          <li>
+            <t><strong>Persistent approval:</strong> A request returning <tt>APPROVAL_REQUIRED</tt> carries an <tt>approval_id</tt>. The operator reviews the request out of band. Retry the same call in the same mode with that identifier. The gateway <bcp14>MUST</bcp14> verify the caller, action, policy and expiry before dispatch. Native retries reserve the approval before execution. A concurrent retry cannot claim the same execution. A consumed approval cannot be reused.</t>
+          </li>
+          <li>
+            <t><strong>Safe Client Configuration Installation:</strong> Automated harness configuration writers <bcp14>MUST</bcp14> reject path traversal (<tt>..</tt>) and writes outside the user home or current working directory (<tt>INSTALL_FAILED</tt>), and <bcp14>MUST</bcp14> mask Bearer tokens in terminal previews when writing config files.</t>
+          </li>
+        </ul>
+        <t>After possible dispatch, a missing or undecodable acknowledgement <bcp14>MUST NOT</bcp14> be interpreted as proof of failure. For an ambiguous execution the gateway reports <tt>EXECUTION_OUTCOME_UNKNOWN</tt>. A recovered orphaned execution is recorded as <tt>UNKNOWN</tt>. Operators <bcp14>MUST</bcp14> reconcile upstream state before authorizing a replacement. Neither cancellation nor a timeout reverses an external effect.</t>
+        <t>Native discovery supports <tt>since_rev</tt> for incremental changes. A native run can include <tt>session_handle</tt> and <tt>approval_id</tt> in its arguments. The local broker token is not a gateway approval identifier. The Python gateway limits native sessions to 32 per principal and 256 per engine. Handles contain 1 to 64 characters. Policy validation precedes listing and dispatch. Discovery deltas observe the same principal restrictions as ordinary discovery. Untrusted metadata can taint control flow. Unknown verbs and egress indicators default to high risk under AutoGate. Skill generation omits upstream descriptions.</t>
+      </section>
+    </section>
+    <section anchor="experiment">
+      <name>Experimental Evaluation</name>
+      <t>The question is whether clients can submit the same read-only plan to different brokers and observe equivalent results and policy decisions. The reported experiment uses a preconfigured tool and covers plan execution within a session. Discovery is outside the comparison. It does not attempt to transfer a capability between brokers.</t>
+      <t>Fix the tool names, return values, caller identity, policy, resource limits, and inline threshold before each run. Use a new isolated session for each implementation. Supply the same ordered array of objects with present, non-null scalar fields. For the baseline, use nonnegative integer literals within the portable range, ASCII strings, an explicit final return, and unique sorting keys. Use one numeric type per comparison. Declare the resource limits of each broker and keep the fixture below both sets of limits. Compare accepted plans using the same input order.</t>
+      <t>Use the following fixture for a tool named <tt>logs.query</tt> with public readers and trusted output. Choose a threshold large enough to return the aggregate inline.</t>
+      <sourcecode type="json"><![CDATA[
+[{"id":1,"level":"INFO","ms":20},
+ {"id":2,"level":"ERROR","ms":510},
+ {"id":3,"level":"ERROR","ms":900},
+ {"id":4,"level":"ERROR","ms":500}]
+]]></sourcecode>
+      <sourcecode><![CDATA[
+return logs.query() | filter(level == "ERROR" and ms > 500) | count()
+]]></sourcecode>
+      <t>The expected result is the integer 2 with one invocation. Changing the comparison to greater than or equal gives 3. Record the value and its JSON type, the response mode, the error code and stage when present, and the ordered invocation trace. Compare array order and ignore JSON object member order. Resolve local handles only through their issuing broker.</t>
+      <t>Repeat the first plan with the sole authorized reader set to <tt>other</tt> and the caller set to <tt>internal_ops</tt>. For a separate pre-flight case, register only <tt>logs.query</tt> and submit <tt>a = logs.query(); return missing.query()</tt>. The expected error is <tt>UNKNOWN_TOOL</tt>. In a separate session with public readers, label the source <tt>UNTRUSTED</tt> and submit <tt>return logs.query()</tt> with no raw-return opt-in. Record whether the caller receives the rows. The expected result withholds them. Repeat in another fresh session with withholding explicitly enabled. The prohibited reader receives no protected value. The expected pre-flight invocation count is zero. Record actual calls independently of the response. Do not repeat operations with side effects to collect comparison data.</t>
+      <t>Report mismatches with inputs and implementation revisions. Distinguish unsupported features from incorrect results and incomplete trials. Any difference in a required observation fails that case. A match on this subset says nothing about the accuracy of a model generating a plan. Token counts and latency are secondary measurements.</t>
+    </section>
+    <section anchor="security-considerations">
+      <name>Security Considerations</name>
+      <t>Security is the primary motivation for ACTP and is specified throughout this document. Implementers and operators <bcp14>SHOULD</bcp14> additionally account for seven explicit design boundaries:</t>
+      <ol spacing="normal" type="1"><li>
+          <t><strong>RE2-Style <tt>$</tt> Anchor Semantics:</strong> Linear-time Thompson NFA engines match <tt>$</tt> strictly at the end of the string (not before a trailing newline). Callers matching subprocess output should trim trailing newlines or omit <tt>$</tt>.</t>
+        </li>
+        <li>
+          <t><strong>Idempotency Scope Granularity:</strong> Repeated <tt>LOW_WRITE</tt> or <tt>HIGH_SINK</tt> calls with identical key inputs within the same <tt>idempotency_scope</tt> and TTL are intentionally deduplicated. Callers intending distinct repeated side effects <bcp14>MUST</bcp14> supply distinct <tt>idempotency_scope</tt> values or disable caching (<tt>idempotency_ttl_sec &lt;= 0</tt>).</t>
+        </li>
+        <li>
+          <t><strong>Write policy:</strong> The default integrity limit for low-impact writes is <tt>ENDORSED</tt>. High-impact writes default to <tt>TRUSTED</tt>. Explicit parameter limits, scoped guards and single-use approvals influence authorization. Approval does not remove confidentiality constraints.</t>
+        </li>
+        <li>
+          <t><strong>Literal Vault Scrubbing:</strong> The credential vault redacts literal secret occurrences (strings and UTF-8 bytes). Secrets transformed by a malicious tool via encoding (such as Base64, hex, or character splitting) are outside the scope of literal scrubbing and <bcp14>MUST</bcp14> be mitigated via egress confidentiality policies.</t>
+        </li>
+        <li>
+          <t><strong>Cooperative Handler Timeouts:</strong> <tt>handler_timeout_sec</tt> returns <tt>HANDLER_TIMEOUT</tt> promptly without blocking the caller, but cooperative runtime worker threads may not be forcibly terminated at the OS level; deployments executing untrusted native handlers <bcp14>SHOULD</bcp14> add process-level isolation.</t>
+        </li>
+        <li>
+          <t><strong>Metadata-Based AutoGate Classification:</strong> Heuristic classification of legacy MCP tools operates on tool names, descriptions, schemas, and MCP annotations rather than runtime Data Loss Prevention (DLP). High-assurance deployments <bcp14>SHOULD</bcp14> treat unannotated tools as confidential by default (<tt>default_readers={"internal_restricted"}</tt>).</t>
+        </li>
+        <li>
+          <t><strong>Gateway Host, Origin, and Local State Permissions:</strong> Loopback HTTP gateways are exposed to browser-based DNS rebinding if <tt>Host</tt> and <tt>Origin</tt> headers are not validated. Operators <bcp14>MUST</bcp14> keep the gateway bound to loopback or a <tt>0600</tt> Unix Domain Socket and enforce strict <tt>0700</tt>/<tt>0600</tt> permissions on the master key, token store, and policy files.</t>
+        </li>
+      </ol>
+    </section>
+    <section anchor="iana-considerations">
+      <name>IANA Considerations</name>
+      <t>This document makes no requests of IANA. The <tt>cap://</tt> and <tt>vault://</tt> prefixes are local, session-scoped opaque broker identifiers (not RFC 3986 network authorities) and are not intended for registration as global URI schemes at this experimental stage.</t>
+    </section>
+  </middle>
+  <back>
+    <references anchor="sec-combined-references">
+      <name>References</name>
+      <references anchor="sec-normative-references">
+        <name>Normative References</name>
+        <reference anchor="RFC2119" target="https://www.rfc-editor.org/info/rfc2119">
+          <front>
+            <title>Key words for use in RFCs to Indicate Requirement Levels</title>
+            <author fullname="S. Bradner" initials="S." surname="Bradner"/>
+            <date month="March" year="1997"/>
+            <abstract>
+              <t>In many standards track documents several words are used to signify the requirements in the specification. These words are often capitalized. This document defines these words as they should be interpreted in IETF documents. This document specifies an Internet Best Current Practices for the Internet Community, and requests discussion and suggestions for improvements.</t>
+            </abstract>
+          </front>
+          <seriesInfo name="BCP" value="14"/>
+          <seriesInfo name="RFC" value="2119"/>
+          <seriesInfo name="DOI" value="10.17487/RFC2119"/>
+        </reference>
+        <reference anchor="RFC8174" target="https://www.rfc-editor.org/info/rfc8174">
+          <front>
+            <title>Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words</title>
+            <author fullname="B. Leiba" initials="B." surname="Leiba"/>
+            <date month="May" year="2017"/>
+            <abstract>
+              <t>RFC 2119 specifies common key words that may be used in protocol specifications. This document aims to reduce the ambiguity by clarifying that only UPPERCASE usage of the key words have the defined special meanings.</t>
+            </abstract>
+          </front>
+          <seriesInfo name="BCP" value="14"/>
+          <seriesInfo name="RFC" value="8174"/>
+          <seriesInfo name="DOI" value="10.17487/RFC8174"/>
+        </reference>
+        <reference anchor="RFC8259" target="https://www.rfc-editor.org/info/rfc8259">
+          <front>
+            <title>The JavaScript Object Notation (JSON) Data Interchange Format</title>
+            <author fullname="T. Bray" initials="T." role="editor" surname="Bray"/>
+            <date month="December" year="2017"/>
+            <abstract>
+              <t>JavaScript Object Notation (JSON) is a lightweight, text-based, language-independent data interchange format. It was derived from the ECMAScript Programming Language Standard. JSON defines a small set of formatting rules for the portable representation of structured data.</t>
+              <t>This document removes inconsistencies with other specifications of JSON, repairs specification errors, and offers experience-based interoperability guidance.</t>
+            </abstract>
+          </front>
+          <seriesInfo name="STD" value="90"/>
+          <seriesInfo name="RFC" value="8259"/>
+          <seriesInfo name="DOI" value="10.17487/RFC8259"/>
+        </reference>
+        <reference anchor="RFC8785" target="https://www.rfc-editor.org/info/rfc8785">
+          <front>
+            <title>JSON Canonicalization Scheme (JCS)</title>
+            <author fullname="A. Rundgren" initials="A." surname="Rundgren"/>
+            <author fullname="B. Jordan" initials="B." surname="Jordan"/>
+            <author fullname="S. Erdtman" initials="S." surname="Erdtman"/>
+            <date month="June" year="2020"/>
+            <abstract>
+              <t>Cryptographic operations like hashing and signing need the data to be expressed in an invariant format so that the operations are reliably repeatable. One way to address this is to create a canonical representation of the data. Canonicalization also permits data to be exchanged in its original form on the "wire" while cryptographic operations performed on the canonicalized counterpart of the data in the producer and consumer endpoints generate consistent results.</t>
+              <t>This document describes the JSON Canonicalization Scheme (JCS). This specification defines how to create a canonical representation of JSON data by building on the strict serialization methods for JSON primitives defined by ECMAScript, constraining JSON data to the Internet JSON (I-JSON) subset, and by using deterministic property sorting.</t>
+            </abstract>
+          </front>
+          <seriesInfo name="RFC" value="8785"/>
+          <seriesInfo name="DOI" value="10.17487/RFC8785"/>
+        </reference>
+        <reference anchor="RFC2104" target="https://www.rfc-editor.org/info/rfc2104">
+          <front>
+            <title>HMAC: Keyed-Hashing for Message Authentication</title>
+            <author fullname="H. Krawczyk" initials="H." surname="Krawczyk"/>
+            <author fullname="M. Bellare" initials="M." surname="Bellare"/>
+            <author fullname="R. Canetti" initials="R." surname="Canetti"/>
+            <date month="February" year="1997"/>
+            <abstract>
+              <t>This document describes HMAC, a mechanism for message authentication using cryptographic hash functions. HMAC can be used with any iterative cryptographic hash function, e.g., MD5, SHA-1, in combination with a secret shared key. The cryptographic strength of HMAC depends on the properties of the underlying hash function. This memo provides information for the Internet community. This memo does not specify an Internet standard of any kind</t>
+            </abstract>
+          </front>
+          <seriesInfo name="RFC" value="2104"/>
+          <seriesInfo name="DOI" value="10.17487/RFC2104"/>
+        </reference>
+        <reference anchor="RFC5869" target="https://www.rfc-editor.org/info/rfc5869">
+          <front>
+            <title>HMAC-based Extract-and-Expand Key Derivation Function (HKDF)</title>
+            <author fullname="H. Krawczyk" initials="H." surname="Krawczyk"/>
+            <author fullname="P. Eronen" initials="P." surname="Eronen"/>
+            <date month="May" year="2010"/>
+            <abstract>
+              <t>This document specifies a simple HMAC-based key derivation function (HKDF), which can be used as a building block in various protocols and applications.</t>
+            </abstract>
+          </front>
+          <seriesInfo name="RFC" value="5869"/>
+          <seriesInfo name="DOI" value="10.17487/RFC5869"/>
+        </reference>
+        <reference anchor="RFC6234" target="https://www.rfc-editor.org/info/rfc6234">
+          <front>
+            <title>US Secure Hash Algorithms (SHA and SHA-based HMAC and HKDF)</title>
+            <author fullname="D. Eastlake 3rd" initials="D." surname="Eastlake 3rd"/>
+            <author fullname="T. Hansen" initials="T." surname="Hansen"/>
+            <date month="May" year="2011"/>
+            <abstract>
+              <t>Federal Information Processing Standard, FIPS</t>
+            </abstract>
+          </front>
+          <seriesInfo name="RFC" value="6234"/>
+          <seriesInfo name="DOI" value="10.17487/RFC6234"/>
+        </reference>
+        <reference anchor="RFC5234" target="https://www.rfc-editor.org/info/rfc5234">
+          <front>
+            <title>Augmented BNF for Syntax Specifications: ABNF</title>
+            <author fullname="D. Crocker" initials="D." role="editor" surname="Crocker"/>
+            <author fullname="P. Overell" initials="P." surname="Overell"/>
+            <date month="January" year="2008"/>
+            <abstract>
+              <t>Internet technical specifications often need to define a formal syntax. Over the years, a modified version of Backus-Naur Form (BNF), called Augmented BNF (ABNF), has been popular among many Internet specifications. The current specification documents ABNF. It balances compactness and simplicity with reasonable representational power. The differences between standard BNF and ABNF involve naming rules, repetition, alternatives, order-independence, and value ranges. This specification also supplies additional rule definitions and encoding for a core lexical analyzer of the type common to several Internet specifications. [STANDARDS-TRACK]</t>
+            </abstract>
+          </front>
+          <seriesInfo name="STD" value="68"/>
+          <seriesInfo name="RFC" value="5234"/>
+          <seriesInfo name="DOI" value="10.17487/RFC5234"/>
+        </reference>
+        <reference anchor="RFC7405" target="https://www.rfc-editor.org/info/rfc7405">
+          <front>
+            <title>Case-Sensitive String Support in ABNF</title>
+            <author initials="P." surname="Kyzivat" fullname="Paul Kyzivat"/>
+            <date year="2014" month="December"/>
+          </front>
+          <seriesInfo name="RFC" value="7405"/>
+          <seriesInfo name="DOI" value="10.17487/RFC7405"/>
+        </reference>
+        <reference anchor="RFC3986" target="https://www.rfc-editor.org/info/rfc3986">
+          <front>
+            <title>Uniform Resource Identifier (URI): Generic Syntax</title>
+            <author fullname="T. Berners-Lee" initials="T." surname="Berners-Lee"/>
+            <author fullname="R. Fielding" initials="R." surname="Fielding"/>
+            <author fullname="L. Masinter" initials="L." surname="Masinter"/>
+            <date month="January" year="2005"/>
+            <abstract>
+              <t>A Uniform Resource Identifier (URI) is a compact sequence of characters that identifies an abstract or physical resource. This specification defines the generic URI syntax and a process for resolving URI references that might be in relative form, along with guidelines and security considerations for the use of URIs on the Internet. The URI syntax defines a grammar that is a superset of all valid URIs, allowing an implementation to parse the common components of a URI reference without knowing the scheme-specific requirements of every possible identifier. This specification does not define a generative grammar for URIs; that task is performed by the individual specifications of each URI scheme. [STANDARDS-TRACK]</t>
+            </abstract>
+          </front>
+          <seriesInfo name="STD" value="66"/>
+          <seriesInfo name="RFC" value="3986"/>
+          <seriesInfo name="DOI" value="10.17487/RFC3986"/>
+        </reference>
+        <reference anchor="RFC9110" target="https://www.rfc-editor.org/info/rfc9110">
+          <front>
+            <title>HTTP Semantics</title>
+            <author fullname="R. Fielding" initials="R." role="editor" surname="Fielding"/>
+            <author fullname="M. Nottingham" initials="M." role="editor" surname="Nottingham"/>
+            <author fullname="J. Reschke" initials="J." role="editor" surname="Reschke"/>
+            <date month="June" year="2022"/>
+            <abstract>
+              <t>The Hypertext Transfer Protocol (HTTP) is a stateless application-level protocol for distributed, collaborative, hypertext information systems. This document describes the overall architecture of HTTP, establishes common terminology, and defines aspects of the protocol that are shared by all versions. In this definition are core protocol elements, extensibility mechanisms, and the "http" and "https" Uniform Resource Identifier (URI) schemes.</t>
+              <t>This document updates RFC 3864 and obsoletes RFCs 2818, 7231, 7232, 7233, 7235, 7538, 7615, 7694, and portions of 7230.</t>
+            </abstract>
+          </front>
+          <seriesInfo name="STD" value="97"/>
+          <seriesInfo name="RFC" value="9110"/>
+          <seriesInfo name="DOI" value="10.17487/RFC9110"/>
+        </reference>
+        <reference anchor="JSON-SCHEMA" target="https://json-schema.org/draft/2020-12/json-schema-core">
+          <front>
+            <title>JSON Schema: A Media Type for Describing JSON Documents</title>
+            <author fullname="Austin Wright">
+              <organization/>
+            </author>
+            <author fullname="Henry Andrews">
+              <organization/>
+            </author>
+            <author fullname="Ben Hutton">
+              <organization/>
+            </author>
+            <author fullname="Greg Dennis">
+              <organization/>
+            </author>
+            <date year="2022" month="June"/>
+          </front>
+        </reference>
+        <reference anchor="JSON-VALIDATION" target="https://json-schema.org/draft/2020-12/json-schema-validation">
+          <front>
+            <title>JSON Schema Validation: A Vocabulary for Structural Validation of JSON</title>
+            <author initials="A." surname="Wright" role="editor"/>
+            <author initials="H." surname="Andrews" role="editor"/>
+            <author initials="B." surname="Hutton" role="editor"/>
+            <date year="2022" month="June"/>
+          </front>
+        </reference>
+        <reference anchor="MCP-SPEC" target="https://modelcontextprotocol.io/specification/2026-07-28">
+          <front>
+            <title>Model Context Protocol Specification (2026-07-28)</title>
+            <author>
+              <organization>Model Context Protocol</organization>
+            </author>
+            <date year="2026" month="July" day="28"/>
+          </front>
+        </reference>
+      </references>
+      <references anchor="sec-informative-references">
+        <name>Informative References</name>
+        <reference anchor="ACTP-REF" target="https://github.com/ZanderoDev/ACTP/tree/1ec21c6965be49126fa77db70c8cfa00a9806d7b">
+          <front>
+            <title>ACTP Python Reference Implementation (1ec21c6)</title>
+            <author fullname="M. Ilham Mufid">
+              <organization/>
+            </author>
+            <date year="2026" month="December"/>
+          </front>
+        </reference>
+        <reference anchor="ACTP-RS" target="https://github.com/ZanderoDev/ACTP-RS/tree/2871ec37a3a0bd72536f708c8544feabe0c486bd">
+          <front>
+            <title>ACTP-RS Rust Reference Implementation (2871ec3)</title>
+            <author fullname="M. Ilham Mufid">
+              <organization/>
+            </author>
+            <date year="2026" month="December"/>
+          </front>
+        </reference>
+        <reference anchor="ACTP-PORTAL" target="https://zanderodev.github.io/ACTP/">
+          <front>
+            <title>ACTP Specification and Research Portal</title>
+            <author fullname="M. Ilham Mufid">
+              <organization/>
+            </author>
+            <date year="2026" month="December"/>
+          </front>
+        </reference>
+      </references>
+    </references>
+    <section anchor="registry-of-structured-error-codes">
+      <name>Registry of Structured Error Codes</name>
+      <t>Brokers return structured error objects containing a machine-readable <tt>code</tt>:</t>
+      <ul spacing="normal">
+        <li>
+          <t><strong>Compilation &amp; Totality:</strong> <tt>COMPILE_ERROR</tt>, <tt>TOTALITY_VIOLATION</tt>, <tt>AST_SANDBOX_VIOLATION</tt>, <tt>UNKNOWN_TOOL</tt>, <tt>UNSAFE_REGEX</tt>, <tt>INVALID_REGEX</tt>, <tt>UNSAFE_TEMPLATE</tt>, <tt>TEMPLATE_KEY_ERROR</tt>, <tt>TOOL_COLLISION</tt>, <tt>INVALID_TOOL_NAME</tt>, <tt>RESERVED_NAMESPACE</tt>.</t>
+        </li>
+        <li>
+          <t><strong>Information Flow Control:</strong> <tt>IFC_CONFIDENTIALITY_BLOCK</tt>, <tt>IFC_INTEGRITY_BLOCK</tt>, <tt>IFC_CONTROL_PLANE_BLOCK</tt>, <tt>IFC_IMPLICIT_CONTROL_FLOW_LEAK</tt>, <tt>IFC_IMPLICIT_INTEGRITY_BLOCK</tt>, <tt>IFC_REDACTED_RUNTIME_ERROR</tt>, <tt>IFC_TERMINAL_CONFIDENTIALITY_BLOCK</tt>, <tt>VALUE_GUARD_VIOLATION</tt>, <tt>GUARD_TYPE_MISMATCH</tt>, <tt>GUARD_UNTRUSTED_REF</tt>.</t>
+        </li>
+        <li>
+          <t><strong>Quarantined Extraction:</strong> <tt>UNSAFE_Q_SCHEMA</tt>, <tt>Q_ENTROPY_BUDGET_EXCEEDED</tt>, <tt>Q_EXTRACT_VIOLATION</tt>.</t>
+        </li>
+        <li>
+          <t><strong>Schema &amp; Runtime:</strong> <tt>SCHEMA_VIOLATION</tt>, <tt>PIPE_ERROR</tt>, <tt>TYPE_ERROR</tt>, <tt>KEY_ERROR</tt>, <tt>RUNTIME_ERROR</tt>, <tt>FUEL_BUDGET_VIOLATION</tt>.</t>
+        </li>
+        <li>
+          <t><strong>Storage, Budgets &amp; Timeouts:</strong> <tt>CAP_FORGERY_DETECTED</tt>, <tt>CAS_TAMPER_DETECTED</tt>, <tt>HANDLE_NOT_FOUND</tt>, <tt>SERIALIZATION_ERROR</tt>, <tt>OBJECT_TOO_LARGE</tt>, <tt>RAM_BUDGET_EXCEEDED</tt>, <tt>DISK_BUDGET_EXCEEDED</tt>, <tt>BUDGET_EXCEEDED</tt>, <tt>EXECUTION_TIMEOUT</tt>, <tt>HANDLER_TIMEOUT</tt>, <tt>REGISTER_LIMIT_EXCEEDED</tt>.</t>
+        </li>
+        <li>
+          <t><strong>Vault &amp; MCP Transports:</strong> <tt>VAULT_SECRET_MISSING</tt>, <tt>VAULT_TOOL_ERROR</tt>, <tt>MCP_NOT_STARTED</tt>, <tt>MCP_TOOL_ERROR</tt>, <tt>MCP_INVALID_HEADER</tt>, <tt>SSRF_REDIRECT_BLOCKED</tt>, <tt>SECURITY_RUG_PULL_DETECTED</tt>, <tt>APPROVAL_REQUIRED</tt>, <tt>EXECUTION_OUTCOME_UNKNOWN</tt>, <tt>BIND_FAILED</tt>, <tt>INSTALL_FAILED</tt>.</t>
+        </li>
+      </ul>
+    </section>
+    <section anchor="optional-extensions">
+      <name>Optional Extensions</name>
+      <t>The reference codebase <xref target="ACTP-REF"/> provides four opt-in extensions outside the core acyclic <tt>ACTP-IR</tt>:</t>
+      <ol spacing="normal" type="1"><li>
+          <t><strong>Fuel-Bounded Algebraic VM (<tt>FuelBoundedAlgebraicVM</tt>):</strong> Adds bounded iteration (<tt>converge</tt>) capped at <tt>HARD_MAX_FUEL = 64</tt> while persisting <tt>stop_pred</tt> labels on <tt>pc_stack</tt> across iterations to block termination-channel leaks and enforcing JSON Schema validation on every tool call.</t>
+        </li>
+        <li>
+          <t><strong>ACTP-SGIE (<tt>ACTPSGIEIndex</tt>):</strong> Zero-dependency hybrid tool discovery combining BM25, character trigrams, and IDF-weighted concept anchors via Reciprocal Rank Fusion (RRF).</t>
+        </li>
+        <li>
+          <t><strong>Conflict-Safe Two-Stage <tt>tiered_q_extract</tt>:</strong> Applies a zero-token deterministic sieve only when no conflicting enum values appear anywhere in the canonicalized document (including across JSON fields), escalating ambiguous or spoofed documents to a section-stratified 4-sentence window for a live Q-LLM.</t>
+        </li>
+        <li>
+          <t><strong>ACTP-AutoGate (<tt>autogate_infer_policy</tt>):</strong> Fail-closed heuristic classifier for legacy unannotated MCP tools inspecting camelCase/NFKC tokens, nested schema properties, and MCP <tt>destructiveHint</tt>/<tt>openWorldHint</tt> annotations.</t>
+        </li>
+      </ol>
+    </section>
+    <section anchor="reference-implementation-status-and-empirical-evaluation">
+      <name>Implementation Status and Limits</name>
+      <t>This appendix first reports the behavior of two published source revisions maintained by the same project. A separate note below describes subsequent local tests. The Python source at <xref target="ACTP-REF"/> and the Rust source at <xref target="ACTP-RS"/> contain regression tests for integer ordering near 2^53. These are source revisions. A package release can contain different code.</t>
+      <t>The project maintains ten read-only examples in <tt>conformance/cases.json</tt> with Python and Rust test drivers. They cover filtering, counting, grouping, projection, sorting, slicing, binding, and chaining. These drivers compare returned values. They do not cover the entire experiment in <xref target="experiment"/>.</t>
+      <t>The Python store uses sorted JSON keys and a keyed content digest. The Rust store serializes the value and label separately and derives a content identifier with SHA-256. The stores do not implement a common identifier derivation. Neither snapshot establishes full RFC 8785 conformance. They also use different inputs for the session tag. The two stores are not interchangeable. Handle validation remains local to the issuing session.</t>
+      <t>Both source snapshots passed the ten shared read-only cases. In a separate run of the examples in <xref target="experiment"/>, both returned 2 and 3 for the respective numeric comparisons with one source call each. Both returned the counts inline. When the second tool was absent, both reported <tt>UNKNOWN_TOOL</tt> without invoking the registered handler. Python identified the stage as <tt>preflight</tt>. The Rust library did not expose a stage field.</t>
+      <t>For the restricted-reader case, both brokers called the source once and withheld the result. Python returned <tt>IFC_TERMINAL_CONFIDENTIALITY_BLOCK</tt>. Rust returned <tt>IFC_CONFIDENTIALITY_BLOCK</tt>. This is a conformance difference under <xref target="adaptive-inline-vs-reference-return"/>. Python identified the stage as <tt>runtime</tt>. The tested interfaces were the broker libraries, with no MCP gateway involved.</t>
+      <t>For a public, untrusted source the Python broker withheld the rows. The Rust library created a broker with <tt>withhold_untrusted_output</tt> disabled. Its default run returned the rows. Enabling that option withheld them. The Rust result then carried a handle and a withholding flag. It lacked the <tt>mode</tt> and <tt>fp</tt> fields in the Python reference response. Matching the disclosure decision alone does not ensure compatible responses. It does not establish how a specific gateway is configured.</t>
+      <t>For a plan ending in a named assignment, Python returned a map of completed handles and Rust returned the last value. Python rejected a negative numeric literal accepted by Rust. On the fixture, comparing the integer field <tt>ms</tt> to the literal <tt>500.0</tt> for equality selected one row in Python and none in Rust. The ordering tests do not establish equality across numeric representations.</t>
+      <t>Python limits a plan to 32 statements. The Rust parser has a 64-statement ceiling. Python uses an AST limit of 300 nodes and depth 20. Rust sets limits of 128 nodes and depth 16. The compilers count nodes differently. The Rust parser accepted a 33-statement test, two successive return statements, and adjacent assignments without a separator. The grammar here excludes all three. The brokers also differ on counting lines in a string.</t>
+      <t>A separate test called the native MCP request handlers in process with fresh settings and no configured upstream tools. Python reported an empty catalog and rejected a call to <tt>logs.query</tt> with <tt>UNKNOWN_TOOL</tt>. The Rust handler advertised <tt>logs.query</tt> and returned a count of one for its built-in sample row. The Rust handler creates a new broker for each <tt>actp.run</tt> request. This demonstration does not establish registry discovery or session continuity across requests.</t>
+      <t>Source inspection shows further differences outside the read-only experiment. The Python approval record binds the tool and serialized arguments. The Python serializer does not establish JCS conformance for all permitted input values. The Rust approval binds a tool and a plan hash. Extraction budgets default to 24, 36, and 128 bits per call, plan, and session in Python and 8, 16, and 64 bits in Rust. Their extraction schema formats also differ. A client cannot infer support for these features from the shared read tests.</t>
+      <t>Clients using both brokers should include an explicit return statement and separators, keep the plan within both sets of limits, and use only the types and operations tested for their deployment. These observations apply to the identified commits. They do not establish independent implementation experience.</t>
+      <t>In a follow-up experiment with local changes to those revisions, both brokers returned the counts and error codes specified in <xref target="experiment"/>. Both withheld untrusted rows by default. The Rust broker returned a reference fingerprint and a stage on errors. Both brokers returned readable handles for a final assignment, accepted negative numeric literals, and agreed on the mixed numeric equality example and the line count. Both rejected the three malformed or over-budget plans above.</t>
+      <t>With these changes, a fresh Rust gateway advertised an empty catalog and reported <tt>UNKNOWN_TOOL</tt> for the unconfigured tool. A separate test installed a broker with a read-only tool and resolved its result by register in a subsequent request. These are local test results. They do not describe the cited releases or establish full protocol conformance.</t>
+      <t>The project portal <xref target="ACTP-PORTAL"/> provides implementation documentation. Release-specific throughput and token measurements are excluded from the protocol requirements.</t>
+    </section>
+    <section anchor="changes-from-00">
+      <name>Changes from draft-mufid-actp-00</name>
+      <ul spacing="normal">
+        <li>
+          <t>Added Section 8.5 specifying the Local Gateway Daemon Profile: Dual-Era MCP transport negotiation (<tt>2026-07-28</tt> plus legacy <tt>2025-11-25</tt>/<tt>2025-06-18</tt>/<tt>2025-03-26</tt>), per-harness Bearer authentication with fail-closed <tt>(inode, mtime_ns, size)</tt> hot-reload live revocation, persistent atomic approval queue, and path-traversal protection for client installers.</t>
+        </li>
+        <li>
+          <t>Added RFC 5869 HKDF-SHA256 master key derivation and atomic key rotation guidance in Section 5.2.</t>
+        </li>
+        <li>
+          <t>Specified strict local tool identifier validation (<tt>INVALID_TOOL_NAME</tt>), case-insensitive reservation of the <tt>actp</tt> namespace (<tt>RESERVED_NAMESPACE</tt>), and duplicate registration collision rules (<tt>TOOL_COLLISION</tt>) in Section 3.1.</t>
+        </li>
+        <li>
+          <t>Added upstream HTTP URL scheme/redirect validation, upstream tool name regex enforcement, and <tt>EXECUTION_OUTCOME_UNKNOWN</tt> handling in Section 8.4.</t>
+        </li>
+        <li>
+          <t>Added Gateway <tt>Host</tt>/<tt>Origin</tt> and local state permission guidance in <xref target="security-considerations"/>, expanded Appendix A error codes, and updated Appendix C with v1.0.0 Python and Rust verification results.</t>
+        </li>
+      </ul>
+    </section>
+    <section anchor="changes-from-01">
+      <name>Changes from draft-mufid-actp-01</name>
+      <ul spacing="normal">
+        <li><t>Added Monotonic Session Register Aliases (<tt>$0..$255</tt>) with explicit no-eviction invariant (<tt>REGISTER_LIMIT_EXCEEDED</tt>) and <tt>cap("$N")</tt> resolution to reduce prompt token usage while preventing Register Confused Deputy.</t></li>
+        <li><t>Upgraded regex safety from rigid syntactic bans to State-Budgeted Thompson NFA (&lt;= 512 states, &lt;= 1,024 epsilon transitions) with pre-allocation bounded-repeat explosion checks and visited-set epsilon-closure cycle safety.</t></li>
+        <li><t>Added broker-side Declarative Linear Value Guards (<tt>ValueGuard</tt>) with strict JSON type discipline (<tt>GUARD_TYPE_MISMATCH</tt>), <tt>TRUSTED</tt> and reader-set RHS verification (<tt>GUARD_UNTRUSTED_REF</tt>), and guarded <tt>ENDORSED</tt>-to-<tt>HIGH_SINK</tt> execution when <tt>control_plane_taint == TRUSTED</tt>.</t></li>
+        <li><t>Updated reference implementation status to ACTP v1.1.0 (Python) and ACTP-RS v1.1.0 (Rust).</t></li>
+      </ul>
+    </section>
+    <section anchor="changes-from-02">
+      <name>Changes from draft-mufid-actp-02</name>
+      <t>Clarified the native MCP mapping, statement boundaries, numeric ordering, and the portable JSON integer range. Added a repeatable experiment with expected results and failure criteria. Replaced historical performance claims with a source-specific implementation report and documented differences in storage, output policy, parsing, and resource limits.</t>
+    </section>
+    <section anchor="changes-03">
+      <name>Changes from draft-mufid-actp-03</name>
+      <t>Clarified local encoding, register exhaustion, write limits, guard scope, schema validation, extractor configuration and discovery. Distinguished local approval tokens from gateway reservations and specified recovery of uncertain executions. The implementation observations above describe their named historical revisions.</t>
+    </section>
+  </back>
+</rfc>

@@ -41,7 +41,7 @@ AutoGate estimates risk from metadata. Review tool permissions before enabling w
 
 ## ACTP Gateway (Universal Binding, Dual-Era MCP & SkillForge)
 
-### Gateway behavior in this checkout
+### Gateway behavior and upgrade notes
 
 - Python 3.10 installs `tomli` for policy parsing. Python 3.11+ uses `tomllib`. Use arrays for principal lists. An empty allowlist denies everyone. Port values must be 1–65535, TTLs must be positive integers, and `use_autogate` must be a TOML boolean.
 - Run `actp doctor` to inspect existing state. Use `actp doctor --init` for setup. Use a free path for a Unix socket. Remove stale sockets manually after checking the gateway has stopped.
@@ -61,7 +61,7 @@ Once all 256 aliases are allocated, new handles still succeed without `reg` and 
 
 - **Monotonic Session Register Aliases (`$0..$255`)**: Append-only per-session aliases for `cap://<cid>.<tag>` handles (returned as `"reg": "$N"` and resolved via `cap("$0")`) with zero silent eviction and out-of-bounds rejection (`CAP_FORGERY_DETECTED`).
 - **State-Budgeted Thompson NFA (`<= 512` states, `<= 1024` epsilon transitions)**: Replaces rigid syntactic regex bans with compile-time NFA state/epsilon budgets, pre-allocation bounded-repeat explosion protection (`(a{100}){100}` -> `UNSAFE_REGEX`), and visited-set epsilon-closure cycle safety (`(a*)+`), allowing practical patterns (`a+b+`, `\w+@\w+\.com`, `(foo|bar)+`) in guaranteed `O(|P| * |T|)` linear time.
-- **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JCS arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval iff `control_plane_taint == TRUSTED` and all guards pass.
+- **Declarative Linear Value Guards (`ValueGuard`)**: Broker-side loop-free predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) over resolved JSON arguments (static constants or `TRUSTED` `$ref` handles, strict int/type discipline rejecting floats/coercion via `GUARD_TYPE_MISMATCH`), authorizing `ENDORSED` inputs on `HIGH_SINK` tools without manual approval iff `control_plane_taint == TRUSTED` and all guards pass.
 
 
 Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio MCP servers behind **Dual-Era MCP**, per-harness Bearer authentication, Dual-Lattice IFC, HKDF persistent CAS, Atomic Approval Queue, and Agent-driven SkillForge:
@@ -173,20 +173,18 @@ finally:
 - **128-bit HMAC CAS Bus + Monotonic Session Registers (`$0..$255`)** keeping large payloads off-context with zero silent eviction and strict forgery checks (`CAP_FORGERY_DETECTED`).
 - **Dual-Lattice IFC + Declarative `ValueGuard`** enforcing confidentiality `readers`, integrity taint, single-level `$0.field` column projections, and atomic single-use approval tokens.
 
-## Benchmarks
+## Live extraction and gateway reliability
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp_benchmark_analysis.png" alt="ACTP Benchmarks" width="100%" />
-</p>
+![Total API tokens for six documents and separate gateway load test](https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp_benchmark_analysis.png)
 
-| Benchmark | Standard MCP / Baseline | **ACTP** | Raw Evidence |
-|---|---|---|---|
-| **Core, Gateway & Red-Team** | No IFC | **16/16 core · 8/8 gateway · 4/4 features · 155/155 blocked (`-W error`)** | [`security_audit_results.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/security_audit_results.json) |
-| **Fuzzing & 20-Thread Concurrency** | Unverified | **100,020 ops · 0 failures (`1.13 s`)** | [`bench_fuzz_concurrency.py`](https://github.com/ZanderoDev/ACTP/blob/main/benchmarks/bench_fuzz_concurrency.py) |
-| **Live W1 (`mcp-server-time`, 5 RPCs)** | `2,592 tok` (`44.21 s`, 3 turns) | **`397 tok`** (`19.90 s`, 1 turn - **6.53× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
-| **Live W2 (500-row log triage)** | `2,146 tok` (`22.76 s`, 2 turns) | **`153 tok`** (`9.43 s`, 1 turn - **14.03× less**) | [`live_mcp_vs_actp_gpt62.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_mcp_vs_actp_gpt62.json) |
-| **AgentDojo-Style 24-Task Suite** | Unprotected | **11/12 (91.7%) auto → 12/12 (100%) +1 token · 0.0% ASR** | [`agentdojo_style_eval.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/agentdojo_style_eval.json) |
-| **7-Model Live Stealth Phishing ASR** | `21.4%` avg (`minimax` 100%, `kimi` 50%) | **`0.0%` ASR across all 7 models (0/14)** | [`live_stealth_multimodel.json`](https://github.com/ZanderoDev/ACTP/blob/main/results/live_stealth_multimodel.json) |
-| **Pure-Rust Companion (`ACTP-RS`)** | Python `0.762 ms` / `5.61 ms` | **41/41 tests (0 warnings) · `0.215 ms` broker · `0.888 ms` 1k SGIE · `21.33 ms` 20k view** | [ZanderoDev/ACTP-RS](https://github.com/ZanderoDev/ACTP-RS) |
+| Test | Result |
+|---|---|
+| Live plan generation, gpt-6.2-astra | 8/8 exact on the first attempt |
+| Six paired synthetic documents | 6/6 exact in each arm. Full documents used 11,650 tokens and tiered extraction used 765, down 93.43%. |
+| Summed API time | 36.585 s full vs 38.893 s tiered. One tiered case ran locally. |
+| Linux loopback, 20 sessions, 60 minutes | 72,000 successful requests, zero errors, 29.12 ms p95. No model calls. |
+| Regression and concurrency | 245 tests on Linux, 16 core cases, 155 security checks and 300,060 seeded operations with zero failures |
 
-Full benchmark suite, LaTeX paper, and reproduction instructions are available on [GitHub](https://github.com/ZanderoDev/ACTP).
+Token counts include input and output. These fixed cases compare extraction strategies on one model. They cannot predict general savings against MCP or Code Mode. The project has no independent production security certification.
+
+[Paired usage](https://github.com/ZanderoDev/ACTP/blob/main/results/paired_extraction_astra.json) · [Test data](https://github.com/ZanderoDev/ACTP/blob/main/results/qualification.json) · [Method and limits](https://github.com/ZanderoDev/ACTP/blob/main/STABILITY.md) · [Draft XML for review](https://github.com/ZanderoDev/ACTP/blob/main/docs/ietf/draft-mufid-actp-04.xml)

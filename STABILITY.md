@@ -122,3 +122,9 @@ For a paid rerun set ACTP_LLM_URL to the complete HTTPS chat completions endpoin
 ### Change and rollback
 
 This candidate increases the TCP listen backlog to 64 after resets under synchronized connections. The OS may cap this queue. No state migration or runtime dependency change is required. On the same Linux runner, the SDK local-plan median of three p95 values changed from 0.875 to 0.625 ms over stdio and 48.024 to 48.044 ms over HTTP versus 03f315a. Keep the previous wheel and a protected offline copy of the stopped gateway home. Drain traffic and reconcile outstanding writes before reverting the wheel. Preserve the current journal and revocations. Never restore stale approvals as a retry mechanism.
+
+## Release evidence
+
+[Runtime qualification](results/qualification.json) records the one-hour Linux loopback run against the installed wheel from 827b1dc. The gateway completed 72,000 requests with zero errors and a 29.12 ms p95. File descriptors stayed at seven and no spill files remained. [Three consecutive CI runs](https://github.com/ZanderoDev/ACTP/actions/runs/49667804281) passed on that revision. The release changes the package version and fallback version string without changing gateway or broker logic. Run qualification again on the release commit. The hour-long result applies to the tested runtime, not a new one-hour measurement of the repackaged distribution.
+
+For upgrades from earlier releases follow [the migration notes](RELEASE.md). An application requiring durable exactly-once external writes must reconcile the upstream ledger. Fixed test fixtures and project reviews cannot establish production security independently.

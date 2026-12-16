@@ -1,0 +1,60 @@
+{
+  "runtime_revision": "827b1dc24b126406d38c70da10e69e4d2eb26ff9",
+  "date": "2026-12-16",
+  "ci": "https://github.com/ZanderoDev/ACTP/actions/runs/49667804281",
+  "pilot": {
+    "model": "gpt-6.2-astra",
+    "suite_a_actp_ir": {
+      "tasks": 8,
+      "first_try_compile_rate_pct": 100.0,
+      "first_try_exact_rate_pct": 100.0,
+      "after_1_retry_exact_rate_pct": 100.0,
+      "total_api_prompt_tokens": 2525,
+      "total_api_completion_tokens": 311
+    },
+    "suite_b_live_q_extract": {
+      "docs": 6,
+      "exact_accuracy_pct": 100.0,
+      "rejected": 0,
+      "incorrect_accepted": 0,
+      "naive_full_doc_tokens_est": 23538,
+      "tiered_live_qllm_tokens": 700,
+      "estimated_token_reduction_pct": 97.03
+    }
+  },
+  "paired_source": "paired_extraction_astra.json",
+  "soak": {
+    "requests": 72000,
+    "seconds": 3600.000458505,
+    "p95_ms": 29.121920999841677,
+    "before": {
+      "fds": 7,
+      "spills": 0
+    },
+    "after": {
+      "fds": 7,
+      "spills": 0
+    },
+    "clients": 20,
+    "failures": 0,
+    "scope": "Linux loopback, one principal, 20 sessions, 20 fresh connections per second, local slice plans, no remote calls"
+  },
+  "fuzz": [
+    {
+      "seed": 20261213,
+      "operations": 100020,
+      "failures": 0
+    },
+    {
+      "seed": 20261214,
+      "operations": 100020,
+      "failures": 0
+    },
+    {
+      "seed": 20261215,
+      "operations": 100020,
+      "failures": 0
+    }
+  ],
+  "security_source": "security_audit_results.json"
+}

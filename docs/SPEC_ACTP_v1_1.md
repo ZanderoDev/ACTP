@@ -1,5 +1,7 @@
 # Spesifikasi Arsitektur ACTP v1.1-Hardened
 
+> Arsip historis. Untuk implementasi saat ini lihat [panduan gateway](../ACTP.md), [spesifikasi XML](ietf/draft-mufid-actp-04.xml) dan [pengujian](../STABILITY.md).
+
 Dokumen ini hanya mendeskripsikan komponen yang **benar-benar diimplementasikan dan terverifikasi** di `src/actp_core.py`. Klaim pemasaran, proyeksi tanpa uji, dan perbandingan yang tidak diukur secara langsung telah dihapus.
 
 ## 1. Tujuan Desain
