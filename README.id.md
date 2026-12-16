@@ -142,6 +142,9 @@ Jalankan satu daemon lokal di `127.0.0.1:1400` untuk menghubungkan MCP server ek
 
 actp doctor --init
 
+# Opsional: atur bahasa CLI permanen (id atau en)
+actp lang set id
+
 # 2. Bind MCP server HTTP maupun Stdio (otomatis discovery, schema pinning SHA-256, klasifikasi risiko)
 actp bind http://127.0.0.1:1800 --name computer
 actp bind --name localfs -- npx -y @modelcontextprotocol/server-filesystem ~/Documents

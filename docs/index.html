@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Algebraic Capability Transport Protocol (ACTP) - Specification, IETF Draft &amp; Research</title>
-  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp), Dual-Lattice IFC security audit (155/155 passed), and paired live extraction and local load measurements for Algebraic Capability Transport Protocol (ACTP) v1.2.2.">
+  <meta name="description" content="Official specification, IETF Internet-Draft (draft-mufid-actp), Dual-Lattice IFC security audit (155/155 passed), and paired live extraction and local load measurements for Algebraic Capability Transport Protocol (ACTP) v1.2.3.">
   <meta name="keywords" content="Algebraic Capability Transport Protocol, ACTP, ACTP-IR, Dual-Lattice IFC, draft-mufid-actp, MCP alternative, Model Context Protocol, LLM agent security, sandbox-free tool execution, ACTP-RS">
   <meta name="author" content="M. Ilham Mufid">
   <link rel="canonical" href="https://zanderodev.github.io/ACTP/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.2">
+  <meta property="og:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.3">
   <meta property="og:description" content="Sandbox-free LLM agent tool execution with ACTP-IR, Dual-Lattice Information Flow Control, and Dual-Era MCP Gateway. Read the ACTP Internet-Draft on the IETF Datatracker.">
   <meta property="og:url" content="https://zanderodev.github.io/ACTP/">
   <meta property="og:image" content="https://zanderodev.github.io/ACTP/assets/actp_architecture.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.2">
+  <meta name="twitter:title" content="Algebraic Capability Transport Protocol (ACTP) v1.2.3">
   <meta name="twitter:description" content="ACTP Internet-Draft, 155/155 project security checks, and paired live extraction benchmarks.">
   <link rel="stylesheet" href="./styles.css">
   <script type="application/ld+json">
@@ -49,7 +49,7 @@
       {
         "@type": "SoftwareSourceCode",
         "name": "ACTP",
-        "version": "1.2.2",
+        "version": "1.2.3",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "codeRepository": "https://github.com/ZanderoDev/ACTP",
         "programmingLanguage": ["Python", "Rust"],
@@ -70,7 +70,7 @@
     <div class="container nav-bar">
       <a class="brand" href="#top">
         <span>ACTP</span>
-        <span class="brand-version">v1.2.2</span>
+        <span class="brand-version">v1.2.3</span>
       </a>
       <button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <nav aria-label="Primary navigation">
@@ -155,7 +155,7 @@ return summary</code></pre>
               <li><strong>Confidentiality lattice:</strong> Tracks explicit reader sets (<code>PUBLIC</code>, principal allowlists) so restricted records cannot leak into external egress sinks.</li>
               <li><strong>Integrity lattice:</strong> Separates <code>TRUSTED</code> control-plane inputs from <code>UNTRUSTED</code> external tool data; untrusted data cannot trigger <code>HIGH_SINK</code> actions without an explicit single-use approval token.</li>
               <li><strong>Control-plane tainting:</strong> Branching or templating on untrusted values propagates integrity taint to prevent indirect prompt injection laundering.</li>
-              <li><strong>Write policy</strong> — LOW_WRITE accepts trusted or endorsed inputs by default. A guard can authorize only its named endorsed argument under trusted control flow. Gateway approvals are single-use. Reconcile unknown outcomes before retrying.</li>
+              <li><strong>Write policy</strong>: LOW_WRITE accepts trusted or endorsed inputs by default. A guard can authorize only its named endorsed argument under trusted control flow. Gateway approvals are single-use. Reconcile unknown outcomes before retrying.</li>
             </ul>
           </div>
           <div class="code-wrap">
@@ -306,7 +306,7 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
         <div class="two-col">
           <div class="code-wrap">
             <div class="code-head">
-              <span>Python (ACTP v1.2.2)</span>
+              <span>Python (ACTP v1.2.3)</span>
               <button class="copy-btn" type="button" data-copy-target="code-py">Copy</button>
             </div>
             <pre><code id="code-py">pip install actp
@@ -331,7 +331,7 @@ cargo run --release --bin actp-cli -- doctor</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-row">
-      <div>Algebraic Capability Transport Protocol (ACTP) v1.2.2 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
+      <div>Algebraic Capability Transport Protocol (ACTP) v1.2.3 by M. Ilham Mufid. Licensed under Apache-2.0.</div>
       <div class="footer-links">
         <a href="https://datatracker.ietf.org/doc/draft-mufid-actp/" rel="noopener">IETF Datatracker</a>
         <a href="https://pypi.org/project/actp/" rel="noopener">PyPI</a>

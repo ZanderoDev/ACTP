@@ -134,6 +134,9 @@ Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio
 
 actp doctor --init
 
+# Optional: set CLI language permanently (en or id)
+actp lang set en
+
 # 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)
 actp bind http://127.0.0.1:1800 --name computer
 actp bind --name localfs -- npx -y @modelcontextprotocol/server-filesystem ~/Documents

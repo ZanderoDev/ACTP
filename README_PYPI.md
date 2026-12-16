@@ -22,9 +22,15 @@
 ```bash
 pip install actp
 actp --version
+actp lang set id   # set CLI language permanently to Indonesian (or: actp lang set en)
 actp run 't = logs.query(); return t | filter(level == "ERROR" and latency_ms > 700) | count()'
 echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp stdio
 ```
+
+### What's New in 1.2.3
+
+- **Persistent bilingual CLI (`en` / `id`):** Switch CLI help and terminal messages permanently with `actp lang set id` or `actp lang set en` (stored atomically in `~/.actp/cli_config.json` with `0600` permissions), or override per invocation with `--lang id|en` or `ACTP_LANG=id|en`.
+- **Zero core behavior changes:** Broker, Dual-Lattice IFC, gateway endpoints, and JSON output schemas remain identical to `1.2.2`.
 
 
 ## Python SDK
