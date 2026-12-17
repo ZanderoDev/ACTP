@@ -38,6 +38,13 @@ class UpstreamTransportUncertainError(Exception):
     """Raised when an upstream call fails AFTER transmission so side-effect outcome is UNKNOWN."""
 
 
+class UpstreamToolResultError(ACTPError):
+    """A confirmed upstream tool-level error, with the original MCP result."""
+    def __init__(self, raw_name, result):
+        super().__init__("UPSTREAM_TOOL_ERROR", f"Upstream tool {raw_name} reported failure.")
+        self.result = result
+
+
 def _validate_namespace(name: str) -> str:
     return validate_namespace(name)
 
@@ -565,5 +572,5 @@ class UpstreamBinder:
         if not isinstance(result, dict) or not isinstance(result.get("isError", False), bool):
             raise UpstreamTransportUncertainError("Invalid MCP tool result")
         if result.get("isError") is True:
-            raise ACTPError("UPSTREAM_TOOL_ERROR", f"Upstream tool {raw_name} reported failure.")
+            raise UpstreamToolResultError(raw_name, result)
         return result

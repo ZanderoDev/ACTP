@@ -44,6 +44,7 @@ from .binding import (
     MODERN_MCP_VERSION,
     UpstreamBinder,
     UpstreamTransportUncertainError,
+    UpstreamToolResultError,
 )
 from .crypto import KeyRing, reject_symlinks, check_database_paths
 from .policies import PolicyConfig, load_policies
@@ -573,6 +574,23 @@ class ACTPGatewayEngine:
                 if not self._active[key]:
                     del self._active[key]
 
+    @staticmethod
+    def _compat_result(out, *, is_error=False):
+        # Preserve standard MCP content blocks (including image/audio/resource)
+        # and structuredContent rather than serializing the envelope into text.
+        # Non-standard results keep the previous backwards-compatible wrapper.
+        if isinstance(out, dict) and isinstance(out.get("content"), list) and all(
+            isinstance(item, dict) and isinstance(item.get("type"), str) for item in out["content"]
+        ):
+            result = {"content": out["content"], "isError": is_error}
+            if isinstance(out.get("structuredContent"), dict):
+                result["structuredContent"] = out["structuredContent"]
+            if is_error:
+                result["_meta"] = {"actp/errorCode": "UPSTREAM_TOOL_ERROR"}
+            return result
+        return {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+                "structuredContent": out if isinstance(out, dict) else {"result": out}, "isError": is_error}
+
     def _run_compat(self, principal, tool_name, arguments):
         """Compatibility Mode: per-call policy, schema validation, and Approval Queue.
 
@@ -637,11 +655,10 @@ class ACTPGatewayEngine:
             try:
                 out = self._invoke_source(source, str(t["raw_name"]), arguments)
                 self._record_success(aid, jid, out)
-                return {
-                    "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
-                    "structuredContent": out if isinstance(out, dict) else {"result": out},
-                    "isError": False,
-                }
+                return self._compat_result(out)
+            except UpstreamToolResultError as exc:
+                self.registry.complete_execution(aid, jid, "FAILED", error_text=exc.message)
+                return self._compat_result(exc.result, is_error=True)
             except UpstreamTransportUncertainError as exc:
                 self.registry.complete_execution(aid, jid, "UNKNOWN", error_text=str(exc))
                 payload = {
@@ -662,14 +679,12 @@ class ACTPGatewayEngine:
         # READ_ONLY / LOW_WRITE
         try:
             out = self._invoke_source(source, str(t["raw_name"]), arguments)
+        except UpstreamToolResultError as exc:
+            return self._compat_result(exc.result, is_error=True)
         except UpstreamTransportUncertainError as exc:
             code = "UPSTREAM_UNAVAILABLE" if risk == "READ_ONLY" else "EXECUTION_OUTCOME_UNKNOWN"
             raise ACTPError(code, "Could not confirm upstream result.") from exc
-        return {
-            "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
-            "structuredContent": out if isinstance(out, dict) else {"result": out},
-            "isError": False,
-        }
+        return self._compat_result(out)
 
     def handle_jsonrpc(self, **kwargs):
         try:

@@ -12,67 +12,166 @@ from .labels import ACTPError, IntegrityLevel, RiskLevel
 from .linear_regex import MAX_REGEX_INPUT_CHARS, linear_regex_search, validate_safe_regex
 
 
-def _normalize_prop_schema(raw_prop: Any, _depth: int = 0) -> Dict[str, Any]:
-    if not isinstance(raw_prop, dict) or _depth > 8:
-        raise ACTPError("SCHEMA_VIOLATION", "Malformed or too deeply nested property schema.")
-    out: Dict[str, Any] = {}
+# Bounded JSON Schema subset (draft-07, 2019-09 and 2020-12). Never fetch remote references or run
+# an untrusted backtracking regex. Unsupported assertions fail at registration.
+_SCHEMA_MAPS = {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
+_SCHEMA_LISTS = {"anyOf", "oneOf", "allOf", "prefixItems"}
+_SCHEMA_CHILDREN = {"items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames"}
+_SCHEMA_UNSUPPORTED = {"unevaluatedProperties", "unevaluatedItems",
+                       "$dynamicRef", "$recursiveRef", "$dynamicAnchor", "$recursiveAnchor", "$anchor", "id", "$vocabulary"}
+_SCHEMA_TYPES = {"string", "integer", "number", "boolean", "object", "array", "null"}
+_SCHEMA_LIMIT = 4096
+_DRAFT_7 = {"http://json-schema.org/draft-07/schema#", "http://json-schema.org/draft-07/schema",
+            "https://json-schema.org/draft-07/schema#", "https://json-schema.org/draft-07/schema"}
+_DRAFT_2020 = {"https://json-schema.org/draft/2020-12/schema", "https://json-schema.org/draft/2020-12/schema#"}
+_DRAFT_2019 = {"https://json-schema.org/draft/2019-09/schema", "https://json-schema.org/draft/2019-09/schema#"}
+
+
+def _schema_dialect(schema):
+    uri = schema.get("$schema") if isinstance(schema, dict) else None
+    if isinstance(uri, str):
+        if uri in _DRAFT_7:
+            return 7
+        if uri in _DRAFT_2019:
+            return 2019
+    return 2020
+
+
+def _schema_error(message):
+    return ACTPError("SCHEMA_VIOLATION", message)
+
+
+def _normalize_prop_schema(raw_prop: Any, _depth: int = 0, _budget=None, _dialect=None) -> Any:
+    if _budget is None:
+        _budget = [_SCHEMA_LIMIT]
+    _budget[0] -= 1
+    if _depth > 32 or _budget[0] < 0:
+        raise _schema_error("Schema complexity limit exceeded.")
+    if isinstance(raw_prop, bool):
+        return raw_prop
+    if not isinstance(raw_prop, dict):
+        raise _schema_error("Malformed property schema.")
+    out = {}
+    if _dialect is None:
+        _dialect = _schema_dialect(raw_prop)
+    def child(v):
+        return _normalize_prop_schema(v, _depth + 1, _budget, _dialect)
+    def strings(v):
+        return isinstance(v, list) and all(isinstance(x, str) for x in v) and len(set(v)) == len(v)
     for k, v in raw_prop.items():
-        if k in {"anyOf", "oneOf", "allOf", "not", "$ref", "if", "then", "else",
-                 "patternProperties", "unevaluatedProperties", "dependentRequired",
-                 "dependentSchemas", "propertyNames", "prefixItems", "contains",
-                 "additionalItems", "unevaluatedItems", "dependencies", "$dynamicRef", "$recursiveRef",
-                 "uniqueItems", "multipleOf", "minProperties", "maxProperties"}:
-            raise ACTPError("SCHEMA_VIOLATION", f"Unsupported schema constraint {k}.")
-        if k == "additionalProperties":
-            if isinstance(v, bool):
-                out[k] = v
-            elif isinstance(v, dict):
-                out[k] = _normalize_prop_schema(v, _depth + 1)
-        elif k == "enum":
-            if isinstance(v, list):
-                out[k] = v
-        elif k in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and (type(v) is int or math.isfinite(v)):
-                out[k] = v
-        elif k in ("minLength", "maxLength", "minItems", "maxItems"):
-            if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
-                out[k] = v
-        elif k == "pattern":
-            if isinstance(v, str):
-                out[k] = v
-        elif k == "items":
-            if isinstance(v, dict):
-                out[k] = _normalize_prop_schema(v, _depth + 1)
-        elif k == "properties":
-            if isinstance(v, dict):
-                out[k] = {str(pk): _normalize_prop_schema(pv, _depth + 1) for pk, pv in v.items()}
+        valid = True
+        if k in _SCHEMA_UNSUPPORTED:
+            raise _schema_error(f"Unsupported schema constraint {k}.")
+        if k == "$schema":
+            valid = _depth == 0 and isinstance(v, str) and v in (_DRAFT_7 | _DRAFT_2019 | _DRAFT_2020)
+        elif k == "$id":
+            # A root identifier is metadata here; nested resource scopes are unsupported.
+            valid = _depth == 0 and isinstance(v, str) and "#" not in v
+        elif k == "items" and isinstance(v, list):
+            valid = _dialect != 2020 and bool(v)
+            if valid:
+                v = [child(sub) for sub in v]
+        elif k == "additionalItems":
+            valid = _dialect != 2020
+            if valid:
+                v = child(v)
+        elif k == "dependencies":
+            valid = _dialect != 2020 and isinstance(v, dict) and all(isinstance(x, str) for x in v)
+            if valid:
+                v = {name: sub if strings(sub) else child(sub) for name, sub in v.items()}
+        elif (_dialect != 2020 and k == "prefixItems") or (_dialect == 7 and k in {"dependentRequired", "dependentSchemas", "minContains", "maxContains"}):
+            valid = False
+        elif k == "$ref":
+            valid = isinstance(v, str) and (v == "#" or v.startswith("#/")) and "%" not in v
+        elif k in _SCHEMA_MAPS:
+            valid = isinstance(v, dict) and all(isinstance(x, str) for x in v)
+            if valid:
+                v = {name: child(sub) for name, sub in v.items()}
+                if k == "patternProperties":
+                    for pattern in v:
+                        _check_schema_regex(pattern)
+        elif k in _SCHEMA_LISTS:
+            valid = isinstance(v, list) and bool(v)
+            if valid:
+                v = [child(sub) for sub in v]
+        elif k in _SCHEMA_CHILDREN:
+            v = child(v)
+        elif k == "dependentRequired":
+            valid = isinstance(v, dict) and all(isinstance(x, str) and strings(y) for x, y in v.items())
         elif k == "required":
-            if isinstance(v, list):
-                if not all(isinstance(x, str) for x in v):
-                    raise ACTPError("SCHEMA_VIOLATION", "Invalid required list.")
-                out[k] = list(v)
+            valid = strings(v)
         elif k == "type":
-            if isinstance(v, str):
-                out[k] = v
-            elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
-                out[k] = list(v)
-        else:
-            out[k] = v
-        if k not in out:
-            raise ACTPError("SCHEMA_VIOLATION", f"Malformed schema constraint {k}.")
-        if k == "type":
-            types = [v] if isinstance(v, str) else v
-            if any(t not in ("string", "integer", "number", "boolean", "object", "array", "null") for t in types):
-                raise ACTPError("SCHEMA_VIOLATION", "Unsupported schema type.")
+            valid = (isinstance(v, str) and v in _SCHEMA_TYPES) or (strings(v) and bool(v) and set(v) <= _SCHEMA_TYPES)
+        elif k == "enum":
+            valid = isinstance(v, list) and bool(v)
+        elif k in {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"}:
+            valid = type(v) in (int, float) and (type(v) is int or math.isfinite(v)) and (k != "multipleOf" or v > 0)
+        elif k in {"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "minContains", "maxContains"}:
+            valid = type(v) is int and v >= 0
+        elif k == "uniqueItems":
+            valid = isinstance(v, bool)
+        elif k == "pattern":
+            valid = isinstance(v, str)
+            if valid:
+                _check_schema_regex(v)
+        if not valid:
+            raise _schema_error(f"Malformed or unsupported schema constraint {k}.")
+        out[k] = v
     return out
 
 
+def _check_schema_regex(pattern):
+    try:
+        validate_safe_regex(pattern)
+    except (ValueError, ACTPError) as exc:
+        raise _schema_error("Invalid or unsupported schema regex.") from exc
+
+
+def _schema_nodes(schema, path=()):
+    yield path, schema
+    if isinstance(schema, bool):
+        return
+    for key in _SCHEMA_MAPS:
+        for name, sub in schema.get(key, {}).items():
+            yield from _schema_nodes(sub, path + (key, name))
+    for key in _SCHEMA_LISTS:
+        for i, sub in enumerate(schema.get(key, [])):
+            yield from _schema_nodes(sub, path + (key, str(i)))
+    for key in _SCHEMA_CHILDREN | {"additionalItems"}:
+        if key in schema:
+            value = schema[key]
+            if key == "items" and isinstance(value, list):
+                for i, sub in enumerate(value):
+                    yield from _schema_nodes(sub, path + (key, str(i)))
+            else:
+                yield from _schema_nodes(value, path + (key,))
+    for key, value in schema.get("dependencies", {}).items():
+        if not isinstance(value, list):
+            yield from _schema_nodes(value, path + ("dependencies", key))
+
+
+def _ref_path(ref):
+    if ref == "#":
+        return ()
+    parts = ref[2:].split("/")
+    if any(re.search(r"~(?![01])", p) for p in parts):
+        raise _schema_error("Invalid local schema pointer.")
+    return tuple(p.replace("~1", "/").replace("~0", "~") for p in parts)
+
+
 def _normalize_input_schema(raw_schema: Any) -> Dict[str, Any]:
+    if not isinstance(raw_schema, dict):
+        raise _schema_error("Expected an object schema.")
+    _validate_tree(raw_schema)
     out = _normalize_prop_schema(raw_schema)
     kinds = out.get("type", "object")
-    if "object" not in (kinds if isinstance(kinds, list) else [kinds]):
-        raise ACTPError("SCHEMA_VIOLATION", "Expected an object schema.")
+    if not (_schema_dialect(out) == 7 and "$ref" in out) and "object" not in (kinds if isinstance(kinds, list) else [kinds]):
+        raise _schema_error("Expected an object schema.")
     out.setdefault("properties", {})
+    nodes = dict(_schema_nodes(out))
+    for sub in nodes.values():
+        if isinstance(sub, dict) and "$ref" in sub and _ref_path(sub["$ref"]) not in nodes:
+            raise _schema_error("Unresolved local schema reference.")
     return out
 
 
@@ -286,140 +385,173 @@ def _validate_tree(value, depth=0):
         _validate_tree(child, depth + 1)
 
 
+class _Mismatch(Exception):
+    """Ordinary instance mismatch; never catch validation budget/configuration errors as a branch miss."""
+
+
+def _json_key(value, charge):
+    # JSON equality: booleans are not numbers; objects ignore member order.
+    charge()
+    if isinstance(value, dict):
+        return ("object", frozenset((k, _json_key(v, charge)) for k, v in value.items()))
+    if isinstance(value, list):
+        return ("array", tuple(_json_key(v, charge) for v in value))
+    if isinstance(value, bool):
+        return ("boolean", value)
+    if type(value) in (int, float):
+        return ("number", value)
+    return (type(value).__name__, value)
+
+
+class _SchemaValidation:
+    def __init__(self, root):
+        self.nodes = dict(_schema_nodes(root))
+        self.dialect = _schema_dialect(root)
+        self.remaining = 100000
+
+    def charge(self, amount=1):
+        self.remaining -= amount
+        if self.remaining < 0:
+            raise _schema_error("Schema validation work limit exceeded.")
+
+    def matches(self, schema, value, depth):
+        try:
+            self.check(schema, value, depth)
+            return True
+        except _Mismatch:
+            return False
+
+    def regex(self, pattern, value):
+        if len(value) > MAX_REGEX_INPUT_CHARS:
+            raise _schema_error("Schema regex input limit exceeded.")
+        self.charge(max(1, len(value)) * max(1, len(pattern)))
+        try:
+            return linear_regex_search(pattern, value)
+        except (ValueError, ACTPError) as exc:
+            raise _schema_error("Invalid or unsupported schema regex.") from exc
+
+    def check(self, s, v, depth=0):
+        self.charge()
+        if depth > 128:
+            raise _schema_error("Schema validation nesting limit exceeded.")
+        if s is True:
+            return
+        if s is False:
+            raise _Mismatch("Boolean schema forbids value.")
+        def check(child, value=v):
+            self.check(child, value, depth + 1)
+        def matches(child, value=v):
+            return self.matches(child, value, depth + 1)
+        def require(ok, message):
+            if not ok:
+                raise _Mismatch(message)
+        if "$ref" in s:
+            target = self.nodes.get(_ref_path(s["$ref"]))
+            if target is None:
+                raise _schema_error("Unresolved local schema reference.")
+            check(target)
+            if self.dialect == 7:
+                return  # draft-07 reference siblings are annotations, not assertions.
+        if "type" in s:
+            kinds = s["type"] if isinstance(s["type"], list) else [s["type"]]
+            actual = ("null" if v is None else "boolean" if isinstance(v, bool) else
+                      "integer" if type(v) is int else "number" if type(v) is float else
+                      "string" if isinstance(v, str) else "array" if isinstance(v, list) else
+                      "object" if isinstance(v, dict) else None)
+            require(actual in kinds or (actual == "integer" and "number" in kinds), "Invalid type.")
+        if "const" in s:
+            require(_json_key(v, self.charge) == _json_key(s["const"], self.charge), "Value differs from const.")
+        if "enum" in s:
+            self.charge(len(s["enum"]))
+            actual = _json_key(v, self.charge)
+            require(any(actual == _json_key(x, self.charge) for x in s["enum"]), "Invalid enum value.")
+        for child in s.get("allOf", []):
+            check(child)
+        if "anyOf" in s:
+            require(any(matches(child) for child in s["anyOf"]), "No anyOf branch matches.")
+        if "oneOf" in s:
+            require(sum(matches(child) for child in s["oneOf"]) == 1, "Expected exactly one oneOf match.")
+        if "not" in s:
+            require(not matches(s["not"]), "Value matches forbidden schema.")
+        if "if" in s:
+            branch = "then" if matches(s["if"]) else "else"
+            if branch in s:
+                check(s[branch])
+        if type(v) in (int, float):
+            for key, op in (("minimum", lambda x: v >= x), ("maximum", lambda x: v <= x),
+                            ("exclusiveMinimum", lambda x: v > x), ("exclusiveMaximum", lambda x: v < x)):
+                if key in s:
+                    require(op(s[key]), f"Value violates {key}.")
+            if "multipleOf" in s:
+                from fractions import Fraction
+                require((Fraction(str(v)) / Fraction(str(s["multipleOf"]))).denominator == 1, "Value violates multipleOf.")
+        if isinstance(v, str):
+            require(len(v) >= s.get("minLength", 0) and len(v) <= s.get("maxLength", len(v)), "Invalid string length.")
+            if "pattern" in s:
+                require(self.regex(s["pattern"], v), "Value does not match pattern.")
+        if isinstance(v, list):
+            self.charge(len(v))
+            require(s.get("minItems", 0) <= len(v) <= s.get("maxItems", len(v)), "Invalid array length.")
+            if s.get("uniqueItems"):
+                require(len({_json_key(x, self.charge) for x in v}) == len(v), "Array items are not unique.")
+            items = s.get("items", True)
+            prefix = items if isinstance(items, list) else s.get("prefixItems", [])
+            rest = s.get("additionalItems", True) if isinstance(items, list) else items
+            for i, item in enumerate(v):
+                check(prefix[i] if i < len(prefix) else rest, item)
+            if "contains" in s:
+                count = sum(matches(s["contains"], item) for item in v)
+                require(s.get("minContains", 1) <= count <= s.get("maxContains", len(v)), "Array violates contains.")
+        if isinstance(v, dict):
+            self.charge(len(v))
+            require(s.get("minProperties", 0) <= len(v) <= s.get("maxProperties", len(v)), "Invalid property count.")
+            require(set(s.get("required", [])) <= v.keys(), "Missing required args.")
+            props = s.get("properties", {})
+            for k, item in v.items():
+                covered = k in props
+                if covered:
+                    check(props[k], item)
+                for pattern, child in s.get("patternProperties", {}).items():
+                    if self.regex(pattern, k):
+                        covered = True
+                        check(child, item)
+                if not covered and "additionalProperties" in s:
+                    check(s["additionalProperties"], item)
+                if "propertyNames" in s:
+                    check(s["propertyNames"], k)
+            for key, required in s.get("dependentRequired", {}).items():
+                if key in v:
+                    require(set(required) <= v.keys(), "Missing dependent required args.")
+            for key, child in s.get("dependentSchemas", {}).items():
+                if key in v:
+                    check(child)
+            for key, dependency in s.get("dependencies", {}).items():
+                if key in v:
+                    if isinstance(dependency, list):
+                        require(set(dependency) <= v.keys(), "Missing dependent required args.")
+                    else:
+                        check(dependency)
+
+
 def validate_object_against_schema(tool_name: str, obj: Dict[str, Any], schema: Dict[str, Any], prefix: str = "") -> None:
-    """Validates required keys, additionalProperties: False, types, enums, numeric & string bounds."""
     if not isinstance(obj, dict) or not all(isinstance(k, str) for k in obj):
-        raise ACTPError("SCHEMA_VIOLATION", "Expected object with string keys.")
+        raise _schema_error("Expected object with string keys.")
     _validate_tree(obj)
     schema = _normalize_input_schema(schema)
-    if ("const" in schema and not _enum_equal(obj, schema["const"])) or (
-            "enum" in schema and not any(_enum_equal(obj, x) for x in schema["enum"])):
-        raise ACTPError("SCHEMA_VIOLATION", "Object violates const or enum.")
-    props = schema.get("properties", {})
-    req = set(schema.get("required", []))
-    missing = req - set(obj.keys())
-    if missing:
-        raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{'.' + prefix if prefix else ''}' missing required args: {sorted(missing)}")
-    if schema.get("additionalProperties") is False:
-        extra = set(obj.keys()) - set(props.keys())
-        if extra:
-            raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}{'.' + prefix if prefix else ''}' forbids additionalProperties: {sorted(extra)}")
-    for k, val in obj.items():
-        prop = props.get(k, schema.get("additionalProperties"))
-        if isinstance(prop, dict):
-            path = f"{prefix}.{k}" if prefix else k
-            validate_arg_against_schema(tool_name, path, val, {path: prop})
+    try:
+        _SchemaValidation(schema).check(schema, obj)
+    except _Mismatch as exc:
+        raise _schema_error(f"'{tool_name}' arguments: {exc}") from exc
 
 
-def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: Dict[str, Any]) -> None:
+def validate_arg_against_schema(tool_name: str, arg_name: str, val: Any, props: Dict[str, Any], *, root=None) -> None:
     if not isinstance(props, dict) or arg_name not in props:
         return
-    raw_p = props[arg_name]
-    if not isinstance(raw_p, dict):
-        raise ACTPError("SCHEMA_VIOLATION", "Malformed property schema.")
-    p_schema = _normalize_prop_schema(raw_p)
-    if "const" in p_schema and not _enum_equal(val, p_schema["const"]):
-        raise ACTPError("SCHEMA_VIOLATION", "Value differs from const.")
-    if type(val) in (int, float) and (
-            ("exclusiveMinimum" in p_schema and val <= p_schema["exclusiveMinimum"])
-            or ("exclusiveMaximum" in p_schema and val >= p_schema["exclusiveMaximum"])):
-        raise ACTPError("SCHEMA_VIOLATION", "Value outside exclusive bounds.")
-    if "enum" in raw_p and not isinstance(raw_p["enum"], list):
-        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'enum' constraint in schema for '{tool_name}.{arg_name}'.")
-    if "enum" in p_schema:
-        if not any(_enum_equal(val, opt) for opt in p_schema["enum"]):
-            raise ACTPError("SCHEMA_VIOLATION", f"Invalid enum value for '{tool_name}.{arg_name}'; allowed: {p_schema['enum']}")
-    for _num_k in ("minimum", "maximum"):
-        if _num_k in raw_p and _num_k not in p_schema:
-            raise ACTPError("SCHEMA_VIOLATION", f"Malformed '{_num_k}' constraint in schema for '{tool_name}.{arg_name}'.")
-    for _int_k in ("minLength", "maxLength", "minItems", "maxItems"):
-        if _int_k in raw_p and _int_k not in p_schema:
-            raise ACTPError("SCHEMA_VIOLATION", f"Malformed '{_int_k}' constraint in schema for '{tool_name}.{arg_name}'.")
-    if "pattern" in raw_p and not isinstance(raw_p["pattern"], str):
-        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'pattern' constraint in schema for '{tool_name}.{arg_name}'.")
-    if "type" in raw_p and "type" not in p_schema:
-        raise ACTPError("SCHEMA_VIOLATION", f"Malformed 'type' constraint in schema for '{tool_name}.{arg_name}'.")
-    expected_t = p_schema.get("type")
-
-    def _validate_single_type(et: str) -> None:
-        if et == "null":
-            if val is not None:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires null.")
-        elif et == "integer":
-            if not (isinstance(val, int) and not isinstance(val, bool)):
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires integer.")
-            if "minimum" in p_schema and val < p_schema["minimum"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
-            if "maximum" in p_schema and val > p_schema["maximum"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
-        elif et == "number":
-            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and (type(val) is int or math.isfinite(val))):
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires finite number.")
-            if "minimum" in p_schema and val < p_schema["minimum"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' below minimum {p_schema['minimum']}.")
-            if "maximum" in p_schema and val > p_schema["maximum"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' above maximum {p_schema['maximum']}.")
-        elif et == "string":
-            if not isinstance(val, str):
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires string.")
-            if "minLength" in p_schema and len(val) < p_schema["minLength"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' shorter than minLength {p_schema['minLength']}.")
-            if "maxLength" in p_schema and len(val) > p_schema["maxLength"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' longer than maxLength {p_schema['maxLength']}.")
-            if "pattern" in p_schema:
-                if len(val) > MAX_REGEX_INPUT_CHARS:
-                    raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds {MAX_REGEX_INPUT_CHARS}-char pattern validation limit.")
-                try:
-                    validate_safe_regex(p_schema["pattern"])
-                    matched = linear_regex_search(p_schema["pattern"], val)
-                except (ValueError, ACTPError) as exc:
-                    raise ACTPError("SCHEMA_VIOLATION", f"Invalid regex pattern in schema for '{tool_name}.{arg_name}'.") from exc
-                if not matched:
-                    raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match required pattern.")
-        elif et == "boolean":
-            if not isinstance(val, bool):
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires boolean.")
-        elif et == "array":
-            if not isinstance(val, list):
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires array.")
-            if "minItems" in p_schema and len(val) < p_schema["minItems"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' has fewer than minItems {p_schema['minItems']}.")
-            if "maxItems" in p_schema and len(val) > p_schema["maxItems"]:
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' exceeds maxItems {p_schema['maxItems']}.")
-            if isinstance(p_schema.get("items"), dict):
-                item_schema = p_schema["items"]
-                for i_idx, item in enumerate(val):
-                    validate_arg_against_schema(tool_name, f"{arg_name}[{i_idx}]", item, {f"{arg_name}[{i_idx}]": item_schema})
-        elif et == "object":
-            if not isinstance(val, dict):
-                raise ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' requires object.")
-            validate_object_against_schema(tool_name, val, p_schema, prefix=arg_name)
-
-    if isinstance(expected_t, list):
-        matched_any = False
-        last_err: Optional[ACTPError] = None
-        for et in expected_t:
-            try:
-                _validate_single_type(et)
-                matched_any = True
-                break
-            except ACTPError as exc:
-                last_err = exc
-        if not matched_any:
-            raise last_err or ACTPError("SCHEMA_VIOLATION", f"'{tool_name}.{arg_name}' does not match union type {expected_t}.")
-    elif isinstance(expected_t, str):
-        _validate_single_type(expected_t)
-    else:
-        # Type-less JSON Schema: enforce applicable constraints based on runtime value type
-        if isinstance(val, bool):
-            pass
-        elif isinstance(val, int):
-            _validate_single_type("integer")
-        elif isinstance(val, float):
-            _validate_single_type("number")
-        elif isinstance(val, str):
-            _validate_single_type("string")
-        elif isinstance(val, list):
-            _validate_single_type("array")
-        elif isinstance(val, dict):
-            _validate_single_type("object")
+    _validate_tree(val)
+    schema = _normalize_input_schema(root if root is not None else {"properties": props})
+    if _schema_dialect(schema) == 7 and "$ref" in schema:
+        return
+    try:
+        _SchemaValidation(schema).check(schema["properties"][arg_name], val)
+    except _Mismatch as exc:
+        raise _schema_error(f"'{tool_name}.{arg_name}': {exc}") from exc

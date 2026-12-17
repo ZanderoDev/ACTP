@@ -27,10 +27,10 @@ actp run 't = logs.query(); return t | filter(level == "ERROR" and latency_ms > 
 echo '{"plan":"t = logs.query(); return t | group_count(\"level\")"}' | actp stdio
 ```
 
-### What's New in 1.2.3
+### What's New in 1.2.4
 
 - **Persistent bilingual CLI (`en` / `id`):** Switch CLI help and terminal messages permanently with `actp lang set id` or `actp lang set en` (stored atomically in `~/.actp/cli_config.json` with `0600` permissions), or override per invocation with `--lang id|en` or `ACTP_LANG=id|en`.
-- **Zero core behavior changes:** Broker, Dual-Lattice IFC, gateway endpoints, and JSON output schemas remain identical to `1.2.2`.
+- **MCP interoperability:** Expanded bounded JSON Schema validation and standard MCP result forwarding in compatibility mode. The persistent bilingual CLI remains available.
 
 
 ## Python SDK
@@ -77,6 +77,7 @@ Run a single local daemon at `127.0.0.1:1400` that bridges external HTTP & Stdio
 actp doctor --init
 
 # 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)
+actp bind https://mcp.parallel.ai/mcp --name parallel
 actp bind http://127.0.0.1:1800 --name computer
 actp bind --name localfs -- npx -y @modelcontextprotocol/server-filesystem ~/Documents
 actp list

@@ -403,8 +403,9 @@ class Invariants(unittest.TestCase):
                 self.assertEqual(policy["risk_level"], "HIGH_SINK")
                 self.assertEqual(policy["output_readers"], ["internal_restricted"])
         for key in ("anyOf", "oneOf", "allOf"):
-            with self.assertRaises(ACTPError):
-                _classify_tools("demo", [{"name": "getInfo", "inputSchema": {key: [child]}}], self.engine.policy)
+            classified = _classify_tools("demo", [{"name": "getInfo", "inputSchema": {key: [child]}}], self.engine.policy)
+            self.assertEqual(classified[0]["inferred_risk"], "HIGH_SINK")
+            self.assertEqual(classified[0]["autogate_ifc"]["output_readers"], ["internal_restricted"])
 
     def test_spill_expiry(self):
         from src.labels import CapabilityLabel

@@ -2,20 +2,22 @@ name: Publish ACTP to PyPI (Trusted Publishing)
 
 on:
   push:
-    branches: [main]
-    paths: ["RELEASE.md"]
     tags:
       - "v*"
-  release:
-    types: [published]
-  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  stability:
+    uses: ./.github/workflows/stability.yml
+
   verify-and-build:
-    if: github.event_name != 'push' || github.ref_type == 'tag' || github.event.head_commit.message == '[qualify] Release ACTP 1.2.2'
+    needs: stability
     name: Verify Suite & Build Distributions
     runs-on: ubuntu-latest
     steps:
@@ -35,21 +37,19 @@ jobs:
           RELEASE_REF: ${{ github.ref_name }}
         run: |
           python - <<'PY'
-          import os, tomllib
+          import os, re, tomllib
           from packaging.version import Version
           version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
-          if Version(version).is_prerelease or Version(version).is_devrelease:
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or Version(version).is_prerelease or Version(version).is_devrelease:
               raise SystemExit("Stable versions only")
-          if os.environ["GITHUB_REF_TYPE"] == "tag":
-              if os.environ["RELEASE_REF"].removeprefix("v") != version:
-                  raise SystemExit("Tag and package version differ")
-          elif os.environ["GITHUB_EVENT_NAME"] == "push" and version != "1.2.2":
-              raise SystemExit("Unexpected release version")
+          if os.environ["GITHUB_REF_TYPE"] != "tag" or os.environ["RELEASE_REF"] != "v" + version:
+              raise SystemExit("Tag and package version differ")
           PY
 
       - name: Run core, gateway (-W error), and red-team security suites
         run: |
           python -W error tests/test_gateway_vnext.py
+          python -m unittest discover -s tests
           python benchmarks/test_core_16.py
           python benchmarks/bench_security_redteam.py
 
@@ -84,12 +84,9 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           attestations: true
-          # A GitHub release can follow an already published tag.
-          skip-existing: ${{ github.event_name == 'release' }}
           print-hash: true
 
   github-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: pypi-publish
     runs-on: ubuntu-latest
     permissions:
@@ -102,9 +99,9 @@ jobs:
         with:
           name: actp-python-dists
           path: dist/
-      - name: Tag the published commit and attach the verified distributions
+      - name: Attach the verified distributions to the existing tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum dist/* > SHA256SUMS
-          gh release create 1.2.2 --target "$GITHUB_SHA" --title "ACTP 1.2.2" --notes-file RELEASE.md dist/* SHA256SUMS docs/ietf/draft-mufid-actp-04.xml
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "ACTP ${GITHUB_REF_NAME#v}" --notes-file RELEASE.md dist/* SHA256SUMS

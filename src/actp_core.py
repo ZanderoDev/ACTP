@@ -51,7 +51,7 @@ from .linear_regex import (
     LinearRegexEngine, MAX_REGEX_INPUT_CHARS, compile_linear_regex, linear_regex_search, validate_safe_regex,
 )
 from .schema import (
-    ToolSpec, ValueGuard, VALID_VALUE_GUARD_OPS, _normalize_input_schema, _normalize_prop_schema,
+    ToolSpec, ValueGuard, VALID_VALUE_GUARD_OPS, _normalize_input_schema, _normalize_prop_schema, _schema_dialect,
     _enum_equal, _eval_value_guard_predicate, _reject_float_value, _strict_json_equal,
     validate_arg_against_schema, validate_object_against_schema,
 )
@@ -664,25 +664,36 @@ class ACTPBroker:
         top = [] if k <= 0 else [s for _, s in scored[:k]]
 
         if detail == "full":
-            def _sanitize_untrusted_schema(obj: Dict[str, Any]) -> Dict[str, Any]:
+            def _sanitize_untrusted_schema(obj):
+                if isinstance(obj, bool):
+                    return obj
                 # Expose structural constraints only. The pinned validation
                 # schema retains all values, including enum and const.
                 safe = {k: v for k, v in obj.items() if k in {
                     "type", "required", "minimum", "maximum", "exclusiveMinimum",
                     "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems",
+                    "minProperties", "maxProperties", "uniqueItems", "multipleOf", "minContains", "maxContains", "$schema",
                 }}
                 def safe_name(key):
                     return 0 < len(key) <= 128 and key.isprintable()
 
                 if "required" in obj:
                     safe["required"] = [k for k in obj["required"] if safe_name(k)]
-                if "properties" in obj:
-                    safe["properties"] = {key: _sanitize_untrusted_schema(prop)
-                                          for key, prop in obj["properties"].items() if safe_name(key)}
-                for key in ("items", "additionalProperties"):
+                for key in ("properties", "$defs", "definitions", "dependentSchemas"):
+                    if key in obj:
+                        safe[key] = {name: _sanitize_untrusted_schema(prop)
+                                     for name, prop in obj[key].items() if safe_name(name)}
+                for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+                    if key in obj:
+                        safe[key] = [_sanitize_untrusted_schema(value) for value in obj[key]]
+                for key in ("items", "additionalItems", "additionalProperties", "contains", "propertyNames"):
                     if key in obj:
                         value = obj[key]
-                        safe[key] = _sanitize_untrusted_schema(value) if isinstance(value, dict) else value
+                        safe[key] = ([_sanitize_untrusted_schema(v) for v in value] if isinstance(value, list)
+                                     else _sanitize_untrusted_schema(value))
+                # Only structural local pointers; never expose free-form annotation text.
+                if "$ref" in obj and len(obj["$ref"]) <= 256 and obj["$ref"].isprintable():
+                    safe["$ref"] = obj["$ref"]
                 return safe
 
             full_items: List[Dict[str, Any]] = []
@@ -862,13 +873,14 @@ class ACTPBroker:
                     if tool_name not in self.tools:
                         raise ACTPError("UNKNOWN_TOOL", f"Tool '{tool_name}' is not registered.", suggestions=self._suggest_tools(tool_name))
                     spec = self.tools[tool_name]
-                    props = spec.input_schema.get("properties", {})
-                    req = set(spec.input_schema.get("required", []))
+                    ref_only = _schema_dialect(spec.input_schema) == 7 and "$ref" in spec.input_schema
+                    props = {} if ref_only else spec.input_schema.get("properties", {})
+                    req = set() if ref_only else set(spec.input_schema.get("required", []))
                     provided = {kw.arg for kw in node.keywords if kw.arg is not None}
                     missing = req - provided
                     if missing:
                         raise ACTPError("SCHEMA_VIOLATION", f"Tool '{tool_name}' missing required args: {sorted(missing)}")
-                    if spec.input_schema.get("additionalProperties") is False:
+                    if not ref_only and spec.input_schema.get("additionalProperties") is False and not spec.input_schema.get("patternProperties"):
                         extra = provided - set(props.keys())
                         if extra:
                             raise ACTPError("SCHEMA_VIOLATION", f"Tool '{tool_name}' forbids additionalProperties: {sorted(extra)}")
@@ -877,6 +889,8 @@ class ACTPBroker:
                         static_args = {kw.arg: self._eval_literal_only(kw.value) for kw in node.keywords}
                     except ACTPError:
                         static_args = None
+                    if static_args is not None:
+                        validate_object_against_schema(tool_name, static_args, spec.input_schema)
                     has_valid_appr = self._has_valid_approval_for_tool(approval_token, tool_name, static_args)
                     if has_valid_appr:
                         approved.append(node)
@@ -885,8 +899,8 @@ class ACTPBroker:
                         assert kw.arg is not None
                         lb = _infer_label(kw.value)
                         arg_labels.append(lb)
-                        if isinstance(kw.value, ast.Constant):
-                            validate_arg_against_schema(tool_name, kw.arg, kw.value.value, props)
+                        if static_args is None and isinstance(kw.value, ast.Constant):
+                            validate_arg_against_schema(tool_name, kw.arg, kw.value.value, props, root=spec.input_schema)
                         eff_lb = CapabilityLabel.combine(pc_stack + [lb], "pc_arg")
                         if not eff_lb.allows_egress(spec.egress_principal):
                             raise ACTPError("IFC_CONFIDENTIALITY_BLOCK", f"Pre-flight blocked secret flow into '{tool_name}.{kw.arg}' (egress='{spec.egress_principal}').")

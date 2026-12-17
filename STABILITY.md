@@ -42,7 +42,7 @@ The CLI test executes the installed wheel from a temporary home. It creates a to
 - Python 3.11+ uses the standard library for normal operation. Keep tomli on 3.10 for TOML parity. Setuptools and packaging are build requirements. NumPy belongs to discovery-scale benchmarks. Z3 and the MCP SDK are verification tools.
 - Keep PyYAML optional for merging existing Hermes configurations. Test both the base wheel and the Hermes extra. A missing parser must leave existing configuration intact.
 - Always use the internal bounded Thompson NFA. An ambient re2 installation previously changed the dialect. Keep Unicode character classes and ACTP state limits deterministic.
-- Retain the documented schema subset. Compare against jsonschema in a separate test environment before widening it. A replacement must preserve unsupported-keyword rejection, numeric equality and bounded patterns.
+- The 1.2.4 MCP compatibility update expands the bounded schema subset; see `docs/MCP_COMPATIBILITY.md`. Optional differential regression cases compare it against jsonschema without adding a runtime dependency. Preserve unsupported-keyword rejection, numeric equality and bounded patterns.
 - Retain HTTP and SQLite for this beta. Evaluate h11 against framing fixtures if HTTP parsing changes. Changing the HTTP parser would still require ACTP checks for origins, sessions, budgets and dispatch outcome. Use SQLite transactions for snapshots and approval claims.
 - pip check verifies dependency compatibility only. Review resolved artifacts and vulnerability advisories separately before release.
 

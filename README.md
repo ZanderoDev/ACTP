@@ -99,7 +99,7 @@ See [stability criteria](STABILITY.md) for the clean wheel test, dependency deci
 - Native full discovery shows structural fields for untrusted schemas and omits free text, patterns, enum and const values. The original schema still validates calls. Templates require balanced braces. Use `{{` and `}}` for literal braces.
 - After upgrading an existing registry, run `actp sync` to refresh AutoGate classifications. With AutoGate enabled, tools missing the original classification require approval until sync unless an explicit policy applies. Removing an override restores the inferred risk or the configured default when AutoGate is off.
 - Unbinding or replacing a source invalidates its outstanding approvals. Changing a tool schema or removing a tool revokes outstanding approvals for that tool. Submit one approved action per native plan with its explicit `approval_id`. Resolve dynamic arguments before other writes. During a policy change, the gateway may return HTTP 503 until active native and compat calls finish.
-- The schema validator enforces `const`, exclusive numeric bounds and schema-valued `additionalProperties`. Unsupported composition keywords such as `anyOf`, `oneOf`, `allOf`, `not` and `$ref` stop registration. Simplify the upstream schema before binding.
+- The schema validator supports a bounded subset of JSON Schema draft-07, 2019-09 and 2020-12, including `anyOf`, `oneOf`, `allOf`, `not`, local `$ref`, conditional, array and object constraints. Unsupported assertions and remote references still fail registration. See [MCP compatibility limits and testing](docs/MCP_COMPATIBILITY.md).
 - If you supply a shared `SQLiteCASBackend`, close it after closing all brokers that use it.
 - Tool policies use `[[tools."demo.record".value_guards]]` with `arg`, `op` and either `value` or `ref`. Only the named argument is guarded. Compat and the standalone VM reject reference guards because they have no trusted session registers. Gateway HIGH_SINK approval still applies. After discovery, submit literal arguments for review and retry the same native plan with the approved `approval_id`.
 - Native sessions are limited to 32 per principal and 256 per engine. Idle sessions expire after the longer of one hour and `cas_ttl_sec`. Session handles must be 1–64 characters without outer whitespace. Reuse the handle to retain registers.
@@ -138,6 +138,7 @@ actp doctor --init
 actp lang set en
 
 # 2. Bind external HTTP or Stdio MCP servers (auto-discovers, pins SHA-256 schema, classifies risk)
+actp bind https://mcp.parallel.ai/mcp --name parallel  # public remote MCP
 actp bind http://127.0.0.1:1800 --name computer
 actp bind --name localfs -- npx -y @modelcontextprotocol/server-filesystem ~/Documents
 actp list
@@ -180,7 +181,7 @@ Key mechanisms in `src/actp_core.py` & `src/actp_extensions.py`:
 - **Total-Functional `ACTP-IR` & State-Budgeted Thompson NFA:** AST whitelist via `ast.parse` (zero `eval()`/`exec()`), native PC-tainted `branch()`, compile-time State-Budgeted Thompson NFA (`<= 512` states, `<= 1,024` epsilon transitions, `<= 16` group depth, pre-allocation bounded-repeat explosion guard, visited-set epsilon-closure cycle safety for guaranteed $O(|P| \cdot |T|)$ linear time), `safe_template_render()`, and per-plan/handler execution timeouts.
 - **Content-Addressed Bus & Monotonic Session Registers (`CASHeap` + `SQLiteCASBackend`):** 128-bit CID + 128-bit HMAC handles (`cap://<32-cid>.<32-hmac>`) paired with append-only session register aliases (`$0..$255`, returned as `"reg": "$N"`, resolved via `cap("$0")`, zero silent eviction, strict forgery rejection on leading-zero `$00`); hard RAM/disk/row budgets; full handle recovery across SQLite restarts.
 - **Dual-Lattice IFC, Declarative `ValueGuard`, Atomic Idempotency, & Saga:** enforces `readers` on tool arguments, implicit PC branches, AND terminal output (`caller_principal`); declarative loop-free `ValueGuard` predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `startswith`) with single-level table column projection (`$0.field`), strict JSON type discipline (`GUARD_TYPE_MISMATCH`), and `TRUSTED` RHS checks (`GUARD_UNTRUSTED_REF`) authorizing `ENDORSED -> HIGH_SINK` iff `control_plane_taint == TRUSTED` and `PC == TRUSTED`; atomic per-key idempotency locks; Saga write registration before CAS allocation; full multi-argument single-use approval tokens.
-- **Transport adapters and policy:** `DirectVaultedDriver` (`vault://` + upstream echo scrubbing), `MCPStdioAdapter` (with `select` timeout), minimal `MCPStatelessHTTPAdapter` (JSON-RPC, default `UNTRUSTED`, SHA-256 rug-pull pinning; SSE not yet implemented), and metadata-based `ACTP-AutoGate`.
+- **Transport adapters and policy:** `DirectVaultedDriver` (`vault://` + upstream echo scrubbing), `MCPStdioAdapter` (with `select` timeout), minimal `MCPStatelessHTTPAdapter` (JSON-RPC, default `UNTRUSTED`, SHA-256 rug-pull pinning; JSON/SSE responses), and metadata-based `ACTP-AutoGate`.
 
 ---
 

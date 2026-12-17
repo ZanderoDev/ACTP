@@ -1,15 +1,14 @@
-## ACTP 1.2.3
+## ACTP 1.2.4
 
-Install with `python -m pip install --upgrade actp==1.2.3` on Python 3.10 or later. Use `actp[hermes]==1.2.3` to merge existing Hermes YAML.
+Install after publication with `python -m pip install --upgrade actp==1.2.4` (Python 3.10+).
 
 ### Changes
 
-- Added persistent bilingual CLI support (`en` and `id`) via `actp lang set id` / `actp lang set en` (or `actp lang id` / `actp lang en`), saved atomically to `~/.actp/cli_config.json` (mode `0600`, symlink-checked).
-- Added per-command `--lang en|id` flag and `ACTP_LANG` environment override (precedence: `--lang` > `ACTP_LANG` > saved config > `en`).
-- Default language remains `en` and all JSON command outputs, broker, and gateway execution logic remain unchanged from `1.2.2`.
+- Expand bounded JSON Schema validation for MCP tool discovery and invocation, including composition and local references.
+- Improve MCP compatibility response forwarding, including structured content and upstream error status.
+- Add schema regression and local gateway integration tests. The previous bilingual CLI remains available.
+- Publish stable distributions through tag-triggered GitHub Actions only after verification.
 
-### Upgrade
+### Verification and limitations
 
-No state migration or gateway restart changes beyond standard package upgrade from `1.2.2`. Run `actp lang set id` or `actp lang set en` to set your preferred CLI language permanently.
-
-[Qualification and limitations](https://github.com/ZanderoDev/ACTP/blob/main/STABILITY.md) · [Measured results](https://github.com/ZanderoDev/ACTP/blob/main/results/qualification.json)
+The local patch passed 264 tests. The user reported live Parallel discovery of six tools and successful compatibility-mode web search. Other live Parallel tools and native live execution are not yet verified. See [MCP compatibility](docs/MCP_COMPATIBILITY.md) for supported features and limits. IETF draft 04 is unchanged.

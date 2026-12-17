@@ -107,7 +107,7 @@ Lihat [kriteria stabilitas](STABILITY.md) untuk pengujian wheel, evaluasi depend
 - Pencarian native dengan detail penuh hanya menampilkan struktur skema tak tepercaya. Teks bebas, pola, nilai enum dan const disembunyikan. Validasi tetap menggunakan skema asli. Gunakan kurung kurawal berpasangan dalam template dan `{{` serta `}}` untuk karakter literal.
 - Setelah memperbarui registry lama, jalankan `actp sync` untuk memperbarui klasifikasi AutoGate. Saat AutoGate aktif, tool tanpa klasifikasi awal memerlukan persetujuan sampai sinkronisasi kecuali ada kebijakan eksplisit. Menghapus override memulihkan hasil inferensi atau nilai default jika AutoGate nonaktif.
 - Melepas atau mengganti sumber membatalkan persetujuan yang belum digunakan. Perubahan skema atau penghapusan tool membatalkan persetujuan yang belum digunakan untuk tool tersebut. Ajukan satu aksi yang memerlukan persetujuan per plan native dengan `approval_id` yang sesuai. Selesaikan argumen dinamis sebelum operasi tulis lain. Saat kebijakan berubah, gateway dapat mengembalikan HTTP 503 sampai panggilan native dan compat yang aktif selesai.
-- Validator menerapkan `const`, batas angka eksklusif dan `additionalProperties` berbentuk skema. Registrasi ditolak jika skema memakai konstruksi yang belum didukung seperti `anyOf`, `oneOf`, `allOf`, `not` atau `$ref`. Sederhanakan skema upstream sebelum bind.
+- Validator mendukung subset terbatas JSON Schema draft-07, 2019-09 dan 2020-12, termasuk `anyOf`, `oneOf`, `allOf`, `not`, `$ref` lokal, kondisi, serta batas array dan objek. Assertion yang belum didukung dan referensi remote tetap ditolak saat registrasi. Lihat [batas kompatibilitas dan pengujian MCP](docs/MCP_COMPATIBILITY.md).
 - Jika memakai `SQLiteCASBackend` bersama, tutup backend setelah semua broker yang memakainya ditutup.
 - Atur guard per tool lewat `[[tools."demo.record".value_guards]]` dengan `arg`, `op` dan salah satu dari `value` atau `ref`. Guard hanya berlaku untuk argumen yang disebut. Compat dan VM mandiri menolak guard referensi karena tidak memiliki register sesi tepercaya. Gateway tetap mewajibkan persetujuan HIGH_SINK. Setelah discovery, ajukan argumen literal lalu ulangi plan native yang sama dengan `approval_id` yang disetujui.
 - Sesi native dibatasi 32 per principal dan 256 per engine. Sesi menganggur kedaluwarsa setelah satu jam atau `cas_ttl_sec`, mana yang lebih lama. Gunakan kembali handle sepanjang 1–64 karakter tanpa spasi di awal atau akhir untuk mempertahankan register.
@@ -146,6 +146,7 @@ actp doctor --init
 actp lang set id
 
 # 2. Bind MCP server HTTP maupun Stdio (otomatis discovery, schema pinning SHA-256, klasifikasi risiko)
+actp bind https://mcp.parallel.ai/mcp --name parallel  # MCP remote publik
 actp bind http://127.0.0.1:1800 --name computer
 actp bind --name localfs -- npx -y @modelcontextprotocol/server-filesystem ~/Documents
 actp list

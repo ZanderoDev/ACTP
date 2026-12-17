@@ -509,6 +509,13 @@ def autogate_infer_policy(
                 schema_chunks.append(str(key))
                 if isinstance(names, list):
                     schema_chunks.extend(v for v in names if isinstance(v, str))
+        if isinstance(node.get("dependencies"), dict):
+            for name, child in node["dependencies"].items():
+                schema_chunks.append(str(name))
+                if isinstance(child, list):
+                    schema_chunks.extend(v for v in child if isinstance(v, str))
+                else:
+                    _collect_schema_text(child, depth + 1)
         if isinstance(node.get("enum"), list):
             schema_chunks.extend(str(v) for v in node["enum"])
         for key in ("properties", "$defs", "definitions", "patternProperties", "dependentSchemas"):
