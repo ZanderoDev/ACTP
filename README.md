@@ -1,4 +1,3 @@
-[![M8ven Score](https://m8ven.ai/badge/mcp/zanderodev-actp-78hvht?v=758bc6ffcf96074507c5cd8aa8d71bd9)](https://m8ven.ai/mcp/zanderodev-actp-78hvht?s=readme)
 [![M8ven Score](https://m8ven.ai/badge/mcp/zanderodev/actp)](https://m8ven.ai/mcp/zanderodev/actp?s=readme)
 <p align="center">
   <img src="assets/actp_banner.jpg" alt="ACTP - Algebraic Capability Transport Protocol Banner" width="100%" />
