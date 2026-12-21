@@ -20,6 +20,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -40,6 +41,11 @@ from src.actp_core import (
 USER_AGENT = os.environ.get("ACTP_USER_AGENT", "ACTP-Benchmark/1.0")
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("Unexpected provider redirect")
+
+
 def call_chat(
     url: str,
     model: str,
@@ -48,6 +54,10 @@ def call_chat(
     tools: Optional[List[Dict[str, Any]]] = None,
     max_tokens: int = 1024,
 ) -> Tuple[Dict[str, Any], float]:
+    endpoint = urllib.parse.urlsplit(url)
+    if endpoint.scheme != "https" or not endpoint.hostname:
+        raise ValueError("ACTP_LLM_URL must be an HTTPS URL")
+    opener = urllib.request.build_opener(NoRedirect())
     payload: Dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -73,7 +83,9 @@ def call_chat(
         )
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
+            with opener.open(req, timeout=90) as resp:
+                if resp.geturl() != url:
+                    raise RuntimeError("Unexpected provider response URL")
                 data = json.loads(resp.read().decode("utf-8"))
             return data, (time.perf_counter() - t0) * 1000.0
         except urllib.error.HTTPError as exc:

@@ -142,8 +142,13 @@ def secret_lock(path):
     regular_state_file(path, optional=True)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags, 0o600), "r+b") as lock:
-        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+        opened = os.fstat(lock.fileno())
+        if not stat.S_ISREG(opened.st_mode):
             raise ValueError("Expected regular lock file")
+        if not getattr(os, "O_NOFOLLOW", 0):
+            current = os.lstat(path)
+            if not stat.S_ISREG(current.st_mode) or not os.path.samestat(opened, current):
+                raise ValueError("Lock file changed while opening")
         if os.name == "nt":
             import msvcrt
             msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)

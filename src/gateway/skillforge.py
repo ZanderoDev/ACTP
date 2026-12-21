@@ -56,12 +56,17 @@ You are connected to **ACTP Gateway** (`{gateway_url}`).
 """
 
 
+def _named_tool(record: object) -> bool:
+    return isinstance(record, dict) and isinstance(record.get("tool_name"), str)
+
+
 def generate_namespace_skill(
     namespace: str,
     tools: List[Dict[str, Any]],
     revision: int,
 ) -> str:
     """Render a safe, deterministic `SKILL.md` for a single bound MCP namespace."""
+    tools = [t for t in tools if _named_tool(t) and isinstance(t.get("risk_level"), str)]
     namespace = _identifier(namespace)
     lines: List[str] = [
         "---",
@@ -147,10 +152,14 @@ def sync_skills(
         ns = str(src["name"])
         validate_namespace(ns)
         tools = registry.list_tools(namespace=ns, include_deleted=False)
-        for tool in tools:
-            tool["risk_level"] = policy.registry_risk(tool)
-        content = generate_namespace_skill(ns, tools, cur_rev)
-        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        try:
+            tools = [dict(t, risk_level=policy.registry_risk(t)) for t in tools if _named_tool(t)]
+            content = generate_namespace_skill(ns, tools, cur_rev)
+            content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+            results.append({"namespace": ns, "status": "error", "diff": "",
+                            "error": "Invalid tool metadata"})
+            continue
         skill_dir = output_dir / f"actp-{ns}"
         skill_file = skill_dir / "SKILL.md"
 

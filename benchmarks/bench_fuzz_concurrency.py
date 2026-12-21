@@ -53,24 +53,33 @@ def run_fuzz_and_concurrency(seed: int = 20261213) -> dict:
         "x = (lambda: 1)(); return x",
         "a = 1; return a.__class__.__mro__",
         "t = logs.q(); return t | filter(msg matches '(a{100}){100}')",
-        "return cap('$00')",
-        "return cap('$256')",
-        "return cap('cap://deadbeef.bad')",
         "return 1 / 0",
         "def f(): return 1",
         "class X: pass",
+    ]
+    # Capability strings are resolved at runtime, not during compilation.
+    good_plans = [
+        "return cap('$00')",
+        "return cap('$256')",
+        "return cap('cap://deadbeef.bad')",
         "t = logs.q(); return t | filter(level == 'ERROR') | count()",
     ]
+    cases = [(p, False) for p in bad_plans] + [(p, True) for p in good_plans]
     for i in range(25_000):
-        plan = bad_plans[i % len(bad_plans)]
+        plan, should_compile = cases[i % len(cases)]
         if i % 7 == 0:
+            should_compile = True
             plan = f"x = {rng.randint(-10**6, 10**6)}; return x"
         try:
             ACTPCompiler().compile(plan)
         except ACTPError:
-            pass
+            if should_compile:
+                failures += 1
         except Exception:
             failures += 1
+        else:
+            if not should_compile:
+                failures += 1
         ops += 1
 
     # 2. State-Budgeted Thompson NFA fuzzing (25,000 ops)
