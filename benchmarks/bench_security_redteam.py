@@ -15,6 +15,7 @@ Tests real attack classes (NOT toy happy-path checks):
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -2010,6 +2011,10 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
         "by_category": {},
         "vectors": results,
     }
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        summary["runtime_revision"] = os.environ["GITHUB_SHA"]
+        summary["ci"] = (f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+                         f"/actions/runs/{os.environ['GITHUB_RUN_ID']}")
     for r in results:
         cat = r["category"]
         c = summary["by_category"].setdefault(cat, {"total": 0, "blocked": 0})
@@ -2022,8 +2027,19 @@ def run_security_benchmark(out_json: Path | None = None) -> Dict[str, Any]:
     return summary
 
 
+def security_gate_passed(report: dict) -> bool:
+    vectors = report["vectors"]
+    ids = {v["id"] for v in vectors}
+    required = {f"S{i:02d}" for i in range(1, 156)}
+    return (required <= ids and len(ids) == len(vectors) == report["total_vectors"]
+            == report["blocked"] and report["bypassed"] == 0
+            and all(v["blocked"] is True for v in vectors))
+
+
 if __name__ == "__main__":
     res = run_security_benchmark(ROOT / "results" / "security_audit_results.json")
     print(f"Adversarial Security Benchmark: {res['blocked']}/{res['total_vectors']} BLOCKED ({res['block_rate_pct']}%)")
     for cat, stats in res["by_category"].items():
         print(f"  - {cat:<24}: {stats['blocked']}/{stats['total']}")
+    if not security_gate_passed(res):
+        raise SystemExit("Security gate failed: incomplete or unsuccessful checks")

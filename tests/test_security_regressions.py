@@ -6,10 +6,36 @@ from unittest.mock import MagicMock, patch
 
 from benchmarks import bench_fuzz_concurrency as gate
 from benchmarks import bench_live_mcp_vs_actp as live
+from benchmarks import bench_live_llm, bench_security_redteam
 from src.gateway import crypto, skillforge
 
 
 class SecurityRegressions(unittest.TestCase):
+    def test_security_release_gate(self):
+        vectors = [{"id": f"S{i:02d}", "blocked": True} for i in range(1, 156)]
+        report = dict(vectors=vectors, total_vectors=155, blocked=155, bypassed=0)
+        passed = bench_security_redteam.security_gate_passed
+        self.assertTrue(passed(report))
+        self.assertFalse(passed(dict(report, blocked=154, bypassed=1)))
+        vectors[-1]["blocked"] = False
+        self.assertFalse(passed(report))
+        vectors[-1] = vectors[0]
+        self.assertFalse(passed(report))
+        vectors.pop()
+        self.assertFalse(passed(dict(report, total_vectors=154, blocked=154)))
+
+    def test_llm_endpoint(self):
+        with patch.object(bench_live_llm.urllib.request, "build_opener") as build:
+            for url in ("http://example.org", "https:///chat", "https://user@example.org"):
+                with self.assertRaises(ValueError):
+                    bench_live_llm.call_chat_llm(url, "demo", "dummy", [])
+            build.assert_not_called()
+            response = build.return_value.open.return_value.__enter__.return_value
+            response.geturl.return_value = "https://other.example/chat"
+            with patch.object(bench_live_llm.time, "sleep"), self.assertRaises(RuntimeError):
+                bench_live_llm.call_chat_llm("https://example.org/chat", "demo", "dummy", [])
+            response.read.assert_not_called()
+
     def test_fallback_checks_open_file_identity(self):
         with TemporaryDirectory() as tmp, patch.object(os, "O_NOFOLLOW", 0, create=True):
             path = Path(tmp) / "master.lock"

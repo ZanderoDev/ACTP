@@ -21,6 +21,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -51,6 +52,9 @@ def call_chat_llm(
     temperature: float = 0.0,
     timeout: int = 90,
 ) -> Tuple[str, Dict[str, Any], float]:
+    endpoint = urllib.parse.urlsplit(url)
+    if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None:
+        raise ValueError("ACTP_LLM_URL must be an HTTPS URL without userinfo")
     body = json.dumps({
         "model": model,
         "messages": messages,
@@ -81,6 +85,8 @@ def call_chat_llm(
         t0 = time.perf_counter()
         try:
             with opener.open(req, timeout=timeout) as resp:
+                if resp.geturl() != url:
+                    raise RuntimeError("Unexpected provider response URL")
                 raw = json.loads(resp.read().decode("utf-8"))
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             break

@@ -20,7 +20,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-SDK-3776AB?logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/Core%20Tests-16%2F16%20PASS-2EA043" alt="Core Tests 16/16" />
-  <img src="https://img.shields.io/badge/Security%20Probes-155%2F155%20BLOCKED-2EA043" alt="Security 155/155" />
+  <a href="https://github.com/ZanderoDev/ACTP/actions/workflows/stability.yml"><img src="https://github.com/ZanderoDev/ACTP/actions/workflows/stability.yml/badge.svg?branch=main" alt="ACTP stability CI" /></a>
   <img src="https://img.shields.io/badge/Broker%20Latency-0.787ms%20p50-1F6FEB" alt="Latency" />
   <img src="https://img.shields.io/badge/License-Apache-blue" alt="Apache License" />
 </p>

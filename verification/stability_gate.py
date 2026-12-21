@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from benchmarks.bench_breakthroughs import run_breakthroughs_stress
 from benchmarks.bench_fuzz_concurrency import run_fuzz_and_concurrency
-from benchmarks.bench_security_redteam import run_security_benchmark
+from benchmarks.bench_security_redteam import run_security_benchmark, security_gate_passed
 
 
 def check(condition, message):
@@ -22,7 +22,7 @@ def run():
         subprocess.run([sys.executable, "-I", script], check=True, cwd=ROOT, timeout=90)
     security = run_security_benchmark()
     failures = [v["id"] for v in security["vectors"] if not v["blocked"]]
-    check(not failures and security["blocked"] == security["total_vectors"] >= 155,
+    check(security_gate_passed(security),
           f"Security checks failed or coverage reduced: {failures}")
     result = run_breakthroughs_stress()
     vm = result["exp1_fuel_pc_vm"]
