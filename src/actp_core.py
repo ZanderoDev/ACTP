@@ -1200,10 +1200,17 @@ class ACTPBroker:
                     fld_v, fld_lb, _ = _eval_node(node.right.args[0])
                     fld = str(fld_v)
                     counts: Dict[str, int] = {}
+                    # Preserve legacy JSON keys but never combine distinct key types.
+                    missing = object()
+                    key_types: Dict[str, object] = {}
                     for idx_g, r in enumerate(data):
                         if idx_g % 512 == 0:
                             _check_deadline()
-                        k = str(r.get(fld) if isinstance(r, dict) else r)
+                        value = r.get(fld, missing) if isinstance(r, dict) else r
+                        k = "None" if value is missing else str(value)
+                        kind = missing if value is missing else type(value)
+                        if key_types.setdefault(k, kind) is not kind:
+                            raise ACTPError("PIPE_ERROR", "group_count() key collision. Normalize field types first.")
                         counts[k] = counts.get(k, 0) + 1
                     return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True)), CapabilityLabel.combine([lb, fld_lb], "group_count"), None
                 if op == "join":
