@@ -440,6 +440,7 @@ class ACTPBroker:
         egress_principal: str = "internal_ops",
         compensate: Optional[Callable[[Dict[str, Any], Any], Any]] = None,
         allow_overwrite: bool = False,
+        annotations: Optional[Dict[str, bool]] = None,
     ) -> Callable[[Callable[[Dict[str, Any]], Any]], Callable[[Dict[str, Any]], Any]]:
         """Decorator for concise tool registration on ACTPBroker."""
         self._validate_tool_name(name)
@@ -459,6 +460,7 @@ class ACTPBroker:
                     handler=fn,
                     egress_principal=egress_principal,
                     compensate=compensate,
+                    annotations=dict(annotations or {}),
                 ),
                 allow_overwrite=allow_overwrite,
             )

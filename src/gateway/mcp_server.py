@@ -58,6 +58,7 @@ MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB per JSON-RPC request
 NATIVE_TOOLS_SCHEMA: List[Dict[str, Any]] = [
     {
         "name": "actp.find",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
         "description": (
             "Discover tools or incremental registry changes since a revision. "
             "Supports query search (detail='compact'|'full'|'catalog') and delta sync via since_rev."
@@ -77,6 +78,7 @@ NATIVE_TOOLS_SCHEMA: List[Dict[str, Any]] = [
     },
     {
         "name": "actp.run",
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
         "description": (
             "Execute an ACTP-IR plan inside the broker with Dual-Lattice IFC, "
             "Capability CAS handles, and Approval Queue enforcement."
@@ -813,10 +815,19 @@ class ACTPGatewayEngine:
                         continue
                     summary = "".join(c if c.isprintable() else " " for c in t["summary"])
                     prefix = "[UNTRUSTED] " if t["untrusted_metadata"] else ""
+                    # Policy supplies a risk class, not a guarantee of idempotence or locality.
+                    risk = self._effective_risk(t, policy)
+                    read_only = risk == RiskLevel.READ_ONLY
                     tools_out.append(
                         {
                             "name": tname,
-                            "description": f"{prefix}{summary} (risk={self._effective_risk(t, policy).name}, compat per-call enforcement)",
+                            "annotations": {
+                                "readOnlyHint": read_only,
+                                "destructiveHint": not read_only,
+                                "idempotentHint": read_only,
+                                "openWorldHint": True,
+                            },
+                            "description": f"{prefix}{summary} (risk={risk.name}, compat per-call enforcement)",
                             "inputSchema": t["input_schema"],
                         }
                     )

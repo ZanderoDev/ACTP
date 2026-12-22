@@ -323,6 +323,7 @@ class ToolSpec:
     schema_hash: str = ""
     value_guards: List[ValueGuard] = field(default_factory=list)
     execution_source: str = ""
+    annotations: Dict[str, bool] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         self.input_schema = _normalize_input_schema(self.input_schema)

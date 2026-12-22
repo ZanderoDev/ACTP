@@ -356,7 +356,8 @@ class _ColorArgumentParser(argparse.ArgumentParser):
 def _build_demo_broker(caller: str) -> ACTPBroker:
     broker = ACTPBroker(caller_principal=caller)
 
-    @broker.tool("logs.query", summary="Query sample production logs")
+    @broker.tool("logs.query", summary="Query sample production logs",
+                 annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False})
     def _query_logs(_args: Dict[str, Any]) -> List[Dict[str, Any]]:
         return [
             {"id": 1, "svc": "auth", "level": "INFO", "latency_ms": 12},
@@ -368,6 +369,7 @@ def _build_demo_broker(caller: str) -> ACTPBroker:
     @broker.tool(
         "tickets.create",
         summary="Create a low-risk incident ticket",
+        annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
         input_schema={"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]},
         risk=RiskLevel.LOW_WRITE,
     )

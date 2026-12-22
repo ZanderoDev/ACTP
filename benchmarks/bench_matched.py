@@ -19,15 +19,21 @@ def reduce_logs(rows):
 
 
 def serve():
-    from mcp.server.mcpserver import MCPServer
+    try:
+        from mcp.server.mcpserver import MCPServer
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp.server.mcpserver":
+            raise
+        from mcp.server.fastmcp import FastMCP as MCPServer
+    from mcp.types import ToolAnnotations
 
     server = MCPServer("matched")
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
     def query() -> str:
         return json.dumps(ROWS)
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
     def aggregate() -> str:
         return str(reduce_logs(ROWS))
 

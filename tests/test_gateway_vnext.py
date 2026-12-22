@@ -339,6 +339,9 @@ class TestACTPGatewayVNext(unittest.TestCase):
             self.assertEqual(st, 200)
             tool_names = [x["name"] for x in json.loads(data)["result"]["tools"]]
             self.assertEqual(tool_names, ["actp.find", "actp.run"])
+            find, run = json.loads(data)["result"]["tools"]
+            self.assertEqual(find["annotations"], {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False})
+            self.assertEqual(run["annotations"], {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True})
 
             # 14. Log redaction never leaks Bearer tokens
             red = redact_sensitive({"Authorization": f"Bearer {tok_hermes}", "nested": {"secret": "abc", "ok": 1}})
@@ -378,6 +381,11 @@ class TestACTPGatewayVNext(unittest.TestCase):
             compat_names = [x["name"] for x in json.loads(data)["result"]["tools"]]
             self.assertIn("computer.screenshot", compat_names)
             self.assertIn("computer.delete_file", compat_names)
+            for tool in json.loads(data)["result"]["tools"]:
+                hints = tool["annotations"]
+                self.assertEqual(set(hints), {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"})
+                self.assertTrue(all(type(value) is bool for value in hints.values()))
+                self.assertTrue(hints["openWorldHint"])
             self.assertIn("localfs.read_file", compat_names)
 
             # Delta discovery via Native actp.find(since_rev=rev1)

@@ -16,14 +16,15 @@ import time
 
 def peer(receipts, port):
     from mcp.server.fastmcp import FastMCP
+    from mcp.types import ToolAnnotations
 
     app = FastMCP("actp-check", host="127.0.0.1", port=port, stateless_http=True, json_response=True)
 
-    @app.tool()
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
     def getInfo() -> str:
         return "private sample"
 
-    @app.tool()
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
     def commit() -> str:
         with receipts.open("a") as stream:
             print("write", file=stream)
