@@ -21,6 +21,15 @@ from src.linear_regex import linear_regex_search
 from src.transports import MCPStatelessHTTPAdapter, MCPStdioAdapter
 
 
+def _has_ipv6():
+    try:
+        with socket.socket(socket.AF_INET6) as sock:
+            sock.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
 class Interop(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -145,6 +154,7 @@ class Interop(unittest.TestCase):
         self.assertTrue(linear_regex_search(r"\^\$", "^$"))
 
     @unittest.skipUnless(socket.has_ipv6, "IPv6 unavailable")
+    @unittest.skipUnless(_has_ipv6(), "IPv6 loopback unavailable")
     def test_ipv6(self):
         server = ACTPHTTPGateway(self.gateway(), host="::1", port=0)
         addr, port = server.start()

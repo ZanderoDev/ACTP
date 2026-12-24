@@ -44,6 +44,44 @@ https://raw.githubusercontent.com/ZanderoDev/ACTP/main/assets/actp-explainer-108
 
 *(Local file: [`assets/actp-explainer-1080p.mp4`](assets/actp-explainer-1080p.mp4))*
 
+## Kapan memakai ACTP
+
+| Kebutuhan | Yang dilakukan ACTP |
+|---|---|
+| Menyaring log atau tabel besar | Data diolah di broker, model menerima ringkasan atau handle |
+| Agen membaca email atau web, lalu bisa bertindak | Data tak tepercaya tidak bisa langsung mengisi aksi berisiko |
+| Kirim, hapus, atau bayar | Tool berkelas `HIGH_SINK` berhenti di antrean persetujuan gateway sampai manusia menyetujui |
+
+Untuk satu panggilan API sederhana dengan hasil kecil, MCP biasa sudah cukup.
+
+### Contekan ACTP-IR
+
+```python
+t = ns.tool(key="nilai")                      # argumen harus bernama
+e = t | filter(level == "ERROR") | count()    # pipa: filter select sort group_count join slice lines count
+return q_extract({"n": e}, schema={"n": "int"})   # int: 0..4095
+```
+
+Lewat gateway, hasil tool secara bawaan berstatus `UNTRUSTED`, sehingga balasannya `"mode": "ref"` tanpa isi. Gunakan `q_extract` untuk membaca nilai terbatas (`int`, `bool`, atau daftar pilihan). `get(x, "kunci")` juga membaca kunci di dalam amplop hasil MCP, jadi tidak perlu membukanya manual.
+
+Sebelum menyetujui aksi, periksa argumennya:
+
+```bash
+actp approvals show apr_xxxxxxxxxxxx
+actp approve apr_xxxxxxxxxxxx
+```
+
+### Batasi environment server stdio
+
+Secara bawaan, server stdio menerima seluruh environment gateway, termasuk API key. Untuk membatasinya, tambahkan ke `~/.actp/policies.toml` sebelum `actp bind`:
+
+```toml
+[namespaces.github]
+env_passthrough = ["GITHUB_TOKEN"]
+```
+
+Server hanya menerima variabel sistem dasar dan nama yang didaftarkan. Daftar kosong `[]` berarti variabel dasar saja.
+
 ## Mulai Cepat (`pip install actp`)
 
 ```bash

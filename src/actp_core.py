@@ -56,6 +56,23 @@ from .schema import (
     validate_arg_against_schema, validate_object_against_schema,
 )
 
+def _envelope_object(value: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Data object inside an MCP tool result, so get() works without unwrapping by hand."""
+    content = value.get("content")
+    if not isinstance(content, list):
+        return None
+    data = value.get("structuredContent")
+    if data is None and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
+        from .transports import _finite_float
+        try:
+            data = json.loads(content[0].get("text"), parse_float=_finite_float, parse_constant=_finite_float)
+        except (TypeError, ValueError, RecursionError):
+            return None
+        from .schema import _validate_tree
+        _validate_tree(data)
+    return data if isinstance(data, dict) else None
+
+
 # 1. DUAL TOKEN ESTIMATOR (_TOKEN_RE exact parity + BPE calibration estimate)
 
 _TOKEN_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
@@ -1309,6 +1326,9 @@ class ACTPBroker:
                         if not isinstance(target_val, dict):
                             raise ACTPError("TYPE_ERROR", "get(obj, 'key') expects a JSON object (dict).")
                         if key_name not in target_val:
+                            inner = _envelope_object(target_val)
+                            if inner is not None and key_name in inner:
+                                return inner[key_name], target_lb, None
                             raise ACTPError("KEY_ERROR", f"Key '{key_name}' not found in object.")
                         return target_val[key_name], target_lb, None
                     if bn == "branch":

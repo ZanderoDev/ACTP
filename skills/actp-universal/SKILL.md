@@ -28,6 +28,6 @@ Choose a separate session per task. Preserve the same principal, endpoint and se
 
 ## Handle side effects and failures
 
-- Keep one approval-sensitive action per request. On APPROVAL_REQUIRED, show the exact target, effect and returned approval_id. Ask the operator to run `actp approve <approval_id>` or `actp reject <approval_id>` with the real ID. Never approve your own request.
+- Keep one approval-sensitive action per request. On APPROVAL_REQUIRED, show the exact target, effect and returned approval_id. Ask the operator to check it with `actp approvals show <approval_id>`, then run `actp approve <approval_id>` or `actp reject <approval_id>` with the real ID. Never approve your own request.
 - After confirmed approval, repeat the unchanged native plan and session with the returned approval_id added to the arguments. In compatibility mode repeat the identical call. Stop on rejection or FORBIDDEN.
 - On APPROVAL_IN_PROGRESS, wait for the existing execution. On EXECUTION_OUTCOME_UNKNOWN, timeout or lost response after a write, verify external state before any retry. Report unresolved outcomes explicitly.

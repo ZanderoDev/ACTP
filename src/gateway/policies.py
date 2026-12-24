@@ -49,11 +49,23 @@ egress_principal = "internal_ops"
 # [namespaces.computer]
 # allowed_principals = ["hermes", "claude", "local_dev"]
 #
+# Limit which environment variables a stdio server receives (default: all of them).
+# [namespaces.github]
+# env_passthrough = ["GITHUB_TOKEN"]
+#
 # Example tool override:
 # [tools."computer.click"]
 # risk_level = "HIGH_SINK"
 """
 
+
+# What a child process needs to start on Linux, macOS, Termux and Windows.
+_BASE_ENV = (
+    "HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "LANG", "LC_ALL", "TMPDIR",
+    "PREFIX", "LD_LIBRARY_PATH", "LD_PRELOAD", "ANDROID_ROOT", "ANDROID_DATA",
+    "APPDATA", "LOCALAPPDATA", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "SYSTEMROOT",
+    "TEMP", "TMP", "USERNAME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "PROCESSOR_ARCHITECTURE",
+)
 
 VALID_RISK_LEVELS = {"READ_ONLY", "LOW_WRITE", "HIGH_SINK"}
 VALID_INTEGRITY_LEVELS = {"TRUSTED", "UNTRUSTED"}
@@ -88,6 +100,15 @@ class PolicyConfig:
     def registry_risk(self, tool: Dict[str, Any]) -> str:
         base = (tool.get("inferred_risk") or "HIGH_SINK") if self.use_autogate else self.mcp_default_risk
         return self.effective_tool_risk(tool["tool_name"], base)
+
+    def child_env(self, namespace: str) -> Optional[Dict[str, str]]:
+        """Environment for a stdio upstream. None (inherit everything) unless env_passthrough is set."""
+        extra = self.namespaces.get(namespace, {}).get("env_passthrough")
+        if extra is None:
+            return None
+        fold = str.upper if os.name == "nt" else str
+        keep = {fold(name) for name in (*_BASE_ENV, *extra)}
+        return {key: value for key, value in os.environ.items() if fold(key) in keep}
 
     def effective_value_guards(self, tool_name: str) -> List[Dict[str, Any]]:
         t_cfg = self.tools.get(tool_name, {})
@@ -173,6 +194,8 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
             if scope_name == "tools":
                 name_pattern += r"\.[a-zA-Z_][a-zA-Z0-9_]{0,63}"
                 fields.add("value_guards")
+            else:
+                fields.add("env_passthrough")
             if not re.fullmatch(name_pattern, k):
                 raise ValueError(f"Invalid {scope_name} key {k!r}. Quote qualified tool names.")
             reject_unknown(v, fields, f"{scope_name}.{k}")
@@ -182,6 +205,11 @@ def load_policies(home_dir: Optional[Path] = None, *, initialize: bool = True) -
                     not isinstance(x, str) or not x.strip() for x in entries
                 ):
                     raise ValueError(f"{scope_name}.{k}.{field_name} must be a list of principal IDs")
+            passthrough = v.get("env_passthrough", [])
+            if not isinstance(passthrough, list) or any(
+                not isinstance(x, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", x) for x in passthrough
+            ):
+                raise ValueError(f"{scope_name}.{k}.env_passthrough must be a list of variable names")
             if "risk_level" in v and (not isinstance(v["risk_level"], str) or v["risk_level"] not in VALID_RISK_LEVELS):
                 raise ValueError(f"Invalid risk_level in [{scope_name}.{k}]: {v['risk_level']}")
 

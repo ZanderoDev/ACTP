@@ -241,7 +241,8 @@ class ACTPCompiler:
             raise ACTPError("COMPILE_ERROR", "Pipe right-hand side must be an operator call.")
         op = node.func.id
         if op not in self.ALLOWED_PIPES:
-            raise ACTPError("COMPILE_ERROR", f"Unknown pipe operator '{op}'.")
+            hint = f" {op}() is a function: call {op}(x, ...) instead." if op in self.ALLOWED_BUILTINS else ""
+            raise ACTPError("COMPILE_ERROR", f"Unknown pipe operator '{op}'.{hint}")
         for kw in node.keywords:
             if kw.arg is None:
                 raise ACTPError("COMPILE_ERROR", f"**kwargs unpacking is disallowed in {op}().")

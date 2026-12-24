@@ -295,6 +295,17 @@ def validate_origin_header(
     return host in {"127.0.0.1", "localhost", "::1"}
 
 
+# Characters that can rewrite or visually reorder a terminal line. Tab and newline
+# are kept because they are part of the CLI's own layout.
+_TERMINAL_UNSAFE = re.compile(
+    "[\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069\\ufeff]")
+
+
+def escape_terminal(text: str) -> str:
+    """Show unsafe characters as \\uXXXX. JSON text keeps the same decoded value."""
+    return _TERMINAL_UNSAFE.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
+
+
 def redact_sensitive(obj: Any) -> Any:
     """Recursively redact Bearer tokens, credentials, and secret fields before logging."""
     if isinstance(obj, dict):

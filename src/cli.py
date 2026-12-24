@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TextIO, Tuple
 
@@ -34,7 +35,7 @@ from .gateway.crypto import (
     regular_state_file,
     reject_symlinks,
 )
-from .gateway.auth import LOOPBACK_HOSTS
+from .gateway.auth import LOOPBACK_HOSTS, escape_terminal
 from .gateway.installers import SUPPORTED_CLIENTS, _write_config
 
 _RESET = "\033[0m"
@@ -88,6 +89,7 @@ _MESSAGES: Dict[str, Dict[str, str]] = {
         "arg_tok_id": "Token ID (tok_...)",
         "cmd_approvals": "Inspect Gateway approval queue",
         "cmd_aprs_list": "List approvals",
+        "cmd_aprs_show": "Show one request (tool and arguments) before deciding",
         "arg_aprs_status": "Filter by status (PENDING, APPROVED, CONSUMED, UNKNOWN, ...)",
         "cmd_approve": "Approve a pending HIGH_SINK action",
         "arg_approval_id": "Approval ID (apr_...)",
@@ -152,6 +154,7 @@ _MESSAGES: Dict[str, Dict[str, str]] = {
         "arg_tok_id": "ID token (tok_...)",
         "cmd_approvals": "Periksa antrean persetujuan Gateway",
         "cmd_aprs_list": "Tampilkan daftar persetujuan",
+        "cmd_aprs_show": "Tampilkan satu permintaan (tool dan argumen) sebelum memutuskan",
         "arg_aprs_status": "Filter status (PENDING, APPROVED, CONSUMED, UNKNOWN, ...)",
         "cmd_approve": "Setujui aksi HIGH_SINK yang tertunda",
         "arg_approval_id": "ID persetujuan (apr_...)",
@@ -380,7 +383,7 @@ def _build_demo_broker(caller: str) -> ACTPBroker:
 
 
 def _print_json(obj: Any, *, no_color: bool = False) -> None:
-    raw = json.dumps(obj, indent=2, ensure_ascii=False)
+    raw = escape_terminal(json.dumps(obj, indent=2, ensure_ascii=False))
     if _color_enabled(sys.stdout, no_color):
         print(_colorize_json_text(raw))
     else:
@@ -464,6 +467,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
     aprs_sub = p_aprs.add_subparsers(dest="aprs_cmd")
     p_aprs_list = aprs_sub.add_parser("list", help=_t(lang, "cmd_aprs_list"))
     p_aprs_list.add_argument("--status", default=None, help=_t(lang, "arg_aprs_status"))
+
+    p_aprs_show = aprs_sub.add_parser("show", help=_t(lang, "cmd_aprs_show"))
+    p_aprs_show.add_argument("approval_id", help=_t(lang, "arg_approval_id"))
 
     p_approve = sub.add_parser("approve", help=_t(lang, "cmd_approve"))
     p_approve.add_argument("approval_id", help=_t(lang, "arg_approval_id"))
@@ -751,6 +757,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             if args.aprs_cmd == "list":
                 _print_json({"approvals": reg.list_approvals(status=args.status)}, no_color=no_color)
+                return 0
+            if args.aprs_cmd == "show":
+                item = reg.get_approval(args.approval_id)
+                if not item:
+                    _print_json({"ok": False, "code": "APPROVAL_NOT_FOUND"}, no_color=no_color)
+                    return 1
+                view = {k: item[k] for k in ("approval_id", "status", "mode", "principal_id", "tool_name", "canonical_args")}
+                view["expires_in_sec"] = max(0, int(item["expires_at"] - time.time()))
+                _print_json({"ok": True, "approval": view}, no_color=no_color)
                 return 0
             p_aprs.print_help()
             return 0

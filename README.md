@@ -37,6 +37,44 @@ All offline suites are locally reproducible via `python3 benchmarks/run_all.py` 
 
 ![ACTP filters logs, reuses a result and checks a payment limit](assets/actp-overview.gif)
 
+## When to use ACTP
+
+| Need | What ACTP does |
+|---|---|
+| Filter large logs or tables | Data is processed in the broker; the model gets a summary or a handle |
+| An agent reads email or web pages and can also act | Untrusted data cannot directly fill a high-risk action |
+| Send, delete or pay | Tools classed `HIGH_SINK` stop in the gateway approval queue until a person approves |
+
+For a single simple API call with a small result, plain MCP is enough.
+
+### ACTP-IR cheat sheet
+
+```python
+t = ns.tool(key="value")                      # keyword arguments only
+e = t | filter(level == "ERROR") | count()    # pipes: filter select sort group_count join slice lines count
+return q_extract({"n": e}, schema={"n": "int"})   # int: 0..4095
+```
+
+Through the gateway, tool results are `UNTRUSTED` by default, so the reply is `"mode": "ref"` without the content. Use `q_extract` to read finite values (`int`, `bool`, or a list of choices). `get(x, "key")` also reads keys inside the MCP result envelope, so there is no need to unwrap it by hand.
+
+Check the arguments before approving an action:
+
+```bash
+actp approvals show apr_xxxxxxxxxxxx
+actp approve apr_xxxxxxxxxxxx
+```
+
+### Limit a stdio server's environment
+
+By default a stdio server receives the gateway's whole environment, API keys included. To limit it, add this to `~/.actp/policies.toml` before `actp bind`:
+
+```toml
+[namespaces.github]
+env_passthrough = ["GITHUB_TOKEN"]
+```
+
+The server then gets only basic system variables and the names listed. An empty list `[]` means basic variables only.
+
 ## Quickstart (`pip install actp`)
 
 ```bash

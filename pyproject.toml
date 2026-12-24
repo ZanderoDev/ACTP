@@ -15,7 +15,7 @@ authors = [
 ]
 keywords = ["llm", "agents", "mcp", "gateway", "security", "information-flow-control", "tool-calling"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

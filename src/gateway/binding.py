@@ -207,8 +207,8 @@ def _http_post_jsonrpc(
 
 
 def _stdio_request(command: List[str], timeout: float, call: Optional[Dict[str, Any]] = None,
-                   *, verify=None) -> Any:
-    adapter = MCPStdioAdapter(command, "gateway", rpc_timeout_sec=timeout)
+                   *, verify=None, env: Optional[Dict[str, str]] = None) -> Any:
+    adapter = MCPStdioAdapter(command, "gateway", rpc_timeout_sec=timeout, env=env)
     deadline = time.monotonic() + timeout
 
     def remaining():
@@ -375,10 +375,11 @@ class UpstreamBinder:
             self._session_tools[url] = tools
         return tools
 
-    def _discover_stdio(self, command: List[str], timeout_sec: float = 15.0) -> List[Dict[str, Any]]:
+    def _discover_stdio(self, command: List[str], timeout_sec: float = 15.0,
+                        env: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
         if not command:
             raise ValueError("Stdio command list cannot be empty.")
-        return _stdio_request(command, timeout_sec)
+        return _stdio_request(command, timeout_sec, env=env)
 
     def bind_http(self, url: str, name: str, *, timeout_sec: float = 10.0) -> Dict[str, Any]:
         ns = _validate_namespace(name)
@@ -405,7 +406,7 @@ class UpstreamBinder:
 
     def bind_stdio(self, command: List[str], name: str, *, timeout_sec: float = 15.0) -> Dict[str, Any]:
         ns = _validate_namespace(name)
-        raw_tools = self._discover_stdio(command, timeout_sec=timeout_sec)
+        raw_tools = self._discover_stdio(command, timeout_sec=timeout_sec, env=self.policy.child_env(ns))
         classified = _classify_tools(ns, raw_tools, self.policy)
         source_id, rev, diff = self.registry.upsert_source_and_tools(
             name=ns,
@@ -452,7 +453,7 @@ class UpstreamBinder:
                 if src["transport"] == "http":
                     raw_tools = self._discover_http(str(src["endpoint_url"]))
                 else:
-                    raw_tools = self._discover_stdio(list(src["command"] or []))
+                    raw_tools = self._discover_stdio(list(src["command"] or []), env=self.policy.child_env(ns))
                 classified = _classify_tools(ns, raw_tools, self.policy)
                 source_id, rev, diff = self.registry.upsert_source_and_tools(
                     name=ns,
@@ -540,7 +541,8 @@ class UpstreamBinder:
                                           timeout_sec=timeout_sec, extra_headers=headers)
             else:
                 call_payload["params"].pop("_meta")
-                result = _stdio_request(list(source["command"] or []), timeout_sec, call_payload["params"], verify=verify)
+                result = _stdio_request(list(source["command"] or []), timeout_sec, call_payload["params"], verify=verify,
+                                        env=self.policy.child_env(str(source.get("name", ""))))
                 resp = {"result": result}
         except ACTPError as exc:
             if exc.code == "UPSTREAM_SESSION_EXPIRED" and source["transport"] == "http":

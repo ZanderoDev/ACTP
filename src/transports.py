@@ -261,8 +261,10 @@ class MCPStdioAdapter:
         default_integrity: IntegrityLevel = IntegrityLevel.UNTRUSTED,
         rpc_timeout_sec: float = 10.0,
         max_response_bytes: int = 10 * 1024 * 1024,
+        env: Optional[Dict[str, str]] = None,
     ):
         self.command = command
+        self.env = env
         self.namespace = namespace
         self.default_integrity = default_integrity
         self.rpc_timeout_sec = rpc_timeout_sec
@@ -280,7 +282,7 @@ class MCPStdioAdapter:
                 self.close()
             self._read_buf.clear()
             self._proc = subprocess.Popen(
-                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
+                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, env=self.env
             )
             try:
                 res = self._rpc("initialize", {

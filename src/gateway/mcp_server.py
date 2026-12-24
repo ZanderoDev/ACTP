@@ -34,6 +34,7 @@ from .auth import (
     LOOPBACK_HOSTS,
     PrincipalContext,
     TokenManager,
+    escape_terminal,
     redact_sensitive,
     validate_host_header,
     validate_origin_header,
@@ -80,8 +81,13 @@ NATIVE_TOOLS_SCHEMA: List[Dict[str, Any]] = [
         "name": "actp.run",
         "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
         "description": (
-            "Execute an ACTP-IR plan inside the broker with Dual-Lattice IFC, "
-            "Capability CAS handles, and Approval Queue enforcement."
+            "Run an ACTP-IR plan in the broker (information-flow checks, approvals). "
+            "Syntax: `x = ns.tool(k=v); return x | op`. Keyword args only; no loops, if, import or arithmetic. "
+            "Pipes: filter(field == 'a' and n > 5 and contains(msg, 's')), select('a','b'), sort('n', desc=True), "
+            "group_count('a'), join(y, on='id'), slice(0,10), count(). "
+            "Functions: get(x,'key'), q_extract(x, schema={'f': ['a','b'], 'n': 'int', 'ok': 'bool'}), cap('$0'). "
+            "get(x,'key') also reads keys inside MCP result envelopes. "
+            "mode=ref means the value is withheld: pipe it further or q_extract finite values (int is 0..4095), e.g. q_extract({'n': count}, schema={'n': 'int'})."
         ),
         "inputSchema": {
             "type": "object",
@@ -480,7 +486,7 @@ class ACTPGatewayEngine:
                     if entry["untrusted_metadata"]:
                         broker.control_plane_taint = IntegrityLevel.UNTRUSTED
                 return {
-                    "content": [{"type": "text", "text": json.dumps(delta, ensure_ascii=False)}],
+                    "content": [{"type": "text", "text": json.dumps(delta, ensure_ascii=False, separators=(",", ":"))}],
                     "structuredContent": delta,
                     "isError": False,
                 }
@@ -490,7 +496,7 @@ class ACTPGatewayEngine:
             found = broker.find(query, detail=detail, k=k, namespace=arguments.get("namespace"))
             found["registry_rev"] = self.registry.current_revision()
             return {
-                "content": [{"type": "text", "text": json.dumps(found, ensure_ascii=False)}],
+                "content": [{"type": "text", "text": json.dumps(found, ensure_ascii=False, separators=(",", ":"))}],
                 "structuredContent": found,
                 "isError": False,
             }
@@ -551,7 +557,7 @@ class ACTPGatewayEngine:
                         res["hint"] = "Already approved. Retry the same plan with approval_id."
             res["session_handle"] = arguments.get("session_handle") or "default"
             return {
-                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
+                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}],
                 "structuredContent": res,
                 "isError": not bool(res.get("ok")),
             }
@@ -590,7 +596,7 @@ class ACTPGatewayEngine:
             if is_error:
                 result["_meta"] = {"actp/errorCode": "UPSTREAM_TOOL_ERROR"}
             return result
-        return {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+        return {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, separators=(",", ":"))}],
                 "structuredContent": out if isinstance(out, dict) else {"result": out}, "isError": is_error}
 
     def _run_compat(self, principal, tool_name, arguments):
@@ -649,7 +655,7 @@ class ACTPGatewayEngine:
                     "message": f"Action requires user approval. Run `actp approve {apr_id}` and retry identical call.",
                 }
                 return {
-                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}],
                     "structuredContent": payload,
                     "isError": True,
                 }
@@ -670,7 +676,7 @@ class ACTPGatewayEngine:
                     "message": "Upstream connection dropped during execution; outcome UNKNOWN. Do not auto-retry; reconcile manually.",
                 }
                 return {
-                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}],
                     "structuredContent": payload,
                     "isError": True,
                 }
@@ -855,7 +861,7 @@ class ACTPGatewayEngine:
                 return 200, _jsonrpc_ok(
                     req_id,
                     {
-                        "content": [{"type": "text", "text": json.dumps({"ok": False, "code": exc.code, "error": exc.message})}],
+                        "content": [{"type": "text", "text": json.dumps({"ok": False, "code": exc.code, "error": exc.message}, separators=(",", ":"))}],
                         "isError": True,
                     },
                     protocol_version=proto_ver,
@@ -926,7 +932,7 @@ class ACTPHTTPGateway:
                 # Safe redacted stderr logging (never leaks tokens/secrets)
                 msg = format % args
                 safe = redact_sensitive(msg)
-                sys.stderr.write(f"[actp-gateway] {safe}\n")
+                sys.stderr.write(f"[actp-gateway] {escape_terminal(safe)}\n")
 
             def _send_json(self, status: int, body: Optional[Dict[str, Any]], as_sse: bool = False) -> None:
                 if status >= 400:
@@ -938,7 +944,7 @@ class ACTPHTTPGateway:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 if as_sse:
                     sse_bytes = b"event: message\ndata: " + raw + b"\n\n"
                     self.send_response(status)
@@ -1229,6 +1235,6 @@ def serve_stdio_mcp(
             continue
         _, resp = engine.handle_jsonrpc(mode=mode, principal=principal, req=req)
         if resp is not None:
-            out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            out_stream.write(json.dumps(resp, ensure_ascii=False, separators=(",", ":")) + "\n")
             out_stream.flush()
     return 0
