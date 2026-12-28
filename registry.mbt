@@ -18,13 +18,10 @@ async fn update(
   let path = home + "/" + table + ".json"
   let state = obj(read_state(home, table))
   let value = change(state)
+  let raw = Json::object(state).stringify()
+  guard @utf8.encode(raw).length() <= 16777216 else { fail("STATE_TOO_LARGE") }
   let tmp = path + "." + random_id()
-  @fs.write_text(
-    tmp,
-    Json::object(state).stringify(),
-    create_mode=CreateNew,
-    permission=0o600,
-  )
+  @fs.write_text(tmp, raw, sync=Full, create_mode=CreateNew, permission=0o600)
   @fs.rename(tmp, path, replace=true)
   value
 }

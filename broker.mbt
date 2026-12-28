@@ -57,7 +57,11 @@ priv struct Tool {
 struct Broker {
   mut snapshot : Json
   mut policy : Json
-  key : Bytes?
+  mut key : Bytes?
+  mut ttl : UInt64
+  mut store_name : String
+  mut lease : @fs.File?
+  expires : Map[String, Json]
   strict_types : Bool
   max_rows : Int32
   max_sites : Int32
@@ -99,6 +103,10 @@ pub fn Broker::new(
     snapshot: Json::empty_object(),
     policy: Json::empty_object(),
     key: @env.rand(32),
+    ttl: 0UL,
+    store_name: "",
+    lease: None,
+    expires: Map([]),
     strict_types,
     max_rows,
     max_sites,
@@ -555,6 +563,7 @@ pub async fn Broker::run(
     return { "ok": false, "code": "SESSION_BUSY" }
   }
   b.journal.clear()
+  b.expire()
   b.busy = true
   b.requested = ""
   defer {
@@ -579,5 +588,6 @@ pub async fn Broker::run(
   if rollback_on_error && field(response, "ok") is False {
     b.rollback(response)
   }
+  b.checkpoint()
   response
 }

@@ -24,6 +24,7 @@ jobs:
       - name: Check and test
         run: |
           moon version --all
+          moon update
           moon check
           moon test
           moon build --release

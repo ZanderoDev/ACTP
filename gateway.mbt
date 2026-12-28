@@ -10,7 +10,9 @@ async fn Gateway::session(
   caller : String,
   scope : String,
 ) -> Broker {
-  guard scope.length() <= 128 else { fail("INVALID_PARAMS") }
+  guard scope != "" && scope.trim().to_owned() == scope && scope.length() <= 64 else {
+    fail("INVALID_PARAMS")
+  }
   let key = @json.to_json((caller, scope)).stringify()
   let revision = hash(
     read_state(g.home, "bindings").stringify() + read_policy(g.home).stringify(),
@@ -20,6 +22,8 @@ async fn Gateway::session(
   }
   let b = load_broker(g.home, caller, false)
   b.scope = scope
+  errdefer b.close()
+  b.restore()
   if g.sessions.get(key) is Some(existing) && existing.revision == b.revision {
     return existing
   }
@@ -104,14 +108,22 @@ async fn Gateway::dispatch(
       }
       let b = g.session(
         caller,
-        text(args, "session_handle", fallback="default"),
+        if obj(args).contains("session_handle") {
+          str(field(args, "session_handle"))
+        } else {
+          "default"
+        },
       )
       match name {
         "actp.find" => mcp_result(b.discover(args))
-        "actp.run" =>
-          mcp_result(
-            b.run(str(field(args, "plan")), approval=text(args, "approval_id")),
+        "actp.run" => {
+          let result = b.run(
+            str(field(args, "plan")),
+            approval=text(args, "approval_id"),
           )
+          obj(result)["session_handle"] = js(b.scope)
+          mcp_result(result)
+        }
         _ => fail("UNKNOWN_TOOL")
       }
     }

@@ -39,6 +39,9 @@ async fn Broker::file(b : Broker) -> @fs.File {
 async fn Broker::save(b : Broker, v : Value) -> String {
   let raw = v.data.stringify()
   let id = b.handle(raw, v.label)
+  if b.ttl > 0UL && !b.heap.contains(id) {
+    b.expires[id] = Json::number((@env.now() + b.ttl).to_double())
+  }
   if b.heap.contains(id) {
     return id
   }
@@ -67,6 +70,10 @@ async fn Broker::resolve(b : Broker, key : String) -> Value {
   } else {
     key
   }
+  if b.expires.get(id) is Some(expiry) &&
+    cmp(expiry, Json::number(@env.now().to_double())) <= 0 {
+    fail("INVALID_HANDLE")
+  }
   let v = match b.heap.get(id) {
     Some(Ram(x)) => x
     Some(Disk(offset, size, label)) => {
@@ -86,10 +93,29 @@ pub fn Broker::close(b : Broker) -> Unit {
     f.close()
     b.spill = None
   }
+  if b.lease is Some(lock) {
+    lock.close()
+    b.lease = None
+  }
+  b.expires.clear()
   b.heap.clear()
   b.cache.clear()
   b.regs.clear()
   b.bytes = 0
   b.disk_bytes = 0
   b.closed = true
+}
+
+///|
+fn Broker::expire(b : Broker) -> Unit {
+  let now = Json::number(@env.now().to_double())
+  for id in b.expires.keys().collect() {
+    if cmp(b.expires[id], now) <= 0 {
+      if b.heap.get(id) is Some(Ram(v)) {
+        b.bytes -= @utf8.encode(v.data.stringify()).length()
+      }
+      b.heap.remove(id)
+      b.expires.remove(id)
+    }
+  }
 }

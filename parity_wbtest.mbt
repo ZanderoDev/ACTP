@@ -111,3 +111,30 @@ test "MCP content blocks and tool error metadata survive compat" {
   assert_eq(field(out, "structuredContent"), field(result, "structuredContent"))
   assert_eq(text(field(out, "_meta"), "actp/errorCode"), "UPSTREAM_TOOL_ERROR")
 }
+
+///|
+async test "persistent sessions restore capabilities with principal and TTL isolation" {
+  let home = ".test-" + random_id()
+  @fs.mkdir(home)
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  @fs.write_text(
+    home + "/policies.toml",
+    "[gateway]\ncas_mode='persistent'\ncas_ttl_sec=3600",
+  )
+  let first : Gateway = { home, sessions: Map([]), }
+  let broker = first.session("user", "session")
+  let cap = str(field(broker.run("return 'retained'"), "cap"))
+  let second : Gateway = { home, sessions: Map([]), }
+  assert_true(
+    (Some(second.session("user", "session")) catch { _ => None }) is None,
+  )
+  broker.close()
+  let restored = second.session("user", "session")
+  defer restored.close()
+  assert_eq(text(restored.run("return cap('$0')"), "val"), "retained")
+  let other = second.session("other", "session")
+  defer other.close()
+  assert_true(field(other.run("return cap('" + cap + "')"), "ok") is False)
+  restored.expires[cap] = 0
+  assert_true(field(restored.run("return cap('$0')"), "ok") is False)
+}
