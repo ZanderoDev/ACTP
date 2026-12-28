@@ -44,7 +44,7 @@ Pilih `en` atau `id`. Opsi `--lang` mendapat prioritas tertinggi, diikuti variab
 
 ## Hubungkan tool MCP
 
-ACTP menyimpan koneksi, catatan token, dan persetujuan dalam berkas JSON dengan penguncian di `~/.actp-moonbit`. Gunakan `--home DIR` atau `ACTP_HOME` untuk memilih direktori privat. Sesi native bersifat sementara secara bawaan. Atur `cas_mode = "persistent"` pada bagian `[gateway]` di `policies.toml` untuk memulihkan kapabilitas, register, dan anggaran ekstraksi. Cache operasi tulis berlaku selama proses berjalan.
+ACTP menyimpan katalog baru di `registry.db`, kapabilitas persisten di `cas.db`, serta catatan token dan persetujuan dalam berkas JSON dengan penguncian di `~/.actp-moonbit`. Gunakan `--home DIR` atau `ACTP_HOME` untuk memilih direktori privat. Sesi native bersifat sementara secara bawaan. Atur `cas_mode = "persistent"` pada bagian `[gateway]` di `policies.toml` untuk memulihkan kapabilitas, register, dan anggaran ekstraksi. Cache operasi tulis berlaku selama proses berjalan.
 
 Ganti URL contoh dengan alamat server Anda. Untuk program lokal tepercaya, gunakan `actp-moonbit bind --name notes -- /lokasi/absolut/notes-mcp`. Server lokal berjalan dengan hak akses akun Anda.
 

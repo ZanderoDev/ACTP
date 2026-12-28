@@ -127,3 +127,15 @@ test "legacy aliases cannot redirect an ambiguous call" {
   }
   assert_eq(b.resolve_name("local.actp_find"), "local.actp_find")
 }
+
+///|
+async test "reject malformed master keys and separate colon session IDs" {
+  assert_true(session_id("alice:a", "b") != session_id("alice", "a:b"))
+  let home = ".test-" + random_id()
+  @fs.mkdir(home, permission=0o700)
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  for raw in ["[]", "null", "{\"active_key_id\":\"k1\",\"keys\":{\"k1\":\"\"}}"] {
+    @fs.write_text(home + "/master.key", raw, permission=0o600)
+    assert_true((Some(master_key(home)) catch { _ => None }) is None)
+  }
+}

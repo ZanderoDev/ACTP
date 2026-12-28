@@ -20,6 +20,9 @@ async fn Broker::restore(b : Broker) -> Unit {
   errdefer lock.close()
   guard lock.try_lock(Exclusive) else { fail("SESSION_BUSY") }
   let state = read_state(b.home, name)
+  if obj(state).is_empty() {
+    b.open_cas(name)
+  }
   if !obj(state).is_empty() {
     let key = @hex.decode(str(field(state, "key")))
     guard key.length() == 32 else { fail("INVALID_STATE") }
@@ -59,6 +62,9 @@ async fn Broker::restore(b : Broker) -> Unit {
 async fn Broker::checkpoint(b : Broker) -> Unit {
   if b.store_name == "" {
     return
+  }
+  if b.sid != "" {
+    return b.write_cas()
   }
   let items = Map([])
   for id, expiry in b.expires {

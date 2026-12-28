@@ -61,6 +61,7 @@ struct Broker {
   mut policy : Json
   mut key : Bytes?
   mut ttl : UInt64
+  mut sid : String
   mut store_name : String
   mut execution : @fs.File?
   mut lease : @fs.File?
@@ -111,6 +112,7 @@ pub fn Broker::new(
     policy: Json::empty_object(),
     key: @env.rand(32),
     ttl: 0UL,
+    sid: "",
     store_name: "",
     execution: None,
     lease: None,
@@ -529,7 +531,6 @@ pub async fn Broker::run(
     return { "ok": false, "code": "SESSION_BUSY" }
   }
   b.journal.clear()
-  b.expire()
   b.busy = true
   b.requested = ""
   defer {
@@ -537,6 +538,7 @@ pub async fn Broker::run(
     b.release_execution()
     b.busy = false
   }
+  b.expire()
   let response : Json = @async.with_timeout(
     30000,
     async fn() { b.execute(plan, approval) },

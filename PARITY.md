@@ -52,7 +52,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:129 Invariants.test_assignment_conflict | extraction.mbt | Open |
 | test_beta_invariants.py:136 Invariants.test_init_symlink | broker.mbt | Open |
 | test_beta_invariants.py:146 Invariants.test_key_rotation | auth.mbt | Open |
-| test_beta_invariants.py:152 Invariants.test_bad_key | auth.mbt | Open |
+| test_beta_invariants.py:152 Invariants.test_bad_key | cas_sql.mbt | Verified · reject malformed master keys and separate colon session IDs |
 | test_beta_invariants.py:159 Invariants.test_invalid_token | auth.mbt | Open |
 | test_beta_invariants.py:166 Invariants.test_lazy_pin | broker.mbt | Open |
 | test_beta_invariants.py:176 Invariants.test_alias | registry.mbt | Verified · registry rollback, source generations and alias separation |
@@ -111,7 +111,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:641 Invariants.test_live_token_store_replacement | auth.mbt | Open |
 | test_beta_invariants.py:651 Invariants.test_refused_pin_is_non_destructive | broker.mbt | Open |
 | test_beta_invariants.py:668 Invariants.test_decoded_conflicts | extraction.mbt | Open |
-| test_beta_invariants.py:675 Invariants.test_session_partition | broker.mbt | Open |
+| test_beta_invariants.py:675 Invariants.test_session_partition | cas_sql.mbt | Verified · reject malformed master keys and separate colon session IDs |
 | test_beta_invariants.py:680 Invariants.test_summary_pin | broker.mbt | Open |
 | test_beta_invariants.py:688 Invariants.test_close_after_success | broker.mbt | Open |
 | test_beta_invariants.py:696 Invariants.test_interrupt_recovery | auth.mbt, recovery.mbt | Open |
@@ -360,13 +360,13 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | src/baselines.py:157 make_run_metrics | unmapped | Open |
 | src/cas.py:20 CASEntry | cas.mbt, persistent.mbt | Open |
 | src/cas.py:35 SQLiteCASBackend | cas.mbt, persistent.mbt | Open |
-| src/cas.py:38 SQLiteCASBackend.__init__ | cas.mbt, persistent.mbt | Open |
-| src/cas.py:60 SQLiteCASBackend.put_bytes | cas.mbt, persistent.mbt | Open |
-| src/cas.py:66 SQLiteCASBackend.put_meta | cas.mbt, persistent.mbt | Open |
-| src/cas.py:80 SQLiteCASBackend.load_session_meta | cas.mbt, persistent.mbt | Open |
-| src/cas.py:97 SQLiteCASBackend.get_bytes | cas.mbt, persistent.mbt | Open |
-| src/cas.py:104 SQLiteCASBackend.delete_entry | cas.mbt, persistent.mbt | Open |
-| src/cas.py:110 SQLiteCASBackend.close | cas.mbt, persistent.mbt | Open |
+| src/cas.py:38 SQLiteCASBackend.__init__ | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:60 SQLiteCASBackend.put_bytes | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:66 SQLiteCASBackend.put_meta | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:80 SQLiteCASBackend.load_session_meta | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:97 SQLiteCASBackend.get_bytes | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:104 SQLiteCASBackend.delete_entry | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:110 SQLiteCASBackend.close | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
 | src/cas.py:115 CASHeap | cas.mbt, persistent.mbt | Open |
 | src/cas.py:118 CASHeap.__init__ | cas.mbt, persistent.mbt | Open |
 | src/cas.py:150 CASHeap.close | cas.mbt, persistent.mbt | Open |

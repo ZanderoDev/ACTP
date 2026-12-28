@@ -7,6 +7,9 @@ priv enum Payload {
 ///|
 fn Broker::handle(b : Broker, raw : String, label : Label) -> String raise {
   guard b.key is Some(secret) else { fail("RANDOM_UNAVAILABLE") }
+  if b.sid != "" {
+    return signed_cap(secret, b.sid, raw, label, "root")
+  }
   let body = @utf8.encode(
     @json.to_json((label.level, label.readers, raw)).stringify(),
   )
@@ -81,7 +84,7 @@ async fn Broker::resolve(b : Broker, key : String) -> Value {
       guard b.handle(raw, label) == id else { fail("INVALID_HANDLE") }
       { data: parse_json(raw), label, }
     }
-    None => fail("INVALID_HANDLE")
+    None => b.read_cas(id)
   }
   guard v.label.allows(b.caller) else { fail("IFC_CONFIDENTIALITY_BLOCK") }
   v
@@ -108,10 +111,24 @@ pub fn Broker::close(b : Broker) -> Unit {
 }
 
 ///|
-fn Broker::expire(b : Broker) -> Unit {
+async fn Broker::expire(b : Broker) -> Unit {
   let now = Json::number(@env.now().to_double())
   for id in b.expires.keys().collect() {
     if cmp(b.expires[id], now) <= 0 {
+      if b.sid != "" {
+        let db = database(b.home + "/cas.db", true)
+        defer db.close()
+        db.exec("BEGIN IMMEDIATE")
+        db.exec(
+          "DELETE FROM cas_objects WHERE session_id=? AND cid IN (SELECT cid FROM cas_meta WHERE session_id=? AND handle=?)",
+          params=[b.sid, b.sid, id],
+        )
+        db.exec("DELETE FROM cas_meta WHERE session_id=? AND handle=?", params=[
+          b.sid,
+          id,
+        ])
+        db.exec("COMMIT")
+      }
       if b.heap.get(id) is Some(Ram(v)) {
         b.bytes -= @utf8.encode(v.data.stringify()).length()
       }

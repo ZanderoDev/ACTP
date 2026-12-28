@@ -44,7 +44,7 @@ Choose `en` or `id`. The `--lang` flag takes priority over `ACTP_LANG` and the s
 
 ## Connect MCP tools
 
-ACTP stores bindings, token records and approvals in locked JSON files under `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to choose a private directory. Native sessions are ephemeral by default. Set `cas_mode = "persistent"` under `[gateway]` in `policies.toml` to restore capabilities, registers and extraction budgets. Write caches are process-local.
+ACTP stores new catalogs in `registry.db`, persistent capabilities in `cas.db`, and token records and approvals in locked JSON files under `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to choose a private directory. Native sessions are ephemeral by default. Set `cas_mode = "persistent"` under `[gateway]` in `policies.toml` to restore capabilities, registers and extraction budgets. Write caches are process-local.
 
 Replace the example URL with your server. For a trusted local executable, use `actp-moonbit bind --name notes -- /absolute/path/to/notes-mcp` instead. Local servers run with your account permissions.
 
