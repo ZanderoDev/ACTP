@@ -4,7 +4,7 @@
 
 ACTP runs tool calls and data transformations in a single session. The experimental `actp-MoonBit` branch builds a native CLI and a MoonBit library. The CLI runs without Python, Rust, Node.js or Wine.
 
-The [Python reference](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) lives in an earlier revision. Review the compatibility limits before moving an existing gateway. SQLite state, TOML policies and old credentials are not imported automatically.
+The [Python reference](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) lives in an earlier revision. Review the compatibility limits before moving an existing gateway. A shared home reads Python registry entries, signed persistent capabilities, TOML policies and v1 tokens. Approval queues remain separate. See [per-test coverage](PARITY.md).
 
 ## Install on Debian 13
 

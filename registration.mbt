@@ -1,5 +1,6 @@
 ///|
 fn schema_nodes(root : Json) -> Map[String, Json] raise {
+  validate_tree(root, 0)
   let nodes : Map[String, Json] = Map([])
   let refs = []
   let uri = text(root, "$schema").trim_end(chars="#").to_owned()
@@ -156,7 +157,17 @@ fn schema_nodes(root : Json) -> Map[String, Json] raise {
         | "readOnly"
         | "writeOnly"
         | "deprecated" => ()
-        _ => fail("UNSUPPORTED_SCHEMA")
+        "unevaluatedProperties"
+        | "unevaluatedItems"
+        | "$dynamicRef"
+        | "$recursiveRef"
+        | "$dynamicAnchor"
+        | "$recursiveAnchor"
+        | "$anchor"
+        | "id"
+        | "$vocabulary" => fail("UNSUPPORTED_SCHEMA")
+        "allOf" | "anyOf" | "oneOf" | "prefixItems" => fail("SCHEMA_VIOLATION")
+        _ => ()
       }
     }
   }

@@ -1,6 +1,15 @@
 ///|
 fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
+  guard data is Object(_) else { fail("SCHEMA_VIOLATION") }
+  validate_tree(data, 0)
   let mut budget = 100000
+  fn pattern_match(pattern : String, input : String) -> Bool raise {
+    let n = input.char_length()
+    let m = pattern.char_length().max(1)
+    guard n <= 4096 && m <= budget / n.max(1) else { fail("BUDGET_EXCEEDED") }
+    budget -= n.max(1) * m
+    regex(pattern, input)
+  }
   let nodes = schema_nodes(root)
   let legacy = text(root, "$schema").contains("2019-09")
   let old = text(root, "$schema").contains("draft-07")
@@ -43,16 +52,15 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
     }
     if v is String(t) &&
       s.get("pattern") is Some(String(pattern)) &&
-      !regex(pattern, t) {
+      !pattern_match(pattern, t) {
       fail("SCHEMA_VIOLATION")
     }
-    if v is Number(n, ..) {
-      if s.get("multipleOf") is Some(Number(div, ..)) &&
-        (div <= 0 || (n / div).trunc() != n / div) {
+    if v is Number(_, ..) {
+      if s.get("multipleOf") is Some(div) && !multiple(v, div) {
         fail("SCHEMA_VIOLATION")
       }
-      if (s.get("exclusiveMinimum") is Some(Number(bound, ..)) && n <= bound) ||
-        (s.get("exclusiveMaximum") is Some(Number(bound, ..)) && n >= bound) {
+      if (s.get("exclusiveMinimum") is Some(bound) && cmp(v, bound) <= 0) ||
+        (s.get("exclusiveMaximum") is Some(bound) && cmp(v, bound) >= 0) {
         fail("SCHEMA_VIOLATION")
       }
     }
@@ -93,6 +101,9 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
           try {
             check(sub, v, d + 1)
             n += 1
+            if k == "anyOf" {
+              break
+            }
           } catch {
             Fault("SCHEMA_VIOLATION") => ()
             e => raise e
@@ -138,7 +149,7 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
         }
         if s.get("patternProperties") is Some(patterns) {
           for pat, sub in obj(patterns) {
-            if regex(pat, k) {
+            if pattern_match(pat, k) {
               known = true
               check(sub, x, d + 1)
             }
@@ -189,7 +200,13 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
       String(t) => ("minLength", "maxLength", t.char_length().to_double())
       Array(a) => ("minItems", "maxItems", a.length().to_double())
       Object(m) => ("minProperties", "maxProperties", m.length().to_double())
-      Number(n, ..) => ("minimum", "maximum", n)
+      Number(_, ..) => {
+        if (s.get("minimum") is Some(bound) && cmp(v, bound) < 0) ||
+          (s.get("maximum") is Some(bound) && cmp(v, bound) > 0) {
+          fail("SCHEMA_VIOLATION")
+        }
+        return
+      }
       _ => return
     }
     if (s.get(lo) is Some(Number(n, ..)) && num < n) ||
@@ -221,4 +238,47 @@ fn canonical(v : Json) -> String {
       .unwrap_or(v.stringify())
     _ => v.stringify()
   }
+}
+
+///|
+fn validate_tree(v : Json, d : Int32) -> Unit raise {
+  guard d <= 128 else { fail("SCHEMA_VIOLATION") }
+  match v {
+    Object(m) =>
+      for _, x in m {
+        validate_tree(x, d + 1)
+      }
+    Array(a) =>
+      for x in a {
+        validate_tree(x, d + 1)
+      }
+    Number(n, ..) if !n.is_finite() => fail("SCHEMA_VIOLATION")
+    _ => ()
+  }
+}
+
+///|
+fn decimal_parts(v : Json) -> (String, Int32) raise {
+  let raw = v.stringify()
+  guard raw.length() <= 4096 else { fail("BUDGET_EXCEEDED") }
+  let (mantissa, exp) = match raw.to_lower().split_once("e") {
+    Some((m, e)) => (m.to_owned(), @string.parse_int(e.trim_start(chars="+")))
+    None => (raw, 0)
+  }
+  guard exp >= -4096 && exp <= 4096 else { fail("BUDGET_EXCEEDED") }
+  let digits = mantissa.trim_start(chars="-").to_owned()
+  match digits.split_once(".") {
+    Some((whole, frac)) =>
+      (whole.to_owned() + frac.to_owned(), exp - frac.length())
+    None => (digits, exp)
+  }
+}
+
+///|
+fn multiple(value : Json, divisor : Json) -> Bool raise {
+  let (a, x) = decimal_parts(value)
+  let (b, y) = decimal_parts(divisor)
+  let left = @string.parse_bigint(a + "0".repeat((x - y).max(0)))
+  let right = @string.parse_bigint(b + "0".repeat((y - x).max(0)))
+  left % right == 0N
 }

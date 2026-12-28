@@ -1,0 +1,1042 @@
+[
+  [
+    {
+      "type": "object",
+      "$defs": {
+        "domainFilter": {
+          "type": "object",
+          "properties": {
+            "include_domains": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "exclude_domains": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "objective": {
+          "type": "string",
+          "minLength": 1
+        },
+        "search_queries": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/domainFilter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_results": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "objective"
+      ],
+      "additionalProperties": false
+    },
+    [
+      [
+        {
+          "objective": "Find official documentation",
+          "search_queries": [
+            "Parallel Search API"
+          ]
+        },
+        true
+      ],
+      [
+        {},
+        false
+      ],
+      [
+        {
+          "v": null
+        },
+        false
+      ],
+      [
+        {
+          "v": true
+        },
+        false
+      ],
+      [
+        {
+          "v": false
+        },
+        false
+      ],
+      [
+        {
+          "v": 0
+        },
+        false
+      ],
+      [
+        {
+          "v": 1
+        },
+        false
+      ],
+      [
+        {
+          "v": 2
+        },
+        false
+      ],
+      [
+        {
+          "v": 3
+        },
+        false
+      ],
+      [
+        {
+          "v": ""
+        },
+        false
+      ],
+      [
+        {
+          "v": "x"
+        },
+        false
+      ],
+      [
+        {
+          "v": []
+        },
+        false
+      ],
+      [
+        {
+          "v": [
+            1
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "v": [
+            1,
+            true
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "v": [
+            1,
+            1
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "v": {}
+        },
+        false
+      ],
+      [
+        {
+          "v": {
+            "x": 1
+          }
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": null
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": true
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": false
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 0
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 1
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 2
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 3
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": ""
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": "x"
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": []
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            true
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            1
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {}
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {
+            "x": 1
+          }
+        },
+        false
+      ]
+    ]
+  ],
+  [
+    {
+      "properties": {
+        "v": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 2
+            }
+          ]
+        }
+      }
+    },
+    [
+      [
+        {
+          "objective": "Find official documentation",
+          "search_queries": [
+            "Parallel Search API"
+          ]
+        },
+        true
+      ],
+      [
+        {},
+        true
+      ],
+      [
+        {
+          "v": null
+        },
+        true
+      ],
+      [
+        {
+          "v": true
+        },
+        false
+      ],
+      [
+        {
+          "v": false
+        },
+        false
+      ],
+      [
+        {
+          "v": 0
+        },
+        false
+      ],
+      [
+        {
+          "v": 1
+        },
+        false
+      ],
+      [
+        {
+          "v": 2
+        },
+        true
+      ],
+      [
+        {
+          "v": 3
+        },
+        true
+      ],
+      [
+        {
+          "v": ""
+        },
+        false
+      ],
+      [
+        {
+          "v": "x"
+        },
+        false
+      ],
+      [
+        {
+          "v": []
+        },
+        false
+      ],
+      [
+        {
+          "v": [
+            1
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "v": [
+            1,
+            true
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "v": [
+            1,
+            1
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "v": {}
+        },
+        false
+      ],
+      [
+        {
+          "v": {
+            "x": 1
+          }
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": null
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": true
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": false
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 0
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 1
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 2
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 3
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": ""
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": "x"
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": []
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            true
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {}
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {
+            "x": 1
+          }
+        },
+        true
+      ]
+    ]
+  ],
+  [
+    {
+      "properties": {
+        "v": {
+          "type": "array",
+          "contains": {
+            "const": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    [
+      [
+        {
+          "objective": "Find official documentation",
+          "search_queries": [
+            "Parallel Search API"
+          ]
+        },
+        true
+      ],
+      [
+        {},
+        true
+      ],
+      [
+        {
+          "v": null
+        },
+        false
+      ],
+      [
+        {
+          "v": true
+        },
+        false
+      ],
+      [
+        {
+          "v": false
+        },
+        false
+      ],
+      [
+        {
+          "v": 0
+        },
+        false
+      ],
+      [
+        {
+          "v": 1
+        },
+        false
+      ],
+      [
+        {
+          "v": 2
+        },
+        false
+      ],
+      [
+        {
+          "v": 3
+        },
+        false
+      ],
+      [
+        {
+          "v": ""
+        },
+        false
+      ],
+      [
+        {
+          "v": "x"
+        },
+        false
+      ],
+      [
+        {
+          "v": []
+        },
+        false
+      ],
+      [
+        {
+          "v": [
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "v": [
+            1,
+            true
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "v": [
+            1,
+            1
+          ]
+        },
+        false
+      ],
+      [
+        {
+          "v": {}
+        },
+        false
+      ],
+      [
+        {
+          "v": {
+            "x": 1
+          }
+        },
+        false
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": null
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": true
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": false
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 0
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 1
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 2
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 3
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": ""
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": "x"
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": []
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            true
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {}
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {
+            "x": 1
+          }
+        },
+        true
+      ]
+    ]
+  ],
+  [
+    {
+      "if": {
+        "required": [
+          "v"
+        ]
+      },
+      "then": {
+        "properties": {
+          "v": {
+            "not": {
+              "const": false
+            }
+          }
+        }
+      }
+    },
+    [
+      [
+        {
+          "objective": "Find official documentation",
+          "search_queries": [
+            "Parallel Search API"
+          ]
+        },
+        true
+      ],
+      [
+        {},
+        true
+      ],
+      [
+        {
+          "v": null
+        },
+        true
+      ],
+      [
+        {
+          "v": true
+        },
+        true
+      ],
+      [
+        {
+          "v": false
+        },
+        false
+      ],
+      [
+        {
+          "v": 0
+        },
+        true
+      ],
+      [
+        {
+          "v": 1
+        },
+        true
+      ],
+      [
+        {
+          "v": 2
+        },
+        true
+      ],
+      [
+        {
+          "v": 3
+        },
+        true
+      ],
+      [
+        {
+          "v": ""
+        },
+        true
+      ],
+      [
+        {
+          "v": "x"
+        },
+        true
+      ],
+      [
+        {
+          "v": []
+        },
+        true
+      ],
+      [
+        {
+          "v": [
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "v": [
+            1,
+            true
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "v": [
+            1,
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "v": {}
+        },
+        true
+      ],
+      [
+        {
+          "v": {
+            "x": 1
+          }
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": null
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": true
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": false
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 0
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 1
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 2
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": 3
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": ""
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": "x"
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": []
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            true
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": [
+            1,
+            1
+          ]
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {}
+        },
+        true
+      ],
+      [
+        {
+          "objective": "x",
+          "search_queries": {
+            "x": 1
+          }
+        },
+        true
+      ]
+    ]
+  ]
+]

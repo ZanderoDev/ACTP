@@ -4,7 +4,7 @@
 
 ACTP menjalankan pemanggilan tool dan pengolahan data dalam satu sesi. Branch eksperimental `actp-MoonBit` menghasilkan CLI native dan pustaka MoonBit. CLI berjalan tanpa Python, Rust, Node.js, atau Wine.
 
-[Implementasi Python](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) tersedia di revisi lama. Periksa batas kompatibilitas sebelum memindahkan gateway yang sudah berjalan. ACTP MoonBit tidak mengimpor data SQLite, kebijakan TOML, atau kredensial lama secara otomatis.
+[Implementasi Python](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) tersedia di revisi lama. Periksa batas kompatibilitas sebelum memindahkan gateway yang sudah berjalan. Direktori bersama mendukung katalog Python, kapabilitas persisten bertanda tangan, kebijakan TOML dan token v1. Antrean persetujuan masih terpisah. Lihat [matriks pengujian](PARITY.md).
 
 ## Instalasi di Debian 13
 

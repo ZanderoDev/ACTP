@@ -20,6 +20,7 @@ The reference is [ACTP 5e0e02b](https://github.com/ZanderoDev/ACTP/tree/5e0e02b1
 - The original 15 plans in `conformance/cases.json` remain unchanged.
 - `conformance/differential.json` records 128 deterministic plans evaluated by the original Python broker. The test runs them with default and strict/fused settings.
 - `conformance/schemas.json` contains the 40 valid and invalid inputs from eight schema suites in the original MCP bridge tests.
+- The differential schema suite includes 128 additional comparisons with Draft202012Validator. Numeric plans and portable control escapes have separate fixtures in conformance/.
 - MoonBit tests also cover register isolation, guard enforcement, signed numbers, regex control characters, write retry, compensation, spill cleanup, token revocation, approval matching, incremental discovery and framed SSE.
 
 ## Compatibility limits

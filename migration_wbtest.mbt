@@ -270,3 +270,167 @@ async test "tiered callback sees only uncertain fields in stratified context" {
   assert_eq(integer(field(meta, "q_llm_tokens")), 17)
   assert_eq(field(out, "status"), js("fail"))
 }
+
+///|
+test "schema annotations, unsupported assertions, recursion and decimal multiples" {
+  for
+    key in [
+      "additionalItems", "unevaluatedItems", "dependencies", "$dynamicRef", "$recursiveRef",
+    ] {
+    let m = Map([])
+    m[key] = Json::empty_object()
+    assert_true(
+      (Some(schema_nodes(Json::object(m))) catch { _ => None }) is None,
+    )
+  }
+  for
+    bad in (
+      [
+        { "$ref": "https://example.com/schema" },
+        { "$ref": "#/$defs/missing" },
+        { "properties": { "a": { "pattern": "(?=x)" } } },
+        { "anyOf": [] },
+        { "unevaluatedProperties": false },
+        { "properties": { "a": { "$id": "https://example.com/" } } },
+      ] : Array[Json]) {
+    assert_true((Some(schema_nodes(bad)) catch { _ => None }) is None)
+  }
+  assert_true(
+    (Some(validate({ "not": { "$ref": "#" } }, {}, 0)) catch { _ => None })
+    is None,
+  )
+  for
+    prop in (
+      [
+        { "type": "int" },
+        { "type": ["string", "invalid"] },
+        { "items": [] },
+        { "properties": 1 },
+        { "required": "x" },
+        { "enum": [[1]] },
+      ] : Array[Json]) {
+    assert_true(
+      (Some(validate({ "properties": { "x": prop } }, { "x": [true] }, 0)) catch {
+        _ => None
+      })
+      is None,
+    )
+  }
+  assert_true((Some(validate({}, [], 0)) catch { _ => None }) is None)
+  let schema : Json = {
+    "x-annotation": "description",
+    "properties": { "x": { "multipleOf": 0.1 } },
+  }
+  validate(schema, { "x": 0.3 }, 0)
+  assert_true(
+    (Some(validate(schema, { "x": 0.31 }, 0)) catch { _ => None }) is None,
+  )
+}
+
+///|
+async test "128 draft 2020-12 validator comparisons" {
+  let cases = arr(
+    parse_json(@fs.read_text("conformance/schema_differential.json")),
+  )
+  assert_eq(cases.length(), 4)
+  for pair in cases {
+    let group = arr(pair)
+    let rows = arr(group[1])
+    assert_eq(rows.length(), 32)
+    for row in rows {
+      let r = arr(row)
+      let ok = (Some(validate(group[0], r[0], 0)) catch { _ => None })
+        is Some(_)
+      assert_eq(ok, r[1] is True)
+    }
+  }
+}
+
+///|
+async test "numeric and signed plan regressions" {
+  let rows = arr(parse_json(@fs.read_text("conformance/numbers.json")))
+  assert_eq(rows.length(), 30)
+  for fuse in [true, false] {
+    let b = Broker::new(fuse~)
+    defer b.close()
+    for item in rows {
+      let row = arr(item)
+      let result = b.run(str(row[0]))
+      assert_eq(field(result, "ok"), row[1])
+      assert_eq(field(result, "val").stringify(), row[2].stringify())
+    }
+  }
+}
+
+///|
+async test "control escape matrix" {
+  let fixture = arr(parse_json(@fs.read_text("conformance/escapes.json")))
+  let inputs = arr(fixture[0])
+  assert_eq(inputs.length(), 133)
+  assert_eq(arr(fixture[1]).length(), 10)
+  for row in arr(fixture[1]) {
+    let pair = arr(row)
+    let expected = str(pair[1]).to_array()
+    for i, s in inputs {
+      assert_eq(regex(str(pair[0]), str(s)), expected[i] == '1')
+    }
+  }
+}
+
+///|
+async test "group count collisions and compatible keys" {
+  async fn group(rows : Json) -> Json {
+    let b = Broker::new()
+    defer b.close()
+    b.register(
+      "demo.rows",
+      async fn(_) {
+        @async.pause()
+        rows
+      },
+      integrity=0,
+    )
+    b.run("return demo.rows() | group_count('k')")
+  }
+  let rows : Array[Json] = [
+    {},
+    { "k": null },
+    { "k": "None" },
+    { "k": 1 },
+    { "k": "1" },
+    { "k": true },
+    { "k": "True" },
+  ]
+  for
+    a in [
+      rows,
+      rows[:2].to_owned(),
+      rows[1:3].to_owned(),
+      [rows[0], rows[2]],
+      rows[3:5].to_owned(),
+      rows[5:].to_owned(),
+      [1, "1"],
+      [{ "k": [1] }, { "k": "[1]" }],
+    ] {
+    for ordered in [a, a.rev()] {
+      let result = group(Json::array(ordered))
+      assert_true(field(result, "ok") is False)
+      assert_eq(text(result, "code"), "PIPE_ERROR")
+    }
+  }
+  assert_eq(
+    field(
+      group([
+        { "k": 1 },
+        { "k": true },
+        { "k": "ok" },
+        { "k": 1 },
+        { "k": null },
+      ]),
+      "val",
+    ),
+    ({ "1": 2, "True": 1, "ok": 1, "None": 1 } : Json),
+  )
+  assert_eq(field(group([{}, {}]), "val"), ({ "None": 2 } : Json))
+  assert_eq(field(group([]), "val"), Json::empty_object())
+}

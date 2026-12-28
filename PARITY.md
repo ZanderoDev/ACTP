@@ -34,7 +34,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_contracts.py:179 CoreContracts.test_guard_vm | guards.mbt | Open |
 | test_beta_contracts.py:189 CoreContracts.test_nested_membership_is_order_independent | broker.mbt | Open |
 | test_beta_contracts.py:205 CoreContracts.test_invalid_tool_schema_at_construction | registration.mbt, schema.mbt | Open |
-| test_beta_contracts.py:214 CoreContracts.test_schema_contracts | registration.mbt, schema.mbt | Open |
+| test_beta_contracts.py:214 CoreContracts.test_schema_contracts | registration.mbt, schema.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
 | test_beta_contracts.py:222 CoreContracts.test_budget_and_literals | verify.mbt | Open |
 | test_beta_contracts.py:231 CoreContracts.test_rollback_and_argument_identity | broker.mbt | Open |
 | test_beta_contracts.py:246 CoreContracts.test_cas | cas.mbt, persistent.mbt | Open |
@@ -118,7 +118,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:702 Invariants.test_lock_check | broker.mbt | Open |
 | test_beta_invariants.py:707 Invariants.test_schema_hints | registration.mbt, schema.mbt | Open |
 | test_beta_invariants.py:712 Invariants.test_text_null | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
-| test_beta_invariants.py:717 Invariants.test_unsupported_constraints | registration.mbt, schema.mbt | Open |
+| test_beta_invariants.py:717 Invariants.test_unsupported_constraints | registration.mbt, schema.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
 | test_beta_invariants.py:722 Invariants.test_signed_fallback | broker.mbt | Open |
 | test_beta_invariants.py:725 Invariants.test_empty_line | broker.mbt | Open |
 | test_beta_invariants.py:728 Invariants.test_notification_transport | gateway.mbt | Open |
@@ -208,21 +208,21 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_vnext.py:576 TestACTPGatewayVNext.test_06_stdio_mcp_server_and_uds | unix.mbt | Partial · conformance/unix.sh |
 | test_gateway_vnext.py:616 TestACTPGatewayVNext.test_07_skillforge_prompt_injection_installers_doctor_and_cli | installers.mbt | Open |
 | test_gateway_vnext.py:655 TestACTPGatewayVNext.test_08_cli_bind_argument_orders_and_invalid_scheme | registry.mbt | Open |
-| test_group_count.py:15 GroupCount.test_collisions | pipes.mbt | Open |
-| test_group_count.py:26 GroupCount.test_compatible_keys | pipes.mbt | Open |
+| test_group_count.py:15 GroupCount.test_collisions | pipes.mbt | Verified · group count collisions and compatible keys |
+| test_group_count.py:26 GroupCount.test_compatible_keys | pipes.mbt | Verified · group count collisions and compatible keys |
 | test_live_benchmark.py:9 LiveScoring.test_strict_payload | unmapped | Open |
 | test_live_benchmark.py:15 LiveScoring.test_rejections_and_no_retry_after_write | unmapped | Open |
-| test_mcp_schema_bridge.py:47 SchemaCases.test_parallel_shaped_union_and_refs | registration.mbt, schema.mbt | Open |
-| test_mcp_schema_bridge.py:55 SchemaCases.test_composition_semantics | registration.mbt, schema.mbt | Open |
-| test_mcp_schema_bridge.py:64 SchemaCases.test_collection_constraints | registration.mbt, schema.mbt | Open |
-| test_mcp_schema_bridge.py:75 SchemaCases.test_draft7 | registration.mbt, schema.mbt | Open |
-| test_mcp_schema_bridge.py:81 SchemaCases.test_no_remote_refs_or_budget_bypass | verify.mbt | Open |
-| test_mcp_schema_bridge.py:91 SchemaCases.test_differential_with_jsonschema_if_installed | installers.mbt | Open |
+| test_mcp_schema_bridge.py:47 SchemaCases.test_parallel_shaped_union_and_refs | registration.mbt, schema.mbt | Verified · MCP schema bridge fixtures |
+| test_mcp_schema_bridge.py:55 SchemaCases.test_composition_semantics | registration.mbt, schema.mbt | Verified · MCP schema bridge fixtures |
+| test_mcp_schema_bridge.py:64 SchemaCases.test_collection_constraints | registration.mbt, schema.mbt | Verified · MCP schema bridge fixtures |
+| test_mcp_schema_bridge.py:75 SchemaCases.test_draft7 | registration.mbt, schema.mbt | Verified · MCP schema bridge fixtures |
+| test_mcp_schema_bridge.py:81 SchemaCases.test_no_remote_refs_or_budget_bypass | verify.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
+| test_mcp_schema_bridge.py:91 SchemaCases.test_differential_with_jsonschema_if_installed | installers.mbt | Verified · 128 draft 2020-12 validator comparisons |
 | test_mcp_schema_bridge.py:229 BridgeCases.test_modern_json_end_to_end | schema.mbt, transport.mbt | Open |
 | test_mcp_schema_bridge.py:234 BridgeCases.test_legacy_session_sse_end_to_end | transport.mbt | Open |
 | test_mcp_schema_bridge.py:240 BridgeCases.test_native_validation_and_approved_execution | auth.mbt, recovery.mbt | Open |
 | test_mcp_schema_bridge.py:256 BridgeCases.test_upstream_tool_error_preserved | schema.mbt, transport.mbt | Open |
-| test_numeric_order.py:7 NumericOrder.test_exact_order | pipes.mbt | Open |
+| test_numeric_order.py:7 NumericOrder.test_exact_order | pipes.mbt | Verified · numeric and signed plan regressions |
 | test_planning.py:10 PlanningTests.test_compatibility | verify.mbt | Open |
 | test_planning.py:22 PlanningTests.test_preflight | verify.mbt | Open |
 | test_planning.py:47 PlanningTests.test_limits | verify.mbt | Open |
@@ -265,7 +265,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:310 Lifecycle.test_paths | broker.mbt | Open |
 | test_policy_lifecycle.py:331 Lifecycle.test_http_stream_open | transport.mbt | Open |
 | test_policy_lifecycle.py:364 Lifecycle.test_corrupt_registry | registry.mbt | Open |
-| test_regex_escapes.py:9 ControlEscapes.test_escape_parity | regex.mbt | Open |
+| test_regex_escapes.py:9 ControlEscapes.test_escape_parity | regex.mbt | Verified · control escape matrix |
 | test_security_regressions.py:14 SecurityRegressions.test_security_release_gate | autogate.mbt | Open |
 | test_security_regressions.py:27 SecurityRegressions.test_llm_endpoint | unmapped | Open |
 | test_security_regressions.py:39 SecurityRegressions.test_fallback_checks_open_file_identity | unmapped | Open |
@@ -273,8 +273,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_security_regressions.py:68 SecurityRegressions.test_gate_counts_unexpected_acceptance | unmapped | Open |
 | test_security_regressions.py:79 SecurityRegressions.test_render_skips_malformed_records | skillforge.mbt | Open |
 | test_security_regressions.py:87 SecurityRegressions.test_sync_continues_after_metadata_error | registry.mbt | Open |
-| test_signed_literals.py:9 SignedLiterals.test_signed_literals_and_predicates | pipes.mbt | Open |
-| test_signed_literals.py:19 SignedLiterals.test_only_numeric_constants_can_be_negated | ir.mbt | Open |
+| test_signed_literals.py:9 SignedLiterals.test_signed_literals_and_predicates | pipes.mbt | Verified · numeric and signed plan regressions |
+| test_signed_literals.py:19 SignedLiterals.test_only_numeric_constants_can_be_negated | ir.mbt | Verified · numeric and signed plan regressions |
 | test_v110_features.py:39 TestACTPv110Features.test_01_session_registers_resolution_dedup_and_no_eviction | broker.mbt | Open |
 | test_v110_features.py:115 TestACTPv110Features.test_02_state_budgeted_thompson_nfa | regex.mbt | Open |
 | test_v110_features.py:150 TestACTPv110Features.test_03_value_guards_endorsed_pass_and_security_invariants | guards.mbt | Open |
@@ -567,8 +567,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | src/ir.py:21 _template_parts | ir.mbt | Open |
 | src/ir.py:41 safe_template_render | skillforge.mbt | Open |
 | src/ir.py:74 CompiledStep | ir.mbt | Open |
-| src/ir.py:80 _SignedLiterals | ir.mbt | Open |
-| src/ir.py:81 _SignedLiterals.visit_UnaryOp | ir.mbt | Open |
+| src/ir.py:80 _SignedLiterals | ir.mbt | Verified · numeric and signed plan regressions |
+| src/ir.py:81 _SignedLiterals.visit_UnaryOp | ir.mbt | Verified · numeric and signed plan regressions |
 | src/ir.py:88 ACTPCompiler | ir.mbt | Open |
 | src/ir.py:93 ACTPCompiler.compile | ir.mbt | Open |
 | src/ir.py:153 ACTPCompiler._validate_expr | ir.mbt | Open |
