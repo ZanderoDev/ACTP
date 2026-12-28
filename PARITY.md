@@ -7,8 +7,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | Reference method | Candidate | Status / evidence |
 |---|---|---|
 | test_beta_completion.py:38 Interop.test_default_install_targets | installers.mbt | Open |
-| test_beta_completion.py:50 Interop.test_preserve_custom_config | installers.mbt | Open |
-| test_beta_completion.py:65 Interop.test_hermes_merge | installers.mbt | Open |
+| test_beta_completion.py:50 Interop.test_preserve_custom_config | installers.mbt | Partial · merge clients twice (in-memory) |
+| test_beta_completion.py:65 Interop.test_hermes_merge | installers.mbt | Partial · merge clients twice (in-memory) |
 | test_beta_completion.py:81 Interop.test_alias_preserves_original_name | registry.mbt | Open |
 | test_beta_completion.py:94 Interop.test_no_change_keeps_session | broker.mbt | Open |
 | test_beta_completion.py:104 Interop.test_partial_sync | registry.mbt | Open |
@@ -61,7 +61,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:198 Invariants.test_invalid_plan_no_approval | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:205 Invariants.test_enum | broker.mbt | Open |
 | test_beta_invariants.py:209 Invariants.test_nested_enum | broker.mbt | Open |
-| test_beta_invariants.py:213 Invariants.test_merge | installers.mbt | Open |
+| test_beta_invariants.py:213 Invariants.test_merge | merge.mbt | Verified · merge clients twice preserving sibling servers and comments |
 | test_beta_invariants.py:228 Invariants.test_urls | broker.mbt | Open |
 | test_beta_invariants.py:233 Invariants.test_expiry | broker.mbt | Open |
 | test_beta_invariants.py:240 Invariants.test_tombstones | registry.mbt | Open |
@@ -93,7 +93,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:489 Invariants.test_duplicate_fields | broker.mbt | Open |
 | test_beta_invariants.py:493 Invariants.test_enum_assignments | extraction.mbt | Open |
 | test_beta_invariants.py:498 Invariants.test_enum_empty | extraction.mbt | Open |
-| test_beta_invariants.py:505 Invariants.test_config_scope | installers.mbt | Open |
+| test_beta_invariants.py:505 Invariants.test_config_scope | merge.mbt | Verified · merge clients twice preserving sibling servers and comments |
 | test_beta_invariants.py:517 Invariants.test_stdio_before_dispatch | transport.mbt | Open |
 | test_beta_invariants.py:524 Invariants.test_stdio_definition | transport.mbt | Open |
 | test_beta_invariants.py:536 Invariants.test_snapshot | broker.mbt | Open |

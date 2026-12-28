@@ -36,23 +36,17 @@ fn client_config(
         ", \"MCP-Protocol-Version\" = \"" +
         version +
         "\" }\n"
-      let merged = if original == "" {
-        snippet
-      } else {
-        original + "\n" + snippet
-      }
-      ignore(@toml.parse(merged))
-      merged
+      merge_client(true, original, snippet)
     }
     "hermes" => {
-      guard original.trim().is_empty() else { fail("CONFIG_MERGE_REQUIRED") }
-      "mcp_servers:\n  actp:\n    url: " +
-      quoted +
-      "\n    headers:\n      Authorization: " +
-      auth +
-      "\n      MCP-Protocol-Version: \"" +
-      version +
-      "\"\n"
+      let snippet = "mcp_servers:\n  actp:\n    url: " +
+        quoted +
+        "\n    headers:\n      Authorization: " +
+        auth +
+        "\n      MCP-Protocol-Version: \"" +
+        version +
+        "\"\n"
+      merge_client(false, original, snippet)
     }
     _ => fail("INVALID_CLIENT")
   }
@@ -115,6 +109,18 @@ async fn install_client(
         fail("INVALID_PATH")
       }
       original = @fs.read_text(path)
+      if client == "hermes" &&
+        !flags.contains("--mode") &&
+        !original.trim().is_empty() {
+        let old = field(
+          field(Json::object(config_map(false, original)), "mcp_servers"),
+          "actp",
+        )
+        if old is Object(_) &&
+          text(old, "url").has_suffix("/mcp/compat") != (mode == "compat") {
+          fail("EXPLICIT_MODE_REQUIRED")
+        }
+      }
     }
   }
   let issued = token_create(home, principal, client, ["mcp:" + mode])

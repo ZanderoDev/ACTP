@@ -15,6 +15,7 @@ async test "reference vectors" {
         integrity=0,
       )
       let result = b.run(str(a[1]))
+      assert_true(field(result, "ok") is True)
       if field(result, "val") != a[2] {
         println(display(a[0]) + " " + result.stringify())
         assert_true(false)
