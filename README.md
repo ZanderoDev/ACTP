@@ -22,6 +22,18 @@ actp run 'return logs.query() | filter(level == "ERROR") | count()'
 
 The demo returns a JSON object with `"val":2`. The compiler uses an `.exe` suffix on Linux too. The demo tools are available in `run` and `stdio` when there are no bindings.
 
+## Export just the MoonBit project
+
+Run the following command from a checkout of this branch. The archive contains the native broker, CLI, qualification executable sources, documentation client sources, test fixtures and license. It can be built in a fresh directory without any reference code.
+
+```sh
+git archive --format=zip --prefix=ACTP-MoonBit/ -o ACTP-MoonBit.zip HEAD -- \
+  '*.mbt' '*.mbti' moon.mod moon.pkg '*/moon.mod' '*/moon.pkg' \
+  'conformance/*.json' LICENSE NOTICE README.md README.id.md MIGRATION.md
+```
+
+Set the CLI language with `actp lang set id` or `actp lang set en`. The `--lang` flag overrides `ACTP_LANG`, which takes precedence over the saved choice.
+
 ## Use a gateway
 
 ```sh

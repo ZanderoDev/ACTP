@@ -13,6 +13,11 @@ fn parse_options(argv : Array[String]) -> Options raise {
   while i < argv.length() {
     let key = argv[i]
     i += 1
+    if (key.has_prefix("--home=") || key.has_prefix("--lang=")) &&
+      key.split_once("=") is Some((flag, value)) {
+      opts.flags[flag.to_owned()] = value.to_owned()
+      continue
+    }
     match key {
       "--" => {
         opts.command.append(argv[i:].to_owned())
@@ -25,6 +30,7 @@ fn parse_options(argv : Array[String]) -> Options raise {
       | "--caller"
       | "--port"
       | "--mode"
+      | "--lang"
       | "--home"
       | "--harness"
       | "--status"
@@ -69,10 +75,7 @@ async fn command(opts : Options) -> Json {
   guard ["native", "compat"].contains(mode) else { fail("INVALID_MODE") }
   let g : Gateway = { home, sessions: Map([]), }
   match opts.args {
-    [] | ["--help"] | ["-h"] =>
-      js(
-        "actp [--home DIR] run PLAN | stdio | bind TARGET --name NS | unbind NS | sync | list | serve [--stdio] | tokens | approvals list | approve ID | reject ID | doctor | lang | install | skillforge | bench",
-      )
+    [] | ["--help"] | ["-h"] => js(help(language(home, f).0))
     ["--version"] => js("actp 0.1.0 (MoonBit)")
     ["run", plan] =>
       load_broker(home, caller, true).run(
@@ -165,13 +168,31 @@ async fn command(opts : Options) -> Json {
         "initialized": @json.to_json(@fs.exists(home)),
       }
     }
-    ["lang"] | ["lang", "get"] =>
-      js(text(read_state(home, "preferences"), "lang", fallback="en"))
-    ["lang", lang] | ["lang", "set", lang] if lang == "id" || lang == "en" =>
-      update(home, "preferences", m => {
-        m["lang"] = js(lang)
-        js(lang)
+    ["lang"] | ["lang", "show" | "get"] => {
+      let (lang, source) = language(home, f)
+      {
+        "ok": true,
+        "language": js(lang),
+        "source": js(source),
+        "supported": ["en", "id"],
+        "config_path": js(home + "/cli_config.json"),
+      }
+    }
+    ["lang", value] | ["lang", "set", value] => {
+      let lang = value.trim().to_owned().to_lower()
+      guard ["id", "en"].contains(lang) else { fail("INVALID_LANGUAGE") }
+      update(home, "cli_config", m => {
+        m["language"] = js(lang)
+        {
+          "ok": true,
+          "language": js(lang),
+          "persisted": true,
+          "config_path": js(home + "/cli_config.json"),
+          "message": js(messages(lang)["msg_lang_saved"]),
+        }
       })
+    }
+    ["lang", ..] => fail("INVALID_LANGUAGE")
     ["install", client] => {
       guard name_ok(client.replace_all(old="-", new="_")) else {
         fail("INVALID_CLIENT")

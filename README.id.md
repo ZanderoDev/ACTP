@@ -15,4 +15,6 @@ base="$PWD/_build/native/release/build/cmd"
 
 Contoh pertama menghasilkan nilai 2 jika registry masih kosong. Program kedua menguji gateway lokal, otorisasi, koneksi MCP, dan kinerja broker tanpa API berbayar.
 
+Gunakan `actp lang set id` untuk menyimpan pilihan bahasa Indonesia. Petunjuk [ekspor sumber MoonBit](README.md#export-just-the-moonbit-project) tersedia untuk membuat ZIP mandiri.
+
 Data tersimpan di `~/.actp-moonbit`. Gunakan direktori privat yang terpisah dari instalasi Python. Format kebijakan, token, dan penyimpanan sesi berubah. Periksa [cakupan migrasi](MIGRATION.md) sebelum mencoba beban kerja lama. [Panduan lengkap](README.md) menjelaskan konfigurasi dan persetujuan.

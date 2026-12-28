@@ -410,3 +410,19 @@ async test "equivalent keyword orders share the same write" {
   }
   assert_eq(n, 1)
 }
+
+///|
+async test "bilingual CLI persists selection and honors overrides" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let saved = command(parse_options(["--home", home, "lang", "set", "id"]))
+  assert_true(field(saved, "persisted") is True)
+  assert_true(text(saved, "message").contains("Bahasa Indonesia"))
+  let forced = command(parse_options(["--home=" + home, "--lang=en", "lang"]))
+  assert_eq(text(forced, "source"), "cli_flag")
+  assert_eq(text(forced, "language"), "en")
+  assert_true(help("id").contains("CLI Gateway & eksekusi ACTP-IR"))
+  for k, _ in messages("en") {
+    assert_true(messages("id").contains(k))
+  }
+}
