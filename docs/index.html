@@ -105,7 +105,7 @@
       </div>
       <div class="container">
         <div class="install">
-          <div><code id="install-line">pip install actp</code>
+          <div><code id="install-line">moon build --release</code>
             <button type="button" class="copy-btn" data-copy-target="install-line">Copy</button>
           </div>
           <a href="https://pypi.org/project/actp/">PyPI ↗</a>
@@ -300,18 +300,21 @@ actp serve --host 127.0.0.1 --port 1400</code></pre>
       <div class="container">
         <h2>Quickstart</h2>
         <p class="section-intro">
-          Install the zero-dependency Python package from PyPI or build the pure Rust companion from source.
+          Build the experimental native MoonBit branch or the Rust companion from source.
         </p>
 
         <div class="two-col">
           <div class="code-wrap">
             <div class="code-head">
-              <span>Python (ACTP v1.2.3)</span>
+              <span>MoonBit (experimental)</span>
               <button class="copy-btn" type="button" data-copy-target="code-py">Copy</button>
             </div>
-            <pre><code id="code-py">pip install actp
-actp doctor
-actp run 't = logs.query(); return t | filter(level == "ERROR") | count()'</code></pre>
+            <pre><code id="code-py">git clone -b actp-MoonBit https://github.com/ZanderoDev/ACTP.git
+cd ACTP
+moon build --release
+export PATH="$PWD/_build/native/release/build/cmd/actp:$PATH"
+actp.exe doctor
+actp.exe run 't = logs.query(); return t | filter(level == "ERROR") | count()'</code></pre>
           </div>
 
           <div class="code-wrap">
@@ -343,6 +346,5 @@ cargo run --release --bin actp-cli -- doctor</code></pre>
 
   <div id="copy-status" class="sr-only" aria-live="polite"></div>
   <script src="./app.js" defer></script>
-  <script src="./knot.js" defer></script>
 </body>
 </html>

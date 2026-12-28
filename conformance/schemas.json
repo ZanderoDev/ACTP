@@ -1,0 +1,424 @@
+[
+  [
+    {
+      "type": "object",
+      "$defs": {
+        "domainFilter": {
+          "type": "object",
+          "properties": {
+            "include_domains": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "exclude_domains": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "objective": {
+          "type": "string",
+          "minLength": 1
+        },
+        "search_queries": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/domainFilter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_results": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "objective"
+      ],
+      "additionalProperties": false
+    },
+    [
+      {
+        "objective": "Find official documentation",
+        "search_queries": [
+          "Parallel Search API"
+        ]
+      },
+      {
+        "objective": "a",
+        "source_policy": null
+      },
+      {
+        "objective": "a",
+        "source_policy": {
+          "include_domains": [
+            "example.org"
+          ]
+        }
+      }
+    ],
+    [
+      {},
+      {
+        "objective": ""
+      },
+      {
+        "objective": "x",
+        "search_queries": 5
+      },
+      {
+        "objective": "x",
+        "search_queries": []
+      },
+      {
+        "objective": "x",
+        "max_results": true
+      },
+      {
+        "objective": "x",
+        "source_policy": {
+          "include_domains": [
+            "a",
+            "a"
+          ]
+        }
+      },
+      {
+        "objective": "x",
+        "source_policy": {
+          "unexpected": 1
+        }
+      },
+      {
+        "objective": "x",
+        "unexpected": true
+      }
+    ]
+  ],
+  [
+    {
+      "properties": {
+        "n": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        }
+      }
+    },
+    [
+      {
+        "n": 1.5
+      }
+    ],
+    [
+      {
+        "n": 1
+      },
+      {
+        "n": "a"
+      }
+    ]
+  ],
+  [
+    {
+      "allOf": [
+        {
+          "required": [
+            "a"
+          ]
+        },
+        {
+          "properties": {
+            "a": {
+              "not": {
+                "const": "blocked"
+              }
+            }
+          }
+        }
+      ]
+    },
+    [
+      {
+        "a": "ok"
+      }
+    ],
+    [
+      {},
+      {
+        "a": "blocked"
+      }
+    ]
+  ],
+  [
+    {
+      "if": {
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "strict"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "token"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "token"
+          ]
+        }
+      }
+    },
+    [
+      {},
+      {
+        "mode": "strict",
+        "token": "x"
+      }
+    ],
+    [
+      {
+        "mode": "strict"
+      },
+      {
+        "token": "x"
+      }
+    ]
+  ],
+  [
+    {
+      "properties": {
+        "v": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "const": "a"
+            }
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "contains": {
+            "type": "integer",
+            "minimum": 3
+          },
+          "minContains": 1,
+          "maxContains": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    [
+      {
+        "v": [
+          "a",
+          3,
+          1
+        ]
+      }
+    ],
+    [
+      {
+        "v": [
+          "a",
+          1
+        ]
+      },
+      {
+        "v": [
+          "a",
+          3,
+          4
+        ]
+      },
+      {
+        "v": [
+          "a",
+          3,
+          3
+        ]
+      },
+      {
+        "v": [
+          "b",
+          3
+        ]
+      }
+    ]
+  ],
+  [
+    {
+      "patternProperties": {
+        "^x_": {
+          "type": "integer",
+          "multipleOf": 2
+        }
+      },
+      "additionalProperties": false,
+      "propertyNames": {
+        "minLength": 3
+      },
+      "minProperties": 1,
+      "maxProperties": 2,
+      "dependentRequired": {
+        "x_a": [
+          "x_b"
+        ]
+      },
+      "dependentSchemas": {
+        "x_b": {
+          "required": [
+            "x_a"
+          ]
+        }
+      }
+    },
+    [
+      {
+        "x_a": 2,
+        "x_b": 4
+      }
+    ],
+    [
+      {},
+      {
+        "a": 2
+      },
+      {
+        "x_a": 3,
+        "x_b": 4
+      },
+      {
+        "x_a": 2
+      },
+      {
+        "x_b": 2
+      },
+      {
+        "x_": 2
+      }
+    ]
+  ],
+  [
+    {
+      "properties": {
+        "a": false,
+        "b": true
+      }
+    },
+    [
+      {
+        "b": 1
+      }
+    ],
+    [
+      {
+        "a": 1
+      }
+    ]
+  ],
+  [
+    {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "definitions": {
+        "word": {
+          "type": "string"
+        }
+      },
+      "properties": {
+        "v": {
+          "items": [
+            {
+              "$ref": "#/definitions/word",
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "additionalItems": false
+        },
+        "a": {}
+      },
+      "dependencies": {
+        "a": [
+          "v"
+        ]
+      }
+    },
+    [
+      {
+        "v": [
+          "a",
+          2
+        ]
+      },
+      {
+        "a": 1,
+        "v": []
+      }
+    ],
+    [
+      {
+        "a": 1
+      },
+      {
+        "v": [
+          2
+        ]
+      },
+      {
+        "v": [
+          "a",
+          2,
+          3
+        ]
+      }
+    ]
+  ]
+]

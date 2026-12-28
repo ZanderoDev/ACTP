@@ -1,3 +1,5 @@
+> Historical reference for the Python implementation. For the MoonBit branch, see [migration coverage](https://github.com/ZanderoDev/ACTP/blob/actp-MoonBit/MIGRATION.md).
+
 # MCP gateway interoperability (1.2.4)
 
 The gateway can bind remote Streamable HTTP and stdio tools, exposing them either as native ACTP plans (`/mcp`) or conventional MCP calls (`/mcp/compat`). This patch addresses the former `Unsupported schema constraint anyOf` failure, and preserves ordinary MCP result blocks in compat mode rather than double-encoding their envelope as text.

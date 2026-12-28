@@ -354,3 +354,59 @@ async test "protocol negotiation" {
   )
   assert_eq(text(modern, "mode"), "compat")
 }
+
+///|
+async test "MCP schema bridge fixtures" {
+  for suite in arr(parse_json(@fs.read_text("conformance/schemas.json"))) {
+    let a = arr(suite)
+    for data in arr(a[1]) {
+      validate(a[0], data, 0)
+    }
+    for data in arr(a[2]) {
+      let denied = try {
+        validate(a[0], data, 0)
+        false
+      } catch {
+        Fault("SCHEMA_VIOLATION") => true
+        e => raise e
+      }
+      assert_true(denied)
+    }
+  }
+}
+
+///|
+async test "vault strips sensitive values in keys and nested results" {
+  let v = Vault::new()
+  v.store("vault://demo", "private-value")
+  let result = v.call(
+    "vault://demo",
+    async fn(secret, _) {
+      @async.pause()
+      { "message": [js("prefix " + secret)] }
+    },
+    Json::empty_object(),
+  )
+  assert_false(result.stringify().contains("private-value"))
+  assert_true(result.stringify().contains("[REDACTED_VAULT_SECRET]"))
+}
+
+///|
+async test "equivalent keyword orders share the same write" {
+  let b = Broker::new()
+  let mut n = 0
+  b.register(
+    "counter.write",
+    async fn(_) {
+      @async.pause()
+      n += 1
+      @json.to_json(n)
+    },
+    risk=1,
+    integrity=0,
+  )
+  for plan in ["return counter.write(a=1,b=2)", "return counter.write(b=2,a=1)"] {
+    assert_eq(integer(field(b.run(plan), "val")), 1)
+  }
+  assert_eq(n, 1)
+}

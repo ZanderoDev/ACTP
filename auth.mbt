@@ -6,7 +6,7 @@ async fn Broker::authorize(
   id : String,
 ) -> Unit {
   let digest = hash(
-    @json.to_json((b.caller, b.scope, b.revision, name, args)).stringify(),
+    canonical(@json.to_json((b.caller, b.scope, b.revision, name, args))),
   )
   if id == "" {
     let key = "apr_" + random_id()

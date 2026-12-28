@@ -29,8 +29,8 @@ fn cmp(a : Json, b : Json) -> Int32 {
     if x != y {
       return x.compare(y)
     }
-    let l = a.stringify().replace(old=".0", new="")
-    let r = b.stringify().replace(old=".0", new="")
+    let l = canonical(a)
+    let r = canonical(b)
     if !l.contains_any(chars=".eE") && !r.contains_any(chars=".eE") && x != 0 {
       let sign = if x < 0 { -1 } else { 1 }
       if l.length() != r.length() {
@@ -40,7 +40,7 @@ fn cmp(a : Json, b : Json) -> Int32 {
     }
     return 0
   }
-  display(a).compare(display(b))
+  canonical(a).compare(canonical(b))
 }
 
 ///|
@@ -236,13 +236,13 @@ fn pipe(
       let index : Map[String, Array[Map[String, Json]]] = Map([])
       for row in right {
         if row is Object(m) && m.contains(k) {
-          index.get_or_init(m[k].stringify(), () => []).push(m)
+          index.get_or_init(canonical(m[k]), () => []).push(m)
         }
       }
       let out = []
       for row in arr(v) {
         if row is Object(m) && m.contains(k) {
-          for other in index.get(m[k].stringify()).unwrap_or([]) {
+          for other in index.get(canonical(m[k])).unwrap_or([]) {
             guard out.length() < 10000 else { fail("BUDGET_EXCEEDED") }
             let merged = m.copy()
             for key, val in other {

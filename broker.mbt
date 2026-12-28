@@ -395,7 +395,7 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
           }
           validate(tool.schema, m.data, 0)
           b.guard_args(tool.guards, m.data)
-          let key = hash(@json.to_json((op, m.data)).stringify())
+          let key = hash(canonical(@json.to_json((op, m.data))))
           let gated = tool.risk == 2 || label.level > 2 - tool.risk
           if gated {
             if b.home != "" {
@@ -469,7 +469,7 @@ pub fn Broker::issue_approval(
 ) -> String raise {
   let token = "apr_" + random_id()
   b.approvals[token] = (
-    hash(@json.to_json((name, args)).stringify()),
+    hash(canonical(@json.to_json((name, args)))),
     @env.now() + 300000UL,
   )
   token

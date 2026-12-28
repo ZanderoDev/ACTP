@@ -137,10 +137,6 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
         continue
       }
       let rule = field(policy, name)
-      if field(rule, "principals") is Array(allowed) &&
-        !allowed.contains(js(caller)) {
-        continue
-      }
       let guards = match field(rule, "value_guards") {
         Null => []
         Array(a) => a

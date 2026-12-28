@@ -1,3 +1,5 @@
+> Historical reference for the Python implementation. For the MoonBit branch, see [migration coverage](https://github.com/ZanderoDev/ACTP/blob/actp-MoonBit/MIGRATION.md).
+
 # ACTP stability criteria
 
 A green run qualifies a beta for further testing. A stable release needs both tables below to pass on the same candidate. Missing evidence means HOLD. A retry does not erase an unexplained failure. Record the commit, wheel SHA-256, runner, seed and failed step. Repeat qualification when code, packaging or dependencies change.

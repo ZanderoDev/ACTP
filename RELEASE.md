@@ -1,3 +1,5 @@
+> Historical reference for the Python implementation. For the MoonBit branch, see [migration coverage](https://github.com/ZanderoDev/ACTP/blob/actp-MoonBit/MIGRATION.md).
+
 ## ACTP 1.2.4
 
 Install after publication with `python -m pip install --upgrade actp==1.2.4` (Python 3.10+).
