@@ -35,6 +35,7 @@ async fn Broker::restore(b : Broker) -> Unit {
       let level = integer(field(entry, "level"))
       guard level >= 0 && level <= 2 else { fail("INVALID_STATE") }
       let label : Label = {
+        provenance: text(entry, "provenance", fallback="root"),
         level,
         readers: arr(field(entry, "readers")).map(str),
       }
@@ -73,6 +74,7 @@ async fn Broker::checkpoint(b : Broker) -> Unit {
     }
     let value = b.resolve(id)
     let entry : Json = {
+      "provenance": js(value.label.provenance),
       "level": @json.to_json(value.label.level),
       "readers": @json.to_json(value.label.readers),
       "data": value.data,

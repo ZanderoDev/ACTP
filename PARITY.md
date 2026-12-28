@@ -43,7 +43,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_contracts.py:276 CoreContracts.test_config | broker.mbt | Open |
 | test_beta_contracts.py:285 CoreContracts.test_enum_tokens | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_contracts.py:293 CoreContracts.test_transports | transport.mbt | Open |
-| test_beta_invariants.py:56 Invariants.test_http_body | transport.mbt | Open |
+| test_beta_invariants.py:56 Invariants.test_http_body | gateway.mbt | Verified · conformance/http_boundary.py |
 | test_beta_invariants.py:77 Invariants.test_session_refresh | transport.mbt | Open |
 | test_beta_invariants.py:90 Invariants.test_mode_binding | registry.mbt | Open |
 | test_beta_invariants.py:102 Invariants.test_cache_labels_without_repeating_write | broker.mbt | Open |
@@ -86,7 +86,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:410 Invariants.test_spill_expiry | cas.mbt, persistent.mbt | Open |
 | test_beta_invariants.py:424 Invariants.test_short_reservation | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_invariants.py:434 Invariants.test_busy_approval | auth.mbt, recovery.mbt | Open |
-| test_beta_invariants.py:443 Invariants.test_http_close | transport.mbt | Open |
+| test_beta_invariants.py:443 Invariants.test_http_close | gateway.mbt | Verified · conformance/http_boundary.py |
 | test_beta_invariants.py:464 Invariants.test_cas_ttl | cas.mbt, persistent.mbt | Open |
 | test_beta_invariants.py:469 Invariants.test_state_links | broker.mbt | Open |
 | test_beta_invariants.py:480 Invariants.test_db_links | sqlite.mbt | Verified · registry rejects links including dangling journal paths |
@@ -164,25 +164,25 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_boundaries.py:102 Boundaries.test_legacy_negotiation | gateway.mbt | Open |
 | test_gateway_boundaries.py:121 Boundaries.test_integrity_reload | gateway.mbt | Open |
 | test_gateway_boundaries.py:128 Boundaries.test_persistent_doctor | gateway.mbt | Open |
-| test_gateway_boundaries.py:146 Boundaries.test_union | registration.mbt, schema.mbt | Open |
+| test_gateway_boundaries.py:146 Boundaries.test_union | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_gateway_boundaries.py:153 Boundaries.test_blank_lines | gateway.mbt | Open |
 | test_gateway_boundaries.py:160 Boundaries.test_utf8 | gateway.mbt | Open |
 | test_gateway_boundaries.py:169 Boundaries.test_compat_reload | gateway.mbt | Open |
-| test_gateway_boundaries.py:182 Boundaries.test_optional_namespace | registry.mbt | Open |
-| test_gateway_boundaries.py:186 Boundaries.test_template | gateway.mbt | Open |
-| test_gateway_boundaries.py:192 Boundaries.test_headers | gateway.mbt | Open |
-| test_gateway_boundaries.py:202 Boundaries.test_methods | gateway.mbt | Open |
+| test_gateway_boundaries.py:182 Boundaries.test_optional_namespace | broker.mbt | Verified · template checks before writes and strict union slice bounds |
+| test_gateway_boundaries.py:186 Boundaries.test_template | broker.mbt | Verified · template checks before writes and strict union slice bounds |
+| test_gateway_boundaries.py:192 Boundaries.test_headers | skillforge, gateway.mbt | Verified · safe generated skill text and loopback authority parsing |
+| test_gateway_boundaries.py:202 Boundaries.test_methods | gateway.mbt | Verified · conformance/http_boundary.py |
 | test_gateway_boundaries.py:224 Boundaries.test_approval_lifecycle | auth.mbt, recovery.mbt | Open |
 | test_gateway_boundaries.py:236 Boundaries.test_legacy_metadata_fallback_and_noop_sync | registry.mbt | Open |
 | test_gateway_boundaries.py:252 Boundaries.test_policy_switch_and_recovery | auth.mbt, recovery.mbt | Open |
 | test_gateway_boundaries.py:261 Boundaries.test_old_handles_cannot_restore_obsolete_trust | gateway.mbt | Open |
-| test_gateway_boundaries.py:280 Boundaries.test_template_rejected_before_write | gateway.mbt | Open |
+| test_gateway_boundaries.py:280 Boundaries.test_template_rejected_before_write | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_gateway_boundaries.py:287 Boundaries.test_unbind_legacy_namespace_with_old_policy | registry.mbt | Open |
 | test_gateway_boundaries.py:297 Boundaries.test_compat_validation_still_uses_original_schema | registration.mbt, schema.mbt | Open |
-| test_gateway_defaults.py:11 GatewayDefaults.test_generated_skill_omits_prose | skillforge.mbt | Open |
+| test_gateway_defaults.py:11 GatewayDefaults.test_generated_skill_omits_prose | skillforge, gateway.mbt | Verified · safe generated skill text and loopback authority parsing |
 | test_gateway_defaults.py:22 GatewayDefaults.test_destination_policy | policies.mbt | Open |
 | test_gateway_defaults.py:36 GatewayDefaults.test_redirect_denied | transport.mbt | Open |
-| test_gateway_defaults.py:42 GatewayDefaults.test_alias_exhaustion | registry.mbt | Open |
+| test_gateway_defaults.py:42 GatewayDefaults.test_alias_exhaustion | cas.mbt | Verified · bounded registers and source-sensitive deduplication |
 | test_gateway_execution.py:39 ExecutionTests.test_stdio_peer_ping_does_not_answer_call | transport.mbt | Open |
 | test_gateway_execution.py:63 ExecutionTests.test_timeout_retry_after_approval | auth.mbt, recovery.mbt | Open |
 | test_gateway_execution.py:91 ExecutionTests.test_post_write_failure_is_not_retried | gateway.mbt | Open |
@@ -241,9 +241,9 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:60 Lifecycle.test_schema | registration.mbt, schema.mbt | Open |
 | test_policy_lifecycle.py:67 Lifecycle.test_inputs | broker.mbt | Open |
 | test_policy_lifecycle.py:81 Lifecycle.test_regex | regex.mbt | Open |
-| test_policy_lifecycle.py:86 Lifecycle.test_template | broker.mbt | Open |
+| test_policy_lifecycle.py:86 Lifecycle.test_template | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_policy_lifecycle.py:89 Lifecycle.test_headers | gateway.mbt | Open |
-| test_policy_lifecycle.py:94 Lifecycle.test_tuple | broker.mbt | Open |
+| test_policy_lifecycle.py:94 Lifecycle.test_tuple | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_policy_lifecycle.py:98 Lifecycle.test_native_requires_specific_approval | auth.mbt, recovery.mbt | Open |
 | test_policy_lifecycle.py:115 Lifecycle.test_approval_revocation | auth.mbt, recovery.mbt | Open |
 | test_policy_lifecycle.py:124 Lifecycle.test_reload_during_write | broker.mbt | Open |
@@ -275,7 +275,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_security_regressions.py:87 SecurityRegressions.test_sync_continues_after_metadata_error | registry.mbt | Open |
 | test_signed_literals.py:9 SignedLiterals.test_signed_literals_and_predicates | pipes.mbt | Verified · numeric and signed plan regressions |
 | test_signed_literals.py:19 SignedLiterals.test_only_numeric_constants_can_be_negated | ir.mbt | Verified · numeric and signed plan regressions |
-| test_v110_features.py:39 TestACTPv110Features.test_01_session_registers_resolution_dedup_and_no_eviction | broker.mbt | Open |
+| test_v110_features.py:39 TestACTPv110Features.test_01_session_registers_resolution_dedup_and_no_eviction | cas.mbt | Verified · bounded registers and source-sensitive deduplication |
 | test_v110_features.py:115 TestACTPv110Features.test_02_state_budgeted_thompson_nfa | regex.mbt | Open |
 | test_v110_features.py:150 TestACTPv110Features.test_03_value_guards_endorsed_pass_and_security_invariants | guards.mbt | Open |
 | test_v110_features.py:393 TestACTPv110Features.test_04_policies_toml_value_guards_loading | guards.mbt | Open |

@@ -168,6 +168,7 @@ async fn Broker::read_cas(b : Broker, id : String) -> Value {
   }
   let raw = str(a[0])
   let label : Label = {
+    provenance: str(a[3]),
     level: integer(a[1]),
     readers: arr(parse_json(str(a[2]))).map(str),
   }
@@ -241,7 +242,7 @@ async fn Broker::write_cas(b : Broker) -> Unit {
       params=[b.sid, cid, raw],
     )
     db.exec(
-      "INSERT OR REPLACE INTO cas_meta(handle,session_id,cid,data_type,size_bytes,integrity,readers_json,provenance,source,created_at,metadata_json) VALUES(?,?,?,?,?,?,?,'root','moonbit',?,?)",
+      "INSERT OR REPLACE INTO cas_meta(handle,session_id,cid,data_type,size_bytes,integrity,readers_json,provenance,source,created_at,metadata_json) VALUES(?,?,?,?,?,?,?,?,'moonbit',?,?)",
       params=[
         id,
         b.sid,
@@ -250,6 +251,7 @@ async fn Broker::write_cas(b : Broker) -> Unit {
         @utf8.encode(raw).length().to_string(),
         label.level.to_string(),
         @json.to_json(label.readers).stringify(),
+        label.provenance,
         ts.to_string(),
         meta.stringify(),
       ],

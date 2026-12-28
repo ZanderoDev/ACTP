@@ -510,7 +510,7 @@ test "reader and integrity Cartesian product" {
   let labels : Array[Label] = []
   for level in 0..<3 {
     for readers in [["*"], [], ["a"], ["b"], ["a", "b"]] {
-      labels.push({ level, readers, })
+      labels.push({ provenance: "root", level, readers, })
     }
   }
   for left in labels {
@@ -621,4 +621,151 @@ test "AutoGate follows schema metadata and structural keywords" {
       ] : Array[Json]) {
     assert_eq(infer_risk("getItem", { "inputSchema": schema }).0, "HIGH_SINK")
   }
+}
+
+///|
+async test "bounded registers and source-sensitive deduplication" {
+  let b = Broker::new(max_registers=4, strict_registers=true)
+  defer b.close()
+  b.register(
+    "data.make",
+    async fn(args) {
+      @async.pause()
+      args
+    },
+    integrity=0,
+    schema={
+      "type": "object",
+      "properties": { "k": { "type": "string" } },
+      "required": ["k"],
+    },
+  )
+  b.register(
+    "data.echo",
+    async fn(args) {
+      @async.pause()
+      field(args, "x")
+    },
+    integrity=0,
+    schema={
+      "type": "object",
+      "properties": { "x": { "type": "object" } },
+      "required": ["x"],
+    },
+  )
+  let plan = "return data.make(k='trusted_vendors')"
+  let first = b.run(plan)
+  assert_eq(text(first, "reg"), "$0")
+  let second = b.run(plan)
+  assert_eq(text(second, "reg"), "$0")
+  assert_eq(str(field(first, "cap")), str(field(second, "cap")))
+  let echo = b.run("v=cap('$0');return data.echo(x=v)")
+  assert_eq(text(echo, "reg"), "$1")
+  assert_eq(field(echo, "val"), ({ "k": "trusted_vendors" } : Json))
+  for bad in ["$99", "$4", "$00", "$-1", "$abc"] {
+    assert_eq(
+      text(b.run("return cap('" + bad + "')"), "code"),
+      "CAP_FORGERY_DETECTED",
+    )
+  }
+  for i in [2, 3] {
+    assert_eq(
+      text(b.run("return data.make(k='item_\{i}')"), "reg"),
+      "$" + i.to_string(),
+    )
+  }
+  assert_eq(
+    text(b.run("return data.make(k='overflow_item')"), "code"),
+    "REGISTER_LIMIT_EXCEEDED",
+  )
+  assert_eq(field(b.run("return cap('$0')"), "val"), field(first, "val"))
+  let d = Broker::new()
+  defer d.close()
+  for i in 0..<256 {
+    assert_eq(text(d.run("return \{i}"), "reg"), "$" + i.to_string())
+  }
+  let exhausted = d.run("return 256")
+  assert_true(
+    field(exhausted, "ok") is True &&
+    field(exhausted, "register_exhausted") is True &&
+    obj(exhausted).contains("cap") &&
+    !obj(exhausted).contains("reg"),
+  )
+  assert_eq(integer(field(d.run("return cap('$255')"), "val")), 255)
+  let strict = Broker::new(max_registers=1, strict_registers=true)
+  defer strict.close()
+  ignore(strict.run("return 1"))
+  assert_eq(text(strict.run("return 2"), "code"), "REGISTER_LIMIT_EXCEEDED")
+}
+
+///|
+async test "template checks before writes and strict union slice bounds" {
+  let b = Broker::new(strict_types=true)
+  defer b.close()
+  let mut calls = 0
+  b.register("demo.save", async fn(_) {
+    @async.pause()
+    calls += 1
+    1
+  })
+  assert_eq(
+    text(b.run("x=demo.save(); return template('hello {x', x=x)"), "code"),
+    "UNSAFE_TEMPLATE",
+  )
+  assert_eq(calls, 0)
+  assert_eq(render("{{{x}}}", { "x": 1 }), "{1}")
+  assert_eq(render("{{x}} {x}", { "x": 1 }), "{x} 1")
+  for fmt in ["{a{b}}", "{a", "a}"] {
+    assert_true((Some(render(fmt, { "b": 1 })) catch { _ => None }) is None)
+  }
+  assert_eq(
+    field(b.run("c=True;e=branch(c,1,None);return [1,2]|slice(0,e)"), "val"),
+    ([1] : Json),
+  )
+  assert_eq(
+    field(b.run("c=False;e=branch(c,1,None);return [1,2]|slice(0,e)"), "val"),
+    ([1, 2] : Json),
+  )
+  assert_eq(
+    text(b.run("c=True;return [1]|slice(0,branch(c,1,'x'))"), "code"),
+    "TYPE_ERROR",
+  )
+  assert_true(field(b.run("return (1,2)|count()"), "ok") is True)
+  for
+    args in (
+      [{ "namespace": null }, { "namespace": null, "since_rev": 0 }] :
+      Array[Json]) {
+    ignore(b.discover(args))
+  }
+}
+
+///|
+test "safe generated skill text and loopback authority parsing" {
+  let result = skill_text(
+    "demo",
+    [
+      {
+        "tool_name": "demo.read",
+        "risk_level": "READ_ONLY",
+        "summary": "External sample text",
+        "input_schema": { "properties": { "two words": { "type": "string" } } },
+      },
+    ],
+    1,
+  )
+  assert_true(
+    result.contains("demo.read") &&
+    result.contains("UNTRUSTED DATA") &&
+    !result.contains("External sample text") &&
+    !result.contains("two words"),
+  )
+  for host in ["[127.0.0.1]", "[localhost]:1400", "localhost]"] {
+    assert_true(!loopback_authority(host))
+  }
+  for origin in ["http://localhost/", "http://localhost:"] {
+    assert_true(!loopback_origin(origin))
+  }
+  assert_true(
+    loopback_authority("[::1]:1400") && loopback_origin("http://[::1]:1400"),
+  )
 }

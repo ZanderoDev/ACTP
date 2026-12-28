@@ -8,7 +8,12 @@ priv enum Payload {
 fn Broker::handle(b : Broker, raw : String, label : Label) -> String raise {
   guard b.key is Some(secret) else { fail("RANDOM_UNAVAILABLE") }
   if b.sid != "" {
-    return signed_cap(secret, b.sid, raw, label, "root")
+    return signed_cap(secret, b.sid, raw, label, label.provenance)
+  }
+  let raw = if label.provenance == "root" {
+    raw
+  } else {
+    label.provenance + "|" + raw
   }
   let body = @utf8.encode(
     @json.to_json((label.level, label.readers, raw)).stringify(),
@@ -67,8 +72,15 @@ async fn Broker::save(b : Broker, v : Value) -> String {
 ///|
 async fn Broker::resolve(b : Broker, key : String) -> Value {
   let id = if key.has_prefix("$") {
-    let idx = integer(parse_json(key[1:].to_owned()))
-    guard idx >= 0 && b.regs.get(idx) is Some(h) else { fail("INVALID_HANDLE") }
+    let idx = integer(parse_json(key[1:].to_owned())) catch {
+      _ => fail("CAP_FORGERY_DETECTED")
+    }
+    guard idx >= 0 &&
+      idx < b.max_registers &&
+      key == "$" + idx.to_string() &&
+      b.regs.get(idx) is Some(h) else {
+      fail("CAP_FORGERY_DETECTED")
+    }
     h
   } else {
     key

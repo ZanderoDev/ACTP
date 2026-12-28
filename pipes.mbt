@@ -154,7 +154,11 @@ fn[T] cut(a : Array[T], args : Array[Json]) -> Array[T] raise {
     }
   }
   let l = bound(args[0])
-  let r = if args.length() == 1 { a.length() } else { bound(args[1]) }
+  let r = if args.length() == 1 || args[1] is Null {
+    a.length()
+  } else {
+    bound(args[1])
+  }
   a[l:r.max(l)].to_owned()
 }
 

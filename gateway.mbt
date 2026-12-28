@@ -197,6 +197,15 @@ async fn Gateway::stdio(g : Gateway, caller : String, mode : String) -> Unit {
 async fn respond(conn : @http.ServerConnection, code : Int32, v : Json) -> Unit {
   let headers : Map[@http.CaseInsensitiveString, String] = Map([])
   headers[@http.CaseInsensitiveString("Content-Type")] = "application/json"
+  if code >= 400 {
+    headers[@http.CaseInsensitiveString("Connection")] = "close"
+  }
+  if code == 405 {
+    headers[@http.CaseInsensitiveString("Allow")] = "POST"
+  }
+  if code == 401 {
+    headers[@http.CaseInsensitiveString("WWW-Authenticate")] = "Bearer realm=\"actp-gateway\""
+  }
   conn.send_response(
     code,
     if code < 300 {
@@ -210,6 +219,9 @@ async fn respond(conn : @http.ServerConnection, code : Int32, v : Json) -> Unit 
     conn.text.write_string(v.stringify())
   }
   conn.end_response()
+  if code >= 400 {
+    conn.close()
+  }
 }
 
 ///|
@@ -225,12 +237,36 @@ async fn Gateway::serve(g : Gateway, host : String, port : String) -> Unit {
       let authority = req.headers
         .get(@http.CaseInsensitiveString("Host"))
         .unwrap_or("")
+      let length = req.headers
+        .get(@http.CaseInsensitiveString("Content-Length"))
+        .unwrap_or("0")
+      if req.headers.contains(@http.CaseInsensitiveString("Transfer-Encoding")) ||
+        ((req.meth == Get || req.meth == Delete) && length != "0") {
+        return respond(conn, 400, @json.null)
+      }
       if !loopback_authority(authority) ||
         (req.headers.get(origin) is Some(value) && !loopback_origin(value)) {
-        return respond(conn, 403, { "error": "Forbidden" })
+        return respond(
+          conn,
+          403,
+          if req.meth == Head {
+            @json.null
+          } else {
+            { "error": "Forbidden" }
+          },
+        )
       }
       if req.path == "/health" && req.meth == Get {
-        return respond(conn, 200, { "ok": true })
+        return respond(conn, 200, {
+          "ok": true,
+          "status": "ok",
+          "service": "actp-gateway",
+          "mcp_version": "2026-07-28",
+          "endpoints": ["/mcp", "/mcp/compat"],
+        })
+      }
+      if req.meth != Post && (req.path == "/mcp" || req.path == "/mcp/compat") {
+        return respond(conn, 405, @json.null)
       }
       if req.meth != Post || (req.path != "/mcp" && req.path != "/mcp/compat") {
         return respond(conn, 404, { "error": "Not found" })

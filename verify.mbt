@@ -59,7 +59,13 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
         match (op, a) {
           ("cap", [_]) | ("get", [_, _]) | ("branch", [_, _, _]) if kw.is_empty() =>
             ()
-          ("template", [_]) => ()
+          ("template", [Lit(String(fmt))]) => {
+            let placeholders = Map([])
+            for key, _ in kw {
+              placeholders[key] = @json.null
+            }
+            ignore(render(fmt, placeholders))
+          }
           ("q_extract", [_]) if kw.length() == 1 && kw.contains("schema") => {
             bits += entropy(literal(kw["schema"]))
             guard bits <= 36 && b.bits + bits <= 128 else {
@@ -105,7 +111,14 @@ fn infer(e : Expr, types : Map[String, String]) -> String raise {
     }
     Dict(_) | Call("q_extract", _, _) => "object"
     Seq(_) => "array"
-    Bin("|", left, Call(op, _, _)) => {
+    Bin("|", left, Call(op, args, _)) => {
+      if op == "slice" || op == "lines" {
+        for arg in args {
+          guard infer(arg, types).split(",").all(k => k == "scalar" || k == "?") else {
+            fail("TYPE_ERROR")
+          }
+        }
+      }
       let kind = infer(left, types)
       let allowed = match op {
         "count" => ["array", "object", "string"]
@@ -158,7 +171,11 @@ fn Broker::check_flows(
       }
       Call("q_extract", [arg], _) => {
         let v = flow(arg, pc)
-        pc.join({ level: v.level.min(1), readers: v.readers, })
+        pc.join({
+          provenance: v.provenance,
+          level: v.level.min(1),
+          readers: v.readers,
+        })
       }
       Call(raw, a, kw) => {
         let name = b.resolve_name(raw)

@@ -23,7 +23,7 @@ type Broker
 pub fn Broker::close(Self) -> Unit
 pub fn Broker::find(Self, String, detail? : String, k? : Int32, ns_filter? : String) -> @json.Json raise
 pub fn Broker::issue_approval(Self, String, @json.Json) -> String raise
-pub fn Broker::new(caller? : String, extractor? : async (@json.Json, @json.Json) -> @json.Json, scorer? : (String, Array[String]) -> Map[String, Double], strict_types? : Bool, max_rows? : Int32, max_sites? : Int32, fuse? : Bool, ram_limit? : Int32, disk_limit? : Int32) -> Self
+pub fn Broker::new(caller? : String, extractor? : async (@json.Json, @json.Json) -> @json.Json, scorer? : (String, Array[String]) -> Map[String, Double], strict_types? : Bool, max_rows? : Int32, max_registers? : Int32, strict_registers? : Bool, max_sites? : Int32, fuse? : Bool, ram_limit? : Int32, disk_limit? : Int32) -> Self
 pub fn Broker::register(Self, String, async (@json.Json) -> @json.Json, compensate? : async (@json.Json, @json.Json) -> Unit, guards? : Array[@json.Json], schema? : @json.Json, summary? : String, risk? : Int32, integrity? : Int32, readers? : Array[String], egress? : String) -> Unit raise
 pub async fn Broker::run(Self, String, approval? : String, rollback_on_error? : Bool) -> @json.Json
 

@@ -11,13 +11,14 @@ fn random_id() -> String raise {
 
 ///|
 priv struct Label {
+  provenance : String
   level : Int32
   readers : Array[String]
 }
 
 ///|
 fn trusted() -> Label {
-  { level: 0, readers: ["*"], }
+  { provenance: "root", level: 0, readers: ["*"], }
 }
 
 ///|
@@ -32,7 +33,14 @@ fn Label::join(l : Label, r : Label) -> Label {
   } else {
     l.readers.filter(x => r.allows(x))
   }
-  { level: l.level.max(r.level), readers, }
+  let provenance = if l.provenance == "root" {
+    r.provenance
+  } else if r.provenance == "root" {
+    l.provenance
+  } else {
+    hash("join|" + l.provenance + "|" + r.provenance)[:16].to_owned()
+  }
+  { provenance, level: l.level.max(r.level), readers, }
 }
 
 ///|
@@ -68,6 +76,8 @@ struct Broker {
   expires : Map[String, Json]
   strict_types : Bool
   max_rows : Int32
+  max_registers : Int32
+  strict_registers : Bool
   max_sites : Int32
   fuse : Bool
   mut stage : String
@@ -102,6 +112,8 @@ pub fn Broker::new(
   scorer? : (String, Array[String]) -> Map[String, Double],
   strict_types~ : Bool = false,
   max_rows~ : Int32 = 250000,
+  max_registers~ : Int32 = 256,
+  strict_registers~ : Bool = false,
   max_sites~ : Int32 = 128,
   fuse~ : Bool = false,
   ram_limit~ : Int32 = 16777216,
@@ -121,6 +133,8 @@ pub fn Broker::new(
     expires: Map([]),
     strict_types,
     max_rows,
+    max_registers,
+    strict_registers,
     max_sites,
     fuse,
     stage: "compile",
@@ -179,7 +193,7 @@ pub fn Broker::register(
     schema,
     summary,
     risk,
-    output: { level: integrity, readers, },
+    output: { provenance: "tool:" + name, level: integrity, readers, },
     egress,
     invoke: handler,
   }
@@ -347,7 +361,11 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
       kw.get("schema") is Some(schema) => {
       let domain = literal(schema)
       let v = ctx.eval(arg, pc)
-      label = pc.join({ level: v.label.level.min(1), readers: v.label.readers, })
+      label = pc.join({
+        provenance: hash("q_extract|" + v.label.provenance)[:16].to_owned(),
+        level: v.label.level.min(1),
+        readers: v.label.readers,
+      })
       ctx.extract(v.data, domain)
     }
     Call(op, args, kw) => {
@@ -479,6 +497,9 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
   }
   let caps : Map[String, String] = Map([])
   b.stage = "compile"
+  guard b.max_registers >= 0 && b.max_registers <= 256 else {
+    fail("INVALID_PARAMS")
+  }
   let steps = compile(plan)
   b.stage = "preflight"
   b.verify(steps)
@@ -495,11 +516,17 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
       caps[k] = id
       continue
     }
-    if !b.regs.contains(id) && b.regs.length() < 256 {
+    if !b.regs.contains(id) && b.regs.length() < b.max_registers {
       b.regs.push(id)
     }
     let out : Json = { "ok": true }
     let m = obj(out)
+    if !b.regs.contains(id) {
+      if b.strict_registers {
+        fail("REGISTER_LIMIT_EXCEEDED")
+      }
+      m["register_exhausted"] = true
+    }
     for i, h in b.regs {
       if h == id {
         m["reg"] = Json::string("$" + i.to_string())
