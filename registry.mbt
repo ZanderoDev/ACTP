@@ -1,4 +1,5 @@
 // Keep read-modify-write operations under one lock across CLI processes.
+
 ///|
 async fn update(
   home : String,
@@ -32,6 +33,10 @@ async fn update(
 async fn read_state(home : String, table : String) -> Json {
   let path = home + "/" + table + ".json"
   if @fs.exists(path) {
+    guard @fs.kind(path, follow_symlink=false) == Regular &&
+      @fs.file_size(path) <= 16777216L else {
+      fail("INVALID_STATE")
+    }
     parse_json(@fs.read_text(path))
   } else {
     Json::empty_object()
@@ -122,6 +127,15 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
       let raw = str(field(t, "name"))
       let name = ns + "." + tool_alias(raw)
       let rule = field(policy, name)
+      if field(rule, "principals") is Array(allowed) &&
+        !allowed.contains(js(caller)) {
+        continue
+      }
+      let guards = match field(rule, "value_guards") {
+        Null => []
+        Array(a) => a
+        _ => fail("INVALID_POLICY")
+      }
       let risk = match text(rule, "risk", fallback="HIGH_SINK") {
         "READ_ONLY" => 0
         "LOW_WRITE" => 1
@@ -149,6 +163,7 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
             field(result, "structuredContent")
           }
         },
+        guards~,
         schema=field(t, "inputSchema"),
         summary=text(t, "description"),
         risk~,

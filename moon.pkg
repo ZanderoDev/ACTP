@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/crypto/hmac",
   "moonbitlang/core/crypto/subtle",
   "moonbitlang/core/async/http",
   "moonbitlang/core/async/stdio",

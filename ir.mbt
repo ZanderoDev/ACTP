@@ -88,9 +88,17 @@ fn tokenize(s : String) -> Parser raise {
       continue
     }
     if c == '"' || c == '\'' {
+      let triple = a.get(i) == Some(c) && a.get(i + 1) == Some(c)
+      if triple {
+        i += 2
+      }
       let b = StringBuilder()
       b.write_char('"')
-      while i < a.length() && a[i] != c {
+      while i < a.length() &&
+            (
+              a[i] != c ||
+              (triple && (a.get(i + 1) != Some(c) || a.get(i + 2) != Some(c)))
+            ) {
         if a[i].to_int() < 32 {
           let q = Json::string(a[i].to_string()).stringify()
           b.write_string(q[1:q.length() - 1].to_owned())
@@ -110,7 +118,7 @@ fn tokenize(s : String) -> Parser raise {
         i += 1
       }
       guard i < a.length() else { fail("COMPILE_ERROR") }
-      i += 1
+      i += if triple { 3 } else { 1 }
       b.write_char('"')
       ts.push(b.to_string())
       continue
@@ -176,8 +184,20 @@ fn Parser::expr(p : Parser, d : Int32, min_prec : Int32) -> Expr raise {
     "not" => Bin("not", p.expr(d + 1, 4), Lit(@json.null))
     "(" => {
       let e = p.expr(d + 1, 1)
-      p.need(")")
-      e
+      if p.accept(",") {
+        let values = [e]
+        while !p.accept(")") {
+          values.push(p.expr(d + 1, 1))
+          if !p.accept(",") {
+            p.need(")")
+            break
+          }
+        }
+        Seq(values)
+      } else {
+        p.need(")")
+        e
+      }
     }
     "[" => {
       let items = []

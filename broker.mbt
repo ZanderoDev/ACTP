@@ -43,23 +43,37 @@ priv struct Value {
 
 ///|
 priv struct Tool {
+  guards : Array[Json]
   schema : Json
   summary : String
   risk : Int32
   output : Label
   egress : String
+  compensate : (async (Json, Json) -> Unit)?
   invoke : async (Json) -> Json
 }
 
 ///|
 struct Broker {
+  key : Bytes?
+  strict_types : Bool
+  max_rows : Int32
+  max_sites : Int32
+  fuse : Bool
+  mut stage : String
   mut home : String
   mut scope : String
   mut revision : String
   mut requested : String
   caller : String
   tools : Map[String, Tool]
-  heap : Map[String, Value]
+  heap : Map[String, Payload]
+  mut closed : Bool
+  mut spill : @fs.File?
+  mut disk_bytes : Int32
+  ram_limit : Int32
+  disk_limit : Int32
+  journal : Array[Write]
   regs : Array[String]
   cache : Map[String, (UInt64, Value)]
   pending : Map[String, Bool]
@@ -70,8 +84,22 @@ struct Broker {
 }
 
 ///|
-pub fn Broker::new(caller~ : String = "internal_ops") -> Broker {
+pub fn Broker::new(
+  caller~ : String = "internal_ops",
+  strict_types~ : Bool = false,
+  max_rows~ : Int32 = 250000,
+  max_sites~ : Int32 = 128,
+  fuse~ : Bool = false,
+  ram_limit~ : Int32 = 16777216,
+  disk_limit~ : Int32 = 67108864,
+) -> Broker {
   {
+    key: @env.rand(32),
+    strict_types,
+    max_rows,
+    max_sites,
+    fuse,
+    stage: "compile",
     home: "",
     scope: "",
     revision: "",
@@ -79,6 +107,12 @@ pub fn Broker::new(caller~ : String = "internal_ops") -> Broker {
     caller,
     tools: Map([]),
     heap: Map([]),
+    closed: false,
+    spill: None,
+    disk_bytes: 0,
+    ram_limit,
+    disk_limit,
+    journal: [],
     regs: [],
     cache: Map([]),
     pending: Map([]),
@@ -94,6 +128,8 @@ pub fn Broker::register(
   b : Broker,
   name : String,
   handler : async (Json) -> Json,
+  compensate? : async (Json, Json) -> Unit,
+  guards~ : Array[Json] = [],
   schema~ : Json = Json::empty_object(),
   summary~ : String = "",
   risk~ : Int32 = 0,
@@ -111,6 +147,8 @@ pub fn Broker::register(
     fail("INVALID_TOOL")
   }
   b.tools[name] = {
+    guards,
+    compensate,
     schema,
     summary,
     risk,
@@ -118,36 +156,6 @@ pub fn Broker::register(
     egress,
     invoke: handler,
   }
-}
-
-///|
-fn Broker::save(b : Broker, v : Value) -> String raise {
-  let raw = v.data.stringify()
-  let id = "cap://" +
-    hash(@json.to_json((v.label.level, v.label.readers, raw)).stringify())
-  if !b.heap.contains(id) {
-    let size = @utf8.encode(raw).length()
-    guard b.bytes + size <= 16777216 && b.heap.length() < 4096 else {
-      fail("BUDGET_EXCEEDED")
-    }
-    b.bytes += size
-    b.heap[id] = v
-  }
-  id
-}
-
-///|
-fn Broker::resolve(b : Broker, key : String) -> Value raise {
-  let id = if key.has_prefix("$") {
-    let idx = integer(parse_json(key[1:].to_owned()))
-    guard b.regs.get(idx) is Some(h) else { fail("INVALID_HANDLE") }
-    h
-  } else {
-    key
-  }
-  guard b.heap.get(id) is Some(v) else { fail("INVALID_HANDLE") }
-  guard v.label.allows(b.caller) else { fail("IFC_CONFIDENTIALITY_BLOCK") }
-  v
 }
 
 ///|
@@ -219,7 +227,9 @@ fn Execution::extract(ctx : Execution, v : Json, schema : Json) -> Json raise {
         cost += 1
         let yes = ["error", "crash", "true"].iter().any(x => text.contains(x)) &&
           !text.contains("no error") &&
-          !text.contains("error: false")
+          !text.contains("error: false") &&
+          !text.contains("errors: none") &&
+          !text.contains("errors: false")
         out[k] = @json.to_json(yes)
       }
       String("int") => {
@@ -274,7 +284,10 @@ fn Execution::filter_rows(ctx : Execution, v : Json, p : Expr) -> Json raise {
     }
   }
   if v is String(_) {
-    Json::string(rows.map(display).join("\n"))
+    Json::string(
+      rows.map(display).join("\n") +
+      (if rows.last() == Some(js("")) { "\n" } else { "" }),
+    )
   } else {
     Json::array(rows)
   }
@@ -309,13 +322,34 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
       }
       Json::object(m)
     }
+    Bin("|", Bin("|", base, Call("filter", [p], _)), Call("count", [], _)) if b.fuse => {
+      let v = ctx.eval(base, pc)
+      label = label.join(v.label)
+      if v.data is Array(rows) {
+        ctx.rows += rows.length()
+        guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
+        let mut count = 0
+        for row in rows {
+          ctx.scans += row.stringify().length()
+          guard ctx.scans <= 4194304 else { fail("BUDGET_EXCEEDED") }
+          if predicate(p, row) {
+            count += 1
+          }
+        }
+        ctx.rows += count
+        guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
+        @json.to_json(count)
+      } else {
+        pipe(ctx.filter_rows(v.data, p), "count", [], Map([]))
+      }
+    }
     Bin("|", left, Call(op, args, kw)) => {
       let v = ctx.eval(left, pc)
       label = label.join(v.label)
       if v.data is Array(rows) {
         ctx.rows += rows.length()
       }
-      guard ctx.rows <= 250000 else { fail("BUDGET_EXCEEDED") }
+      guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
       if op == "filter" && args is [p] && kw.is_empty() {
         ctx.filter_rows(v.data, p)
       } else {
@@ -356,6 +390,7 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
             fail("IFC_CONFIDENTIALITY_BLOCK")
           }
           validate(tool.schema, m.data, 0)
+          b.guard_args(tool.guards, m.data)
           let key = hash(@json.to_json((op, m.data)).stringify())
           let gated = tool.risk == 2 || label.level > 2 - tool.risk
           if gated {
@@ -403,6 +438,9 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
             }
           }
           if tool.risk > 0 {
+            if tool.compensate is Some(undo) {
+              b.journal.push({ key, undo, args: m.data, result: output, })
+            }
             b.cache[key] = (@env.now() + 60000UL, { data: output, label, })
             b.pending.remove(key)
           }
@@ -444,8 +482,11 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
     scans: 0,
   }
   let caps : Map[String, String] = Map([])
+  b.stage = "compile"
   let steps = compile(plan)
+  b.stage = "preflight"
   b.verify(steps)
+  b.stage = "runtime"
   for (k, e) in steps {
     let v = ctx.eval(e, trusted())
     guard v.label.allows(b.caller) else {
@@ -474,7 +515,13 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
       m["fp"] = {
         "cap": Json::string(id),
         "bytes": @json.to_json(size),
-        "storage": "ram",
+        "storage": js(
+          if b.heap[id] is Disk(_, _, _) {
+            "disk_spill"
+          } else {
+            "ram"
+          },
+        ),
         "integrity": Json::string(
           ["TRUSTED", "ENDORSED", "UNTRUSTED"][v.label.level],
         ),
@@ -495,23 +542,38 @@ pub async fn Broker::run(
   b : Broker,
   plan : String,
   approval~ : String = "",
+  rollback_on_error~ : Bool = false,
 ) -> Json {
+  if b.closed {
+    return { "ok": false, "code": "CLOSED" }
+  }
   if b.busy {
     return { "ok": false, "code": "SESSION_BUSY" }
   }
+  b.journal.clear()
   b.busy = true
   b.requested = ""
   defer {
+    b.journal.clear()
     b.busy = false
   }
-  b.execute(plan, approval) catch {
+  let response : Json = @async.with_timeout(
+    30000,
+    async fn() { b.execute(plan, approval) },
+    error=Fault("EXECUTION_TIMEOUT"),
+  ) catch {
     Fault("APPROVAL_REQUIRED") if b.requested != "" =>
       {
         "ok": false,
         "code": "APPROVAL_REQUIRED",
         "approval_id": js(b.requested),
       }
-    Fault(code) => { "ok": false, "code": Json::string(code) }
+    Fault(code) =>
+      { "ok": false, "code": Json::string(code), "stage": js(b.stage) }
     _ => { "ok": false, "code": "COMPILE_ERROR" }
   }
+  if rollback_on_error && field(response, "ok") is False {
+    b.rollback(response)
+  }
+  response
 }

@@ -27,6 +27,10 @@ async fn Gateway::session(
   guard g.sessions.length() < 64 || g.sessions.contains(key) else {
     fail("SESSION_LIMIT")
   }
+  if g.sessions.get(key) is Some(old) {
+    guard !old.busy else { fail("SESSION_BUSY") }
+    old.close()
+  }
   g.sessions[key] = b
   b
 }

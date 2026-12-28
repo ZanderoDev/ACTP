@@ -1,0 +1,302 @@
+///|
+async test "approval is bound to arguments, principal, session and revision" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let b = Broker::new()
+  b.home = home
+  let mut called = 0
+  b.register(
+    "task.write",
+    async fn(args) {
+      @async.pause()
+      called += 1
+      args
+    },
+    risk=2,
+    integrity=0,
+  )
+  let plan = "return task.write(n=1)"
+  let id = str(field(b.run(plan), "approval_id"))
+  assert_eq(called, 0)
+  ignore(decision(home, id, "APPROVED"))
+  assert_true(
+    field(b.run("return task.write(n=2)", approval=id), "ok") is False,
+  )
+  b.scope = "other"
+  assert_true(field(b.run(plan, approval=id), "ok") is False)
+  b.scope = ""
+  b.revision = "new"
+  assert_true(field(b.run(plan, approval=id), "ok") is False)
+  b.revision = ""
+  assert_true(field(b.run(plan, approval=id), "ok") is True)
+  assert_eq(
+    text(field(read_state(home, "approvals"), id), "status"),
+    "EXECUTED",
+  )
+  assert_true(field(b.run(plan, approval=id), "ok") is False)
+  assert_eq(called, 1)
+}
+
+///|
+async test "unknown writes cannot silently retry" {
+  let b = Broker::new()
+  let mut called = 0
+  b.register(
+    "task.write",
+    async fn(_) {
+      @async.pause()
+      called += 1
+      fail("CONNECTION_CLOSED")
+    },
+    risk=1,
+  )
+  for _ in 0..<2 {
+    assert_eq(
+      text(b.run("return task.write()"), "code"),
+      "EXECUTION_OUTCOME_UNKNOWN",
+    )
+  }
+  assert_eq(called, 1)
+}
+
+///|
+async test "token scopes and revocation" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let v = token_create(home, "tester", "cli", ["mcp:native"])
+  let auth = "Bearer " + text(v, "token")
+  assert_eq(authenticate(home, auth, "native"), "tester")
+  assert_true(
+    (Some(authenticate(home, auth, "compat")) catch { _ => None }) is None,
+  )
+  ignore(
+    command(
+      parse_options(["--home", home, "tokens", "revoke", text(v, "token_id")]),
+    ),
+  )
+  assert_true(
+    (Some(authenticate(home, auth, "native")) catch { _ => None }) is None,
+  )
+}
+
+///|
+async test "session isolation and notification handling" {
+  let g : Gateway = { home: ".test-" + random_id(), sessions: Map([]), }
+  let a = g.session("a", "b:c")
+  let b = g.session("a:b", "c")
+  let id = str(field(a.run("return 'private'"), "cap"))
+  assert_true(field(b.run("return cap('" + id + "')"), "ok") is False)
+  assert_true(field(b.run("return cap('$0')"), "ok") is False)
+  assert_true(
+    g.rpc(
+      request(0, "notifications/initialized", Json::empty_object()).stringify(),
+      "a",
+      "native",
+    )
+    is Null,
+  )
+  let info = g.rpc(
+    request(1, "tools/list", Json::empty_object()).stringify(),
+    "a",
+    "native",
+  )
+  assert_eq(arr(field(rpc_value(info, 1), "tools")).length(), 2)
+}
+
+///|
+async test "preflight rejects invalid plans before effects" {
+  let b = Broker::new(strict_types=true, max_sites=1)
+  let mut n = 0
+  b.register("data.read", async fn(_) {
+    @async.pause()
+    n += 1
+    []
+  })
+  for
+    plan in [
+      "x=data.read();n=x|count();return n|sort('id')", "return branch(True,data.read(),data.read())",
+      "x=data.read();return unknown.tool()",
+    ] {
+    assert_eq(text(b.run(plan), "stage"), "preflight")
+  }
+  assert_eq(n, 0)
+}
+
+///|
+async test "both planner paths enforce row budget" {
+  for fuse in [true, false] {
+    for limit in [4, 5] {
+      let b = Broker::new(max_rows=limit, fuse~)
+      let v = b.run("return [1,2,3] | filter(x > 1) | count()")
+      assert_eq(field(v, "ok") is True, limit == 5)
+    }
+  }
+}
+
+///|
+async test "schema unions, guard and reader restrictions" {
+  let b = Broker::new()
+  b.register(
+    "data.write",
+    async fn(v) {
+      @async.pause()
+      v
+    },
+    risk=1,
+    integrity=0,
+    schema={
+      "type": "object",
+      "required": ["n"],
+      "properties": {
+        "n": { "anyOf": [{ "type": "integer" }, { "type": "null" }] },
+      },
+      "additionalProperties": false,
+    },
+    guards=[{ "arg": "n", "op": "<=", "value": 5 }],
+  )
+  assert_true(field(b.run("return data.write(n=4)"), "ok") is True)
+  for
+    plan in [
+      "return data.write(n=True)", "return data.write(n=7)", "return data.write(n=4,x=0)",
+    ] {
+    assert_true(field(b.run(plan), "ok") is False)
+  }
+  b.register(
+    "data.secret",
+    async fn(_) {
+      @async.pause()
+      1
+    },
+    readers=["internal_ops"],
+    integrity=0,
+  )
+  assert_eq(
+    text(b.run("return data.write(n=data.secret())"), "code"),
+    "IFC_CONFIDENTIALITY_BLOCK",
+  )
+}
+
+///|
+async test "finite domains and template safety" {
+  let b = Broker::new()
+  for
+    plan in [
+      "return q_extract('x',schema={'x':'string'})", "return q_extract('x',schema={'a':'int','b':'int','c':'int'})",
+      "return template('{x.y}',x=2)",
+    ] {
+    assert_true(field(b.run(plan), "ok") is False)
+  }
+  assert_eq(text(b.run("return template('{{{x}}}',x='{y}')"), "val"), "{{y}}")
+}
+
+///|
+async test "large numbers and stable ordering" {
+  let b = Broker::new()
+  let n = "1" + Array::make(349, "0").join("")
+  let sorted = b.run("return [" + n + "1," + n + "0] | sort('id')")
+  assert_eq(field(sorted, "val").stringify(), "[" + n + "0," + n + "1]")
+}
+
+///|
+test "regex portable controls" {
+  for p in ["\\a", "[\\a]", "[\\a-\\t]", "[\\b]", "[\\t-\\f]"] {
+    for i in 0..<128 {
+      let c = i.unsafe_to_char()
+      let yes = match p {
+        "[\\a-\\t]" => i >= 7 && i <= 9
+        "[\\b]" => i == 8
+        "[\\t-\\f]" => i >= 9 && i <= 12
+        _ => i == 7
+      }
+      assert_eq(regex(p, c.to_string()), yes)
+    }
+  }
+  assert_true(regex("\\babc\\b", "abc!"))
+  assert_false(regex("\\babc\\b", "abcx"))
+}
+
+///|
+async test "spill round trip and budget enforcement" {
+  let b = Broker::new(ram_limit=0, disk_limit=20)
+  let r = b.run("return 'value'")
+  assert_eq(text(r, "val"), "value")
+  assert_eq(text(b.run("return cap('$0')"), "val"), "value")
+  assert_eq(text(b.run("return 'too large to fit'"), "code"), "BUDGET_EXCEEDED")
+  b.close()
+  assert_eq(text(b.run("return cap('$0')"), "code"), "CLOSED")
+}
+
+///|
+async test "compensate successful writes in reverse order" {
+  let b = Broker::new()
+  let log = []
+  b.register(
+    "task.write",
+    async fn(v) {
+      @async.pause()
+      v
+    },
+    risk=1,
+    integrity=0,
+    compensate=async fn(args, _) {
+      @async.pause()
+      log.push(integer(field(args, "id")))
+    },
+  )
+  let result = b.run(
+    "a=task.write(id=1);b=task.write(id=2);return get({},'missing')",
+    rollback_on_error=true,
+  )
+  assert_true(field(result, "rolled_back") is True)
+  assert_true(log == [2, 1])
+}
+
+///|
+async test "streamable HTTP session and split SSE events" {
+  let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let url = "http://" + server.local_addr().to_string() + "/mcp"
+  @async.with_timeout(5000, async fn() {
+    @async.with_task_group(async fn(group) {
+      group.spawn_bg(async fn() {
+        for id in [1, 0, 2] {
+          let conn = server.accept()
+          defer conn.close()
+          let req = conn.read_request()
+          let body = parse_json(conn.text.read_all())
+          let session = @http.CaseInsensitiveString("Mcp-Session-Id")
+          if id != 1 {
+            assert_true(req.headers.get(session) == Some("test-session"))
+          }
+          if id == 0 {
+            respond(conn, 202, @json.null)
+            continue
+          }
+          assert_true(field(body, "id") == @json.to_json(id))
+          let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+          headers[session] = "test-session"
+          headers[@http.CaseInsensitiveString("Content-Type")] = "text/event-stream"
+          conn.send_response(200, "OK", extra_headers=headers)
+          let result : Json = if id == 1 {
+            { "protocolVersion": "2025-06-18" }
+          } else {
+            {
+              "tools": [{ "name": "demo", "inputSchema": { "type": "object" } }],
+            }
+          }
+          let msg : Json = {
+            "jsonrpc": "2.0",
+            "id": @json.to_json(id),
+            "result": result,
+          }
+          conn.text.write_string(": heartbeat\r\n\r\nda")
+          conn.flush_partial_data()
+          conn.text.write_string("ta: " + msg.stringify() + "\r\n\r\n")
+          conn.end_response()
+        }
+      })
+      let result = remote(url, "tools/list", Json::empty_object())
+      assert_eq(text(arr(field(result, "tools"))[0], "name"), "demo")
+    })
+  })
+}

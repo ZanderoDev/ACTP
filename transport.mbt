@@ -68,7 +68,11 @@ async fn remote(url : String, operation : String, params : Json) -> Json {
   headers[@http.CaseInsensitiveString("Accept")] = "application/json, text/event-stream"
   conversation(
     async fn(id, op, data) {
-      let (head, body) = @http.post_json(url, request(id, op, data), headers~)
+      headers[@http.CaseInsensitiveString("Content-Type")] = "application/json"
+      let conn = @http.post_stream(url, headers~)
+      defer conn.close()
+      conn.text.write_string(request(id, op, data).stringify())
+      let head = conn.end_request()
       guard head.code >= 200 && head.code < 300 else { fail("HTTP_ERROR") }
       let key = @http.CaseInsensitiveString("Mcp-Session-Id")
       if head.headers.get(key) is Some(value) {
@@ -77,31 +81,51 @@ async fn remote(url : String, operation : String, params : Json) -> Json {
       if id == 0 {
         return @json.null
       }
-      let raw = body.text()
-      guard raw.length() <= 4194304 else { fail("BUDGET_EXCEEDED") }
-      let result = if head.headers
+      let stream = head.headers
         .get(@http.CaseInsensitiveString("Content-Type"))
         .unwrap_or("")
-        .contains("text/event-stream") {
-        let mut found = @json.null
-        for event in raw.replace_all(old="\r\n", new="\n").split("\n\n") {
-          let parts = []
-          for line in event.split("\n") {
+        .contains("text/event-stream")
+      let mut buf = Buffer()
+      let mut result = @json.null
+      let mut start = 0
+      let mut total = 0
+      let parts = []
+      while conn.read() is Some(chunk) {
+        total += chunk.length()
+        guard total <= 4194304 else { fail("BUDGET_EXCEEDED") }
+        if !stream {
+          buf.write_bytesview(chunk)
+          continue
+        }
+        for i, byte in chunk {
+          if byte == 10 {
+            buf.write_bytesview(chunk[start:i])
+            let line = @utf8.decode(buf.to_bytes())
+              .trim_end(chars="\r")
+              .to_owned()
+            buf = Buffer()
+            start = i + 1
             if line.has_prefix("data:") {
               parts.push(line[5:].trim().to_owned())
             }
-          }
-          if !parts.is_empty() {
-            let msg = parse_json(parts.join("\n"))
-            if field(msg, "id") == @json.to_json(id) {
-              found = msg
-              break
+            if line == "" && !parts.is_empty() {
+              let msg = parse_json(parts.join("\n"))
+              parts.clear()
+              if field(msg, "id") == @json.to_json(id) {
+                result = msg
+                break
+              }
             }
           }
         }
-        found
-      } else {
-        parse_json(raw)
+        if !(result is Null) {
+          break
+        }
+        buf.write_bytesview(chunk[start:])
+        start = 0
+      }
+      if !stream {
+        result = parse_json(@utf8.decode(buf.to_bytes()))
       }
       let value = rpc_value(result, id)
       if id == 1 {

@@ -17,6 +17,7 @@ fn verify_pred(p : Expr) -> Unit raise {
 
 ///|
 fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
+  let mut sites = 0
   let names : Map[String, Bool] = Map([])
   fn visit(x : Expr, d : Int32) -> Unit raise {
     guard d < 64 else { fail("BUDGET_EXCEEDED") }
@@ -59,7 +60,10 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
           ("template", [_]) => ()
           ("q_extract", [_]) if kw.length() == 1 && kw.contains("schema") =>
             ignore(obj(literal(kw["schema"])))
-          (_, []) if b.tools.contains(op) => ()
+          (_, []) if b.tools.contains(op) => {
+            sites += 1
+            guard sites <= b.max_sites else { fail("BUDGET_EXCEEDED") }
+          }
           _ => fail("UNKNOWN_TOOL")
         }
         visit(Seq(a), d + 1)
@@ -68,8 +72,42 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
       _ => fail("COMPILE_ERROR")
     }
   }
+  let types = Map([])
   for (k, x) in steps {
     visit(x, 0)
+    if b.strict_types {
+      types[k] = infer(x, types)
+    }
     names[k] = true
+  }
+}
+
+///|
+fn infer(e : Expr, types : Map[String, String]) -> String raise {
+  match e {
+    Var(k) => types.get(k).unwrap_or("?")
+    Lit(String(_)) | Call("template", _, _) => "string"
+    Lit(_) => "scalar"
+    Dict(_) | Call("q_extract", _, _) => "object"
+    Seq(_) => "array"
+    Bin("|", left, Call(op, _, _)) => {
+      let kind = infer(left, types)
+      let allowed = match op {
+        "count" => ["array", "object", "string"]
+        "select" => ["array", "object"]
+        "filter" | "slice" => ["array", "string"]
+        "lines" => ["array", "string", "object", "scalar"]
+        _ => ["array"]
+      }
+      guard kind == "?" || allowed.contains(kind) else { fail("TYPE_ERROR") }
+      match op {
+        "count" => "scalar"
+        "group_count" => "object"
+        "lines" => "string"
+        "sort" | "join" => "array"
+        _ => kind
+      }
+    }
+    _ => "?"
   }
 }

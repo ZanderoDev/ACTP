@@ -62,3 +62,16 @@ async test "taint and access" {
   )
   assert_true(field(b.run("return secret.read()"), "ok") is False)
 }
+
+///|
+async test "differential plans with and without planner" {
+  let vectors = arr(parse_json(@fs.read_text("conformance/differential.json")))
+  for fuse in [false, true] {
+    let b = Broker::new(fuse~, strict_types=fuse)
+    for vector in vectors {
+      let a = arr(vector)
+      let result = b.run(str(a[0]))
+      assert_true(field(result, "val") == a[1])
+    }
+  }
+}
