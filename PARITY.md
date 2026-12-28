@@ -6,18 +6,18 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 
 | Reference method | Candidate | Status / evidence |
 |---|---|---|
-| test_beta_completion.py:38 Interop.test_default_install_targets | installers.mbt | Open |
-| test_beta_completion.py:50 Interop.test_preserve_custom_config | installers.mbt | Partial · merge clients twice (in-memory) |
-| test_beta_completion.py:65 Interop.test_hermes_merge | installers.mbt | Partial · merge clients twice (in-memory) |
+| test_beta_completion.py:38 Interop.test_default_install_targets | installers.mbt | Verified · conformance/stdio_boundary.py |
+| test_beta_completion.py:50 Interop.test_preserve_custom_config | installers.mbt | Verified · conformance/stdio_boundary.py |
+| test_beta_completion.py:65 Interop.test_hermes_merge | installers.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_completion.py:81 Interop.test_alias_preserves_original_name | registry.mbt | Open |
 | test_beta_completion.py:94 Interop.test_no_change_keeps_session | broker.mbt | Open |
-| test_beta_completion.py:104 Interop.test_partial_sync | registry.mbt | Open |
-| test_beta_completion.py:119 Interop.test_join | pipes.mbt | Open |
-| test_beta_completion.py:125 Interop.test_sort | pipes.mbt | Open |
-| test_beta_completion.py:131 Interop.test_catalog | broker.mbt | Open |
-| test_beta_completion.py:141 Interop.test_anchors | ranking.mbt | Open |
-| test_beta_completion.py:148 Interop.test_ipv6 | broker.mbt | Open |
-| test_beta_completion.py:160 Interop.test_stdio_pipe | transport.mbt | Open |
+| test_beta_completion.py:104 Interop.test_partial_sync | registry.mbt | Verified · conformance/stdio_boundary.py |
+| test_beta_completion.py:119 Interop.test_join | pipes.mbt | Verified · catalog sampling, joins and sort flags |
+| test_beta_completion.py:125 Interop.test_sort | pipes.mbt | Verified · catalog sampling, joins and sort flags |
+| test_beta_completion.py:131 Interop.test_catalog | broker.mbt | Verified · catalog sampling, joins and sort flags |
+| test_beta_completion.py:141 Interop.test_anchors | regex.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
+| test_beta_completion.py:148 Interop.test_ipv6 | gateway.mbt | Verified · conformance/http_boundary.py |
+| test_beta_completion.py:160 Interop.test_stdio_pipe | transport.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_completion.py:173 Interop.test_stdio_timeout | transport.mbt | Open |
 | test_beta_completion.py:181 Interop.test_http_expired_session | transport.mbt | Open |
 | test_beta_contracts.py:55 GatewayContracts.test_compat_schema_before_dispatch | registration.mbt, schema.mbt | Open |
@@ -38,7 +38,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_contracts.py:222 CoreContracts.test_budget_and_literals | verify.mbt | Open |
 | test_beta_contracts.py:231 CoreContracts.test_rollback_and_argument_identity | broker.mbt | Open |
 | test_beta_contracts.py:246 CoreContracts.test_cas | cas.mbt, persistent.mbt | Open |
-| test_beta_contracts.py:261 CoreContracts.test_regex | regex.mbt | Open |
+| test_beta_contracts.py:261 CoreContracts.test_regex | regex.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
 | test_beta_contracts.py:269 CoreContracts.test_gate | autogate.mbt | Open |
 | test_beta_contracts.py:276 CoreContracts.test_config | broker.mbt | Open |
 | test_beta_contracts.py:285 CoreContracts.test_enum_tokens | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
@@ -57,7 +57,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:166 Invariants.test_lazy_pin | broker.mbt | Open |
 | test_beta_invariants.py:176 Invariants.test_alias | registry.mbt | Verified · registry rollback, source generations and alias separation |
 | test_beta_invariants.py:182 Invariants.test_handler_cleanup | broker.mbt | Open |
-| test_beta_invariants.py:189 Invariants.test_regex | regex.mbt | Open |
+| test_beta_invariants.py:189 Invariants.test_regex | regex.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
 | test_beta_invariants.py:198 Invariants.test_invalid_plan_no_approval | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:205 Invariants.test_enum | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:209 Invariants.test_nested_enum | broker.mbt | Open |
@@ -98,9 +98,9 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:524 Invariants.test_stdio_definition | transport.mbt | Open |
 | test_beta_invariants.py:536 Invariants.test_snapshot | broker.mbt | Open |
 | test_beta_invariants.py:547 Invariants.test_enum_canonical | broker.mbt | Open |
-| test_beta_invariants.py:552 Invariants.test_ascii_numeric | broker.mbt | Open |
+| test_beta_invariants.py:552 Invariants.test_ascii_numeric | extraction.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
 | test_beta_invariants.py:558 Invariants.test_extract_type | extraction.mbt | Open |
-| test_beta_invariants.py:565 Invariants.test_nested_cli | cli.mbt | Open |
+| test_beta_invariants.py:565 Invariants.test_nested_cli | cli.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_invariants.py:573 Invariants.test_error_message | broker.mbt | Open |
 | test_beta_invariants.py:580 Invariants.test_bad_session | broker.mbt | Open |
 | test_beta_invariants.py:589 Invariants.test_stdio_cleanup | transport.mbt | Open |
@@ -119,11 +119,11 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:707 Invariants.test_schema_hints | autogate.mbt | Verified · AutoGate follows schema metadata and structural keywords |
 | test_beta_invariants.py:712 Invariants.test_text_null | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:717 Invariants.test_unsupported_constraints | registration.mbt, schema.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
-| test_beta_invariants.py:722 Invariants.test_signed_fallback | broker.mbt | Open |
-| test_beta_invariants.py:725 Invariants.test_empty_line | broker.mbt | Open |
+| test_beta_invariants.py:722 Invariants.test_signed_fallback | extraction.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
+| test_beta_invariants.py:725 Invariants.test_empty_line | broker.mbt | Verified · catalog sampling, joins and sort flags |
 | test_beta_invariants.py:728 Invariants.test_notification_transport | gateway.mbt | Open |
-| test_beta_invariants.py:732 Invariants.test_stdio_recover | transport.mbt | Open |
-| test_beta_invariants.py:742 Invariants.test_help_without_state | cli.mbt | Open |
+| test_beta_invariants.py:732 Invariants.test_stdio_recover | transport.mbt | Verified · conformance/stdio_boundary.py |
+| test_beta_invariants.py:742 Invariants.test_help_without_state | cli.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_invariants.py:749 Invariants.test_revision | registry.mbt | Open |
 | test_beta_invariants.py:752 Invariants.test_empty_port | broker.mbt | Open |
 | test_beta_invariants.py:756 Invariants.test_sse_frames | transport.mbt | Open |
@@ -144,7 +144,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_reliability.py:187 Reliability.test_sse_unicode | transport.mbt | Open |
 | test_beta_reliability.py:196 Reliability.test_vault_error_chain | broker.mbt | Open |
 | test_beta_reliability.py:212 Reliability.test_expired_session | broker.mbt | Open |
-| test_beta_reliability.py:224 Reliability.test_regex | regex.mbt | Open |
+| test_beta_reliability.py:224 Reliability.test_regex | regex.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
 | test_cli_i18n.py:34 TestCLIBilingual.test_message_catalog_parity_and_hygiene | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
 | test_cli_i18n.py:43 TestCLIBilingual.test_default_en_does_not_create_state_dir | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
 | test_cli_i18n.py:55 TestCLIBilingual.test_set_and_persist_id_and_en | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
@@ -193,13 +193,13 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_execution.py:148 ExecutionTests.test_session_quota_isolation | gateway.mbt | Open |
 | test_gateway_execution.py:161 ExecutionTests.test_approval_retry_and_protocol | auth.mbt, recovery.mbt | Open |
 | test_gateway_execution.py:181 ExecutionTests.test_parallel_token_updates | auth.mbt | Open |
-| test_gateway_integration.py:36 GatewayIntegration.test_json_install_preserves_other_servers_and_inputs | installers.mbt | Open |
+| test_gateway_integration.py:36 GatewayIntegration.test_json_install_preserves_other_servers_and_inputs | installers.mbt | Verified · conformance/stdio_boundary.py |
 | test_gateway_integration.py:46 GatewayIntegration.test_failed_install | installers.mbt | Open |
 | test_gateway_integration.py:59 GatewayIntegration.test_adapter_pages_and_cycle | gateway.mbt | Open |
-| test_gateway_integration.py:66 GatewayIntegration.test_stdio_notification_and_cursor | gateway.mbt | Open |
+| test_gateway_integration.py:66 GatewayIntegration.test_stdio_notification_and_cursor | gateway.mbt | Verified · conformance/stdio_boundary.py |
 | test_gateway_integration.py:85 GatewayIntegration.test_legacy_call_error_both_modes | gateway.mbt | Open |
 | test_gateway_integration.py:115 GatewayIntegration.test_sync_and_catalog | registry.mbt | Open |
-| test_gateway_integration.py:129 GatewayIntegration.test_cli_sync_errors | registry.mbt | Open |
+| test_gateway_integration.py:129 GatewayIntegration.test_cli_sync_errors | registry.mbt | Verified · conformance/stdio_boundary.py |
 | test_gateway_vnext.py:197 TestACTPGatewayVNext.test_01_keyring_hkdf_and_permissions | gateway.mbt | Open |
 | test_gateway_vnext.py:224 TestACTPGatewayVNext.test_02_http_security_dual_era_and_auth | transport.mbt | Open |
 | test_gateway_vnext.py:355 TestACTPGatewayVNext.test_03_universal_binding_http_stdio_delta_and_dual_endpoints | registry.mbt | Open |

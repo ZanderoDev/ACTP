@@ -174,15 +174,29 @@ async fn Gateway::stdio(g : Gateway, caller : String, mode : String) -> Unit {
   } else {
     None
   }
-  while @stdio.stdin.text.read_line() is Some(line) {
+  while @stdio.stdin.read_until(b"\n") is Some(bytes) {
+    let line = @utf8.decode(bytes) catch {
+      _ => {
+        @stdio.stdout.text.write_string(
+          rpc_error(@json.null, -32700, "Parse error").stringify() + "\n",
+        )
+        continue
+      }
+    }
+    if line.trim().is_empty() {
+      continue
+    }
     let result = if line.length() > 1048576 {
       rpc_error(@json.null, -32600, "Request too large")
     } else if demo_broker is Some(b) {
       try {
         let req = parse_json(line)
+        check_request_depth(req, 0)
         b.run(str(field(req, "plan")), approval=text(req, "approval_id"))
       } catch {
-        _ => { "ok": false, "code": "INVALID_PARAMS" }
+        Fault("INVALID_JSON") => { "ok": false, "code": "INVALID_JSON" }
+        Fault(_) => { "ok": false, "code": "INVALID_PARAMS" }
+        _ => { "ok": false, "code": "INVALID_JSON" }
       }
     } else {
       g.rpc(line, caller, mode)
@@ -240,7 +254,13 @@ async fn Gateway::serve(g : Gateway, host : String, port : String) -> Unit {
       let length = req.headers
         .get(@http.CaseInsensitiveString("Content-Length"))
         .unwrap_or("0")
-      if req.headers.contains(@http.CaseInsensitiveString("Transfer-Encoding")) ||
+      if (
+          (
+            req.meth != Post ||
+            req.headers.contains(@http.CaseInsensitiveString("Content-Length"))
+          ) &&
+          req.headers.contains(@http.CaseInsensitiveString("Transfer-Encoding"))
+        ) ||
         ((req.meth == Get || req.meth == Delete) && length != "0") {
         return respond(conn, 400, @json.null)
       }
@@ -329,4 +349,22 @@ fn loopback_origin(value : String) -> Bool {
     return false
   }
   loopback_authority(authority.to_owned())
+}
+
+///|
+fn check_request_depth(v : Json, depth : Int32) -> Unit raise {
+  if depth > 512 {
+    fail("INVALID_JSON")
+  }
+  match v {
+    Array(a) =>
+      for e in a {
+        check_request_depth(e, depth + 1)
+      }
+    Object(o) =>
+      for _, e in o {
+        check_request_depth(e, depth + 1)
+      }
+    _ => ()
+  }
 }

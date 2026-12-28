@@ -769,3 +769,87 @@ test "safe generated skill text and loopback authority parsing" {
     loopback_authority("[::1]:1400") && loopback_origin("http://[::1]:1400"),
   )
 }
+
+///|
+test "portable regex syntax, Unicode decimals and anchors" {
+  for
+    (p, s) in [
+      ("^{", "{"),
+      ("^{foo}", "{foo}"),
+      ("(^a)+", "a"),
+      ("(\\b\\w+\\b\\s*)+", "abc"),
+      ("a{}", "a{}"),
+      ("a{٢}", "a{٢}"),
+      ("\\d", "٢"),
+      ("\\x41", "A"),
+      ("\\u00e9", "é"),
+      ("[\\x41-\\u005a]", "X"),
+      ("\\Aabc\\Z", "abc"),
+      ("\\^\\$", "^$"),
+    ] {
+    assert_true(regex(p, s) catch { _ => raise Failure("rejected " + p) })
+  }
+  for s in ["AabcZ", "abc\n", "xabc", "abcx"] {
+    assert_false(regex("\\Aabc\\Z", s))
+  }
+  assert_false(regex("a{٢}", "aa"))
+  assert_false(regex("\\d", "²"))
+  assert_eq(bounded_number("٥ 12"), 12)
+  assert_true(bounded_number("x: -5") != 5)
+  for p in ["\\\\1", "[(?=]", "\\(?=", "(abc){0,58}"] {
+    ignore(regex(p, "") catch { _ => raise Failure("rejected " + p) })
+  }
+  for
+    p in [
+      "^*", "a{,}", "a*{2}", "{2}", "a{2}{3}", "[a-\\d]", "[\\d--a]", "[\\0]", "\\0",
+      "\\x4", "[\\u00zz]", "$*", "\\b+", "\\e",
+    ] {
+    if (Some(regex(p, "")) catch { _ => None }) is Some(_) {
+      raise Failure("accepted " + p)
+    }
+  }
+}
+
+///|
+async test "catalog sampling, joins and sort flags" {
+  let b = Broker::new()
+  defer b.close()
+  for i in 0..<8 {
+    b.register(
+      "demo.t\{i}",
+      async fn(_) {
+        @async.pause()
+        1
+      },
+      integrity=0,
+    )
+  }
+  for k in [1, 6, 10] {
+    let entry = field(field(b.find("*", k~), "ns"), "demo")
+    assert_eq(integer(field(entry, "c")), 8)
+    assert_eq(arr(field(entry, "s")).length(), k.min(8))
+  }
+  for key in ["id", "typo"] {
+    let reply = b.run(
+      "return [{'x':1},{'id':2}] | join([{'y':1},{'id':2}],on='\{key}')",
+    )
+    assert_eq(
+      field(reply, "val"),
+      if key == "id" {
+        ([{ "id": 2 }] : Json)
+      } else {
+        Json::array([])
+      },
+    )
+  }
+  let plan = "return [{'x':1},{'x':2}] | sort('x',desc="
+  assert_eq(text(b.run(plan + "'false')"), "code"), "PIPE_ERROR")
+  assert_eq(
+    integer(field(arr(field(b.run(plan + "False)"), "val"))[0], "x")),
+    1,
+  )
+  assert_eq(
+    integer(field(b.run("return '\\n' | filter(line == '') | count()"), "val")),
+    1,
+  )
+}

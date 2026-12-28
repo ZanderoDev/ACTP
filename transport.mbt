@@ -62,9 +62,10 @@ async fn conversation(
       "capabilities": Json::empty_object(),
       "clientInfo": { "name": "actp", "version": "0.1.0" },
     })
-    guard ["2025-11-25", "2025-06-18", "2025-03-26", "2026-07-28"].contains(
-      text(init, "protocolVersion"),
-    ) else {
+    guard (!stateless && field(init, "protocolVersion") is Null) ||
+      ["2025-11-25", "2025-06-18", "2025-03-26", "2026-07-28"].contains(
+        text(init, "protocolVersion"),
+      ) else {
       fail("INITIALIZE_FAILED")
     }
     ignore(send(0, "notifications/initialized", Json::empty_object()))
@@ -204,8 +205,11 @@ async fn local_rpc(
   let mut result = @json.null
   @async.with_task_group(async fn(group) {
     let (input, tx) = @process.write_to_process()
+    let mut handed = false
+    errdefer (if !handed { input.close() })
     defer tx.close()
     let (rx, output) = @process.read_from_process()
+    errdefer (if !handed { output.close() })
     defer rx.close()
     let child = @process.spawn(
       group,
@@ -217,6 +221,9 @@ async fn local_rpc(
       accepted_exit_code=fn(_) { true },
     )
     defer child.cancel()
+    handed = true
+    input.close()
+    output.close()
     result = conversation(
       async fn(id, op, data) {
         tx.text.write_string(request(id, op, data).stringify() + "\n")
@@ -228,6 +235,21 @@ async fn local_rpc(
             fail("UPSTREAM_CLOSED")
           }
           let reply = parse_json(line)
+          if field(reply, "method") is String(peer_method) {
+            if !(field(reply, "id") is Null) {
+              let peer : Json = { "jsonrpc": "2.0", "id": field(reply, "id") }
+              if peer_method == "ping" {
+                obj(peer)["result"] = Json::empty_object()
+              } else {
+                obj(peer)["error"] = {
+                  "code": -32601,
+                  "message": "Method not found",
+                }
+              }
+              tx.text.write_string(peer.stringify() + "\n")
+            }
+            continue
+          }
           if field(reply, "id") == @json.to_json(id) {
             return rpc_value(reply, id)
           }

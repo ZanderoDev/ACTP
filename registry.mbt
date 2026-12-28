@@ -128,6 +128,9 @@ async fn bind(home : String, ns : String, target : Json) -> Json {
     guard !obj(t).contains("$legacy_risk") && !obj(t).contains("$legacy_ifc") else {
       fail("INVALID_TOOL")
     }
+    if field(t, "inputSchema") is Null {
+      obj(t)["inputSchema"] = normal_schema(t)
+    }
     let k = tool_alias(str(field(t, "name")))
     guard !seen.contains(k) && field(t, "inputSchema") is Object(_) else {
       fail("INVALID_TOOL")
@@ -136,12 +139,42 @@ async fn bind(home : String, ns : String, target : Json) -> Json {
     seen[k] = true
   }
   update(home, "bindings", m => {
-    record_changes(m, ns, tools)
+    let old = m.get(ns).unwrap_or(@json.null)
+    let next : Json = { "target": target, "tools": Json::array(tools) }
+    let previous = Map([])
+    if field(old, "tools") is Array(items) {
+      for t in items {
+        previous[text(t, "name")] = t
+      }
+    }
+    let mut added = 0
+    let mut updated = 0
+    for t in tools {
+      let name = text(t, "name")
+      if previous.get(name) is Some(prior) {
+        if canonical(prior) != canonical(t) {
+          updated += 1
+        }
+        previous.remove(name)
+      } else {
+        added += 1
+      }
+    }
+    if field(old, "target") != target ||
+      catalog_tools(old) != catalog_tools(next) {
+      record_changes(m, ns, tools)
+    }
     m[ns] = { "target": target, "tools": Json::array(tools) }
     {
       "ok": true,
       "namespace": js(ns),
       "tool_count": @json.to_json(tools.length()),
+      "revision": @json.to_json(revision(m)),
+      "diff": {
+        "added": @json.to_json(added),
+        "updated": @json.to_json(updated),
+        "removed": @json.to_json(previous.length()),
+      },
     }
   })
 }

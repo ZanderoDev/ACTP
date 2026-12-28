@@ -128,20 +128,35 @@ async fn command(opts : Options) -> Json {
         m.remove(name)
         { "ok": true }
       })
+    ["tokens"] | ["approvals"] => js(help(language(home, f).0))
     ["sync"] => {
       let results = []
+      let failures : Array[Json] = []
       for name, entry in obj(read_state(home, "bindings")) {
         if !name.has_prefix("$") && (ns == "" || name == ns) {
-          results.push(bind(home, name, field(entry, "target")))
+          results.push(bind(home, name, field(entry, "target"))) catch {
+            _ =>
+              failures.push({
+                "namespace": js(name),
+                "ok": false,
+                "code": "SYNC_FAILED",
+              })
+          }
         }
       }
-      if ns != "" && results.is_empty() {
+      if ns != "" && results.is_empty() && failures.is_empty() {
         fail("NAMESPACE_NOT_FOUND")
       }
       {
         "revision": @json.to_json(revision(obj(read_state(home, "bindings")))),
         "synced": Json::array(results),
-        "failed": [],
+        "failed": Json::array(failures),
+        "ok": Json::boolean(failures.is_empty()),
+        "code": if failures.is_empty() {
+          @json.null
+        } else {
+          "SYNC_FAILED"
+        },
       }
     }
     ["list"] =>

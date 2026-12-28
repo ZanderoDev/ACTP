@@ -34,3 +34,19 @@ with tempfile.TemporaryDirectory() as home:
     finally:
         server.terminate()
         server.wait(timeout=5)
+
+with tempfile.TemporaryDirectory() as home:
+    server = subprocess.Popen([sys.argv[1], "--home", home, "serve", "--host", "::1", "--port", "0"],
+                              stderr=subprocess.PIPE, text=True)
+    try:
+        address = server.stderr.readline().strip().split("http://")[-1]
+        assert address.startswith("[::1]:"), address
+        client = http.client.HTTPConnection(address, timeout=3)
+        client.request("GET", "/health")
+        response = client.getresponse()
+        assert response.status == 200
+        response.read()
+        client.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)

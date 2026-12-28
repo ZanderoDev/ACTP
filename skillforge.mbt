@@ -158,6 +158,9 @@ async fn generate_skills(
 ) -> Json {
   check_output(dir)
   let inventory = b.inventory(ns)
+  if ns != "" && arr(field(inventory, "sources")).is_empty() {
+    fail("NAMESPACE_NOT_FOUND")
+  }
   let rev = integer(field(inventory, "revision"))
   let results : Array[Json] = []
   for source in arr(field(inventory, "sources")) {

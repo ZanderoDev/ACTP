@@ -1,6 +1,6 @@
 ///|
 fn word(c : Char) -> Bool {
-  c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_'
+  c != '-' && qword(c)
 }
 
 ///|
@@ -80,7 +80,7 @@ fn RegexParser::scalar(p : RegexParser) -> Char raise {
 ///|
 fn shorthand(kind : Char, c : Char) -> Bool {
   let yes = match kind.to_ascii_lowercase() {
-    'd' => c.is_ascii_digit()
+    'd' => category(c) == 9
     'w' => word(c)
     _ => c.is_whitespace()
   }
@@ -109,6 +109,9 @@ fn RegexParser::atom(p : RegexParser, depth : Int32) -> Pattern raise {
           p.chars.get(p.pos + 1) is Some(kind) &&
           "dswDSW".contains_char(kind) {
           p.pos += 2
+          if p.peek() == Some('-') && p.chars.get(p.pos + 1) != Some(']') {
+            fail("INVALID_REGEX")
+          }
           classes.push(kind)
           continue
         }
@@ -164,6 +167,7 @@ fn RegexParser::alternatives(p : RegexParser, depth : Int32) -> Pattern raise {
   while true {
     let seq = []
     while p.peek() is Some(c) && c != ')' && c != '|' {
+      guard !p.quantifier() else { fail("INVALID_REGEX") }
       let atom = p.atom(depth)
       let (lo, hi) = if p.accept('*') {
         (0, -1)
@@ -171,7 +175,7 @@ fn RegexParser::alternatives(p : RegexParser, depth : Int32) -> Pattern raise {
         (1, -1)
       } else if p.accept('?') {
         (0, 1)
-      } else if p.accept('{') {
+      } else if p.quantifier() && p.accept('{') {
         let start = p.pos
         let min = p.count()
         let max = if p.accept(',') {
@@ -183,7 +187,10 @@ fn RegexParser::alternatives(p : RegexParser, depth : Int32) -> Pattern raise {
         } else {
           min
         }
-        guard p.pos > start && p.accept('}') && (max < 0 || max >= min) else {
+        guard p.pos > start &&
+          !(p.pos == start + 1 && p.chars[start] == ',') &&
+          p.accept('}') &&
+          (max < 0 || max >= min) else {
           fail("INVALID_REGEX")
         }
         (min, max)
@@ -333,4 +340,22 @@ fn regex(pattern : String, text : String) -> Bool raise {
     front = next
   }
   false
+}
+
+///|
+fn RegexParser::quantifier(p : RegexParser) -> Bool {
+  if p.peek() != Some('{') {
+    return false
+  }
+  let mut j = p.pos + 1
+  while p.chars.get(j) is Some(c) && c.is_ascii_digit() {
+    j += 1
+  }
+  if p.chars.get(j) == Some(',') {
+    j += 1
+    while p.chars.get(j) is Some(c) && c.is_ascii_digit() {
+      j += 1
+    }
+  }
+  j > p.pos + 1 && p.chars.get(j) == Some('}')
 }
