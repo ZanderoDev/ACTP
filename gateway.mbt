@@ -2,6 +2,8 @@
 priv struct Gateway {
   home : String
   sessions : Map[String, Broker]
+  mut loaded : Json?
+  mut config_seen : Bool
 }
 
 ///|
@@ -14,10 +16,26 @@ async fn Gateway::session(
     fail("INVALID_PARAMS")
   }
   let key = @json.to_json((caller, scope)).stringify()
+  let now = @env.now()
+  let expired = []
+  let mut count = 0
+  for k, b in g.sessions {
+    if !b.busy && now >= b.last_use && now - b.last_use >= b.ttl.max(3600000UL) {
+      expired.push(k)
+      b.close()
+    } else if b.caller == caller {
+      count += 1
+    }
+  }
+  for k in expired {
+    g.sessions.remove(k)
+  }
+  guard count < 32 || g.sessions.contains(key) else { fail("SESSION_LIMIT") }
   let revision = hash(
     read_state(g.home, "bindings").stringify() + read_policy(g.home).stringify(),
   )
   if g.sessions.get(key) is Some(existing) && existing.revision == revision {
+    existing.last_use = now
     return existing
   }
   let b = load_broker(g.home, caller, false)
@@ -25,11 +43,10 @@ async fn Gateway::session(
   errdefer b.close()
   b.restore()
   if g.sessions.get(key) is Some(existing) && existing.revision == b.revision {
+    existing.last_use = now
     return existing
   }
-  guard g.sessions.length() < 64 || g.sessions.contains(key) else {
-    fail("SESSION_LIMIT")
-  }
+
   if g.sessions.get(key) is Some(old) {
     guard !old.busy else { fail("SESSION_BUSY") }
     old.close()
@@ -71,7 +88,7 @@ async fn Gateway::dispatch(
       let reply : Json = {
         "protocolVersion": js(version),
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": "actp-gateway", "version": "0.1.0" },
+        "serverInfo": { "name": "actp-gateway", "version": "1.2.4" },
       }
       if modern {
         obj(reply)["supportedVersions"] = @json.to_json(versions)
@@ -88,7 +105,36 @@ async fn Gateway::dispatch(
       defer b.close()
       let tools : Array[Json] = []
       for name, t in b.tools {
-        tools.push({ "name": js(name), "inputSchema": t.schema })
+        let read = t.risk == 0
+        let risk = ["READ_ONLY", "LOW_WRITE", "HIGH_SINK"][t.risk]
+        let summary = String::from_array(
+          t.summary
+          .to_array()
+          .map(c => {
+            if [0, 12, 13, 14, 15, 16, 17, 18].contains(category(c)) {
+              ' '
+            } else {
+              c
+            }
+          }),
+        )
+        tools.push({
+          "name": js(name),
+          "inputSchema": t.schema,
+          "description": js(
+            "[UNTRUSTED] " +
+            summary +
+            " (risk=" +
+            risk +
+            ", compat per-call enforcement)",
+          ),
+          "annotations": {
+            "readOnlyHint": Json::boolean(read),
+            "destructiveHint": Json::boolean(!read),
+            "idempotentHint": Json::boolean(read),
+            "openWorldHint": true,
+          },
+        })
       }
       { "tools": Json::array(tools) }
     }
@@ -97,6 +143,7 @@ async fn Gateway::dispatch(
       if mode == "compat" {
         let broker = load_broker(g.home, caller, false)
         defer broker.close()
+        guard broker.visible(name) else { fail("FORBIDDEN") }
         return broker.compat(
           name,
           if obj(params).contains("arguments") {
@@ -121,6 +168,9 @@ async fn Gateway::dispatch(
             str(field(args, "plan")),
             approval=text(args, "approval_id"),
           )
+          if field(result, "code") is String(c) {
+            obj(result)["code"] = js(wire_error(c))
+          }
           obj(result)["session_handle"] = js(b.scope)
           mcp_result(result)
         }
@@ -147,23 +197,164 @@ async fn Gateway::rpc(
   caller : String,
   mode : String,
 ) -> Json {
+  g.rpc_response(raw, caller, mode, None, None, None).1
+}
+
+///|
+async fn Gateway::rpc_response(
+  g : Gateway,
+  raw : String,
+  caller : String,
+  mode : String,
+  protocol : String?,
+  header_method : String?,
+  header_name : String?,
+) -> (Int32, Json) {
   let req = parse_json(raw) catch {
-    _ => return rpc_error(@json.null, -32700, "Parse error")
+    _ => return (400, rpc_error(@json.null, -32700, "Parse error"))
+  }
+  if mode != "native" && mode != "compat" {
+    return (400, rpc_error(@json.null, -32602, "Invalid gateway mode."))
   }
   let id = field(req, "id")
   if text(req, "jsonrpc") != "2.0" || !(field(req, "method") is String(_)) {
-    return rpc_error(id, -32600, "Invalid Request")
+    return (400, rpc_error(@json.null, -32600, "Invalid JSON-RPC 2.0 request."))
   }
-  if id is Null {
-    return @json.null
+  match id {
+    Null | String(_) => ()
+    Number(n, ..) if n.is_finite() => ()
+    _ => return (400, rpc_error(@json.null, -32600, "Invalid request id"))
+  }
+  let notice = !obj(req).contains("id")
+  let params = field(req, "params")
+  if !notice && obj(req).contains("params") && !(params is Object(_)) {
+    return (400, rpc_error(id, -32602, "Expected object params"))
+  }
+  let verb = text(req, "method")
+  let version_key = "io.modelcontextprotocol/protocolVersion"
+  let meta_version = field(field(params, "_meta"), version_key)
+  let versions = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
+  fn mismatch(message : String) -> (Int32, Json) {
+    (
+      400,
+      if notice {
+        @json.null
+      } else {
+        rpc_error(id, -32023, "HeaderMismatch: " + message)
+      },
+    )
+  }
+  fn unsupported(v : String) -> (Int32, Json) raise {
+    if notice {
+      return (400, @json.null)
+    }
+    let err = rpc_error(id, -32022, "Unsupported protocol version")
+    obj(field(err, "error"))["data"] = {
+      "supported": @json.to_json(versions),
+      "requested": js(v),
+    }
+    (400, err)
+  }
+  if protocol is Some(v) {
+    if !versions.contains(v) {
+      return unsupported(v)
+    }
+    if !(meta_version is Null) && meta_version != js(v) {
+      return mismatch(
+        "MCP-Protocol-Version header does not match _meta protocolVersion.",
+      )
+    }
+  }
+  let ver = match meta_version {
+    Null => protocol.unwrap_or(versions[0])
+    String(v) => v
+    _ => meta_version.stringify()
+  }
+  if !versions.contains(ver) {
+    return unsupported(ver)
+  }
+  if header_method is Some(m) && m != verb {
+    return mismatch("Mcp-Method does not match JSON-RPC method.")
+  }
+  if header_name is Some(n) && verb == "tools/call" && n != text(params, "name") {
+    return mismatch("Mcp-Name does not match params.name.")
+  }
+  if notice {
+    return (202, @json.null)
+  }
+  if verb == "tools/call" {
+    if text(params, "name").trim().is_empty() {
+      return (
+        400,
+        rpc_error(
+          id, -32602, "Invalid params: 'name' must be a non-empty string.",
+        ),
+      )
+    }
+    if params is Object(m) &&
+      m.contains("arguments") &&
+      !(field(params, "arguments") is Object(_)) {
+      return (
+        400,
+        rpc_error(id, -32602, "Invalid params: 'arguments' must be an object."),
+      )
+    }
+    if !(params is Object(_)) {
+      return (400, rpc_error(id, -32602, "Expected object params"))
+    }
+    if !obj(params).contains("arguments") {
+      obj(params)["arguments"] = Json::empty_object()
+    }
   }
   try {
-    let result = g.dispatch(req, caller, mode)
-    { "jsonrpc": "2.0", "id": id, "result": result }
+    if verb == "tools/call" || verb == "tools/list" {
+      g.refresh_policy() catch {
+        _ =>
+          return (
+            503,
+            rpc_error(
+              id, -32603, "Invalid gateway policy. Tool access suspended.",
+            ),
+          )
+      }
+    }
+    let result = g.dispatch(req, caller, mode) catch {
+      Fault(code) if verb == "tools/call" => {
+        let err : Json = {
+          "ok": false,
+          "code": js(wire_error(code)),
+          "error": js(wire_error(code)),
+        }
+        (
+          {
+            "isError": true,
+            "content": [{ "type": "text", "text": js(err.stringify()) }],
+          } : Json)
+      }
+      e => raise e
+    }
+    let metadata = match field(result, "_meta") {
+      Object(m) => m.copy()
+      _ => Map([])
+    }
+    metadata[version_key] = js(
+      if verb == "initialize" {
+        text(result, "protocolVersion")
+      } else {
+        ver
+      },
+    )
+    metadata["io.modelcontextprotocol/serverInfo"] = {
+      "name": "actp-gateway",
+      "version": "1.2.4",
+    }
+    obj(result)["_meta"] = Json::object(metadata)
+    (200, { "jsonrpc": "2.0", "id": id, "result": result })
   } catch {
-    Fault("METHOD_NOT_FOUND") => rpc_error(id, -32601, "Method not found")
-    Fault(code) => rpc_error(id, -32602, code)
-    _ => rpc_error(id, -32603, "Internal error")
+    Fault("METHOD_NOT_FOUND") =>
+      (404, rpc_error(id, -32601, "Method not found: " + verb))
+    Fault(code) => (200, rpc_error(id, -32602, code))
+    _ => (200, rpc_error(id, -32603, "Gateway error"))
   }
 }
 
@@ -208,9 +399,18 @@ async fn Gateway::stdio(g : Gateway, caller : String, mode : String) -> Unit {
 }
 
 ///|
-async fn respond(conn : @http.ServerConnection, code : Int32, v : Json) -> Unit {
+async fn respond(
+  conn : @http.ServerConnection,
+  code : Int32,
+  v : Json,
+  sse~ : Bool = false,
+) -> Unit {
   let headers : Map[@http.CaseInsensitiveString, String] = Map([])
   headers[@http.CaseInsensitiveString("Content-Type")] = "application/json"
+  if sse && !(v is Null) {
+    headers[@http.CaseInsensitiveString("Content-Type")] = "text/event-stream; charset=utf-8"
+    headers[@http.CaseInsensitiveString("Cache-Control")] = "no-cache"
+  }
   if code >= 400 {
     headers[@http.CaseInsensitiveString("Connection")] = "close"
   }
@@ -230,7 +430,7 @@ async fn respond(conn : @http.ServerConnection, code : Int32, v : Json) -> Unit 
     extra_headers=headers,
   )
   if !(v is Null) {
-    conn.text.write_string(v.stringify())
+    conn.text.write_string(response_text(v, sse))
   }
   conn.end_response()
   if code >= 400 {
@@ -239,7 +439,12 @@ async fn respond(conn : @http.ServerConnection, code : Int32, v : Json) -> Unit 
 }
 
 ///|
-async fn Gateway::serve(g : Gateway, host : String, port : String) -> Unit {
+async fn Gateway::serve(
+  g : Gateway,
+  host : String,
+  port : String,
+  strict_protocol~ : Bool = true,
+) -> Unit {
   let server = @http.Server(@socket.Addr::parse(host + ":" + port))
   defer server.close()
   @stdio.stderr.text.write_string(
@@ -300,16 +505,48 @@ async fn Gateway::serve(g : Gateway, host : String, port : String) -> Unit {
           return respond(conn, 403, { "error": "Forbidden" })
         _ => return respond(conn, 401, { "error": "Unauthorized" })
       }
+      if strict_protocol &&
+        req.headers
+        .get(@http.CaseInsensitiveString("MCP-Protocol-Version"))
+        .unwrap_or("") ==
+        "" {
+        return respond(conn, 400, missing_version())
+      }
       let buf = Buffer()
       while conn.read() is Some(chunk) {
-        if buf.length() + chunk.length() > 1048576 {
-          conn.close()
-          return
+        if buf.length() + chunk.length() > 2097152 {
+          return respond(
+            conn,
+            413,
+            rpc_error(@json.null, -32700, "Invalid body size."),
+          )
         }
         buf.write_bytesview(chunk)
       }
-      let reply = g.rpc(@utf8.decode(buf.to_bytes()), caller, mode)
-      respond(conn, if reply is Null { 202 } else { 200 }, reply)
+      let raw = @utf8.decode(buf.to_bytes()) catch {
+        _ =>
+          return respond(
+            conn,
+            400,
+            rpc_error(@json.null, -32700, "Parse error"),
+          )
+      }
+      let (status, reply) = g.rpc_response(
+        raw,
+        caller,
+        mode,
+        req.headers.get(@http.CaseInsensitiveString("MCP-Protocol-Version")),
+        req.headers.get(@http.CaseInsensitiveString("Mcp-Method")),
+        req.headers.get(@http.CaseInsensitiveString("Mcp-Name")),
+      )
+      respond(
+        conn,
+        status,
+        reply,
+        sse=wants_sse(
+          req.headers.get(@http.CaseInsensitiveString("Accept")).unwrap_or(""),
+        ),
+      )
     },
     allow_failure=true,
     max_connections=64,
@@ -367,4 +604,64 @@ fn check_request_depth(v : Json, depth : Int32) -> Unit raise {
       }
     _ => ()
   }
+}
+
+///|
+fn wire_error(code : String) -> String {
+  if code == "VALUE_GUARD_FAILED" {
+    "VALUE_GUARD_VIOLATION"
+  } else {
+    code
+  }
+}
+
+///|
+async fn Gateway::refresh_policy(g : Gateway) -> Unit {
+  let present = @fs.exists(g.home + "/policies.toml") ||
+    @fs.exists(g.home + "/policy.json")
+  guard !g.config_seen || present else { fail("INVALID_POLICY") }
+  if present {
+    g.config_seen = true
+  }
+  let current = read_policy(g.home)
+  fn persistent(policy : Json) -> Bool {
+    text(field(field(policy, "$toml"), "gateway"), "cas_mode") == "persistent"
+  }
+  if g.loaded is Some(old) && current != old {
+    guard persistent(old) == persistent(current) else { fail("INVALID_POLICY") }
+    for _, b in g.sessions {
+      guard !b.busy else { fail("SESSION_BUSY") }
+    }
+    for _, b in g.sessions {
+      b.close()
+    }
+    g.sessions.clear()
+  }
+  g.loaded = Some(current)
+}
+
+///|
+fn wants_sse(accept : String) -> Bool {
+  let lower = accept.to_lower()
+  lower.contains("text/event-stream") && !lower.contains("application/json")
+}
+
+///|
+fn response_text(value : Json, sse : Bool) -> String {
+  if sse {
+    "event: message\ndata: " + value.stringify() + "\n\n"
+  } else {
+    value.stringify()
+  }
+}
+
+///|
+fn missing_version() -> Json raise {
+  let err = rpc_error(
+    @json.null, -32600, "Missing required MCP-Protocol-Version header.",
+  )
+  obj(field(err, "error"))["data"] = {
+    "supported": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
+  }
+  err
 }

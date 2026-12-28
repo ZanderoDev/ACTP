@@ -14,6 +14,8 @@ pub fn estimate_bpe_approx(@json.Json) -> Int32
 
 pub fn estimate_tokens(@json.Json) -> Int32
 
+pub fn redact_sensitive(@json.Json) -> @json.Json
+
 pub async fn tiered_q_extract(@json.Json, @json.Json, callback? : async (String, @json.Json) -> (@json.Json, Int32)) -> (@json.Json, @json.Json)
 
 // Errors

@@ -105,4 +105,6 @@ To rebuild the browser bundle from the MoonBit sources in `site/`, run `(cd site
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
+Use `serve --port 1400 --require-protocol-version` to require the MCP-Protocol-Version header on TCP. The default allows clients without that header. Send `Accept: text/event-stream` for an SSE response. Restart the gateway when changing the CAS mode.
+
 On Linux, use `actp-moonbit serve --uds "$HOME/.actp-moonbit/gateway.sock"` with an existing private directory (0700). The socket path must be unused. HTTP bearer authentication still applies.

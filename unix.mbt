@@ -36,8 +36,17 @@ fn c_path(path : String) -> Bytes raise {
 }
 
 ///|
-async fn unix_reply(s : @raw_fd.RawFdStream, code : Int32, data : Json) -> Unit {
-  let body = if data is Null { b"" } else { @utf8.encode(data.stringify()) }
+async fn unix_reply(
+  s : @raw_fd.RawFdStream,
+  code : Int32,
+  data : Json,
+  sse~ : Bool = false,
+) -> Unit {
+  let body = if data is Null {
+    b""
+  } else {
+    @utf8.encode(response_text(data, sse))
+  }
   let reason = if code == 200 { "OK" } else { "Response" }
   let extra = match code {
     401 => "WWW-Authenticate: Bearer realm=\"actp-gateway\"\r\n"
@@ -48,7 +57,12 @@ async fn unix_reply(s : @raw_fd.RawFdStream, code : Int32, data : Json) -> Unit 
     @utf8.encode(
       "HTTP/1.1 \{code} \{reason}\r\nConnection: close\r\n" +
       extra +
-      "Content-Type: application/json\r\nContent-Length: \{body.length()}\r\n\r\n",
+      (if sse {
+        "Content-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\n"
+      } else {
+        "Content-Type: application/json\r\n"
+      }) +
+      "Content-Length: \{body.length()}\r\n\r\n",
     ),
   )
   if body.length() > 0 {
@@ -122,9 +136,24 @@ async fn Gateway::unix_request(g : Gateway, s : @raw_fd.RawFdStream) -> Unit {
   let n = @string.parse_int(cl) catch {
     _ => return unix_reply(s, 400, @json.null)
   }
-  guard n > 0 && n <= 1048576 else { return unix_reply(s, 413, @json.null) }
-  let reply = g.rpc(@utf8.decode(s.read_exactly(n)), caller, mode)
-  unix_reply(s, if reply is Null { 202 } else { 200 }, reply)
+  guard n > 0 && n <= 2097152 else { return unix_reply(s, 413, @json.null) }
+  let raw = @utf8.decode(s.read_exactly(n)) catch {
+    _ => return unix_reply(s, 400, rpc_error(@json.null, -32700, "Parse error"))
+  }
+  let (status, reply) = g.rpc_response(
+    raw,
+    caller,
+    mode,
+    headers.get("mcp-protocol-version"),
+    headers.get("mcp-method"),
+    headers.get("mcp-name"),
+  )
+  unix_reply(
+    s,
+    status,
+    reply,
+    sse=wants_sse(headers.get("accept").unwrap_or("")),
+  )
 }
 
 ///|

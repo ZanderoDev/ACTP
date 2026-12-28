@@ -294,31 +294,52 @@ fn definitions() -> Json {
   [
     {
       "name": "actp.find",
-      "description": "Discover tools by name and description",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+      },
+      "description": "Discover tools or incremental registry changes since a revision. Supports query search (detail='compact'|'full'|'catalog') and delta sync via since_rev.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "query": { "type": "string" },
-          "since_rev": { "type": "integer" },
-          "offset": { "type": "integer" },
-          "limit": { "type": "integer" },
-          "k": { "type": "integer" },
-          "namespace": { "type": "string" },
-          "detail": { "type": "string" },
+          "query": {
+            "type": "string",
+            "description": "Search query or '*' for all tools",
+          },
+          "detail": { "type": "string", "enum": ["compact", "full", "catalog"] },
+          "k": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "since_rev": { "type": ["integer", "null"], "minimum": 0 },
+          "namespace": { "type": ["string", "null"] },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+          "offset": { "type": "integer", "minimum": 0 },
         },
       },
     },
     {
       "name": "actp.run",
-      "description": "Run an ACTP-IR plan",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+      },
+      "description": "Execute an ACTP-IR plan inside the broker with Dual-Lattice IFC, Capability CAS handles, and Approval Queue enforcement.",
       "inputSchema": {
         "type": "object",
-        "required": ["plan"],
         "properties": {
-          "plan": { "type": "string" },
-          "session_handle": { "type": "string" },
-          "approval_id": { "type": "string" },
+          "plan": { "type": "string", "description": "ACTP-IR program string" },
+          "session_handle": {
+            "type": "string",
+            "description": "Optional principal-scoped session handle",
+          },
+          "approval_id": {
+            "type": ["string", "null"],
+            "description": "Optional approved apr_* ID for retry-match",
+          },
         },
+        "required": ["plan"],
       },
     },
   ]

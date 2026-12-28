@@ -23,8 +23,12 @@ fn parse_options(argv : Array[String]) -> Options raise {
         opts.command.append(argv[i:].to_owned())
         break
       }
-      "--stdio" | "--init" | "--yes" | "--apply" | "--no-color" =>
-        opts.flags[key] = "true"
+      "--require-protocol-version"
+      | "--stdio"
+      | "--init"
+      | "--yes"
+      | "--apply"
+      | "--no-color" => opts.flags[key] = "true"
       "--name"
       | "--principal"
       | "--caller"
@@ -74,7 +78,12 @@ async fn command(opts : Options) -> Json {
   let ns = f.get("--name").unwrap_or("")
   let mode = f.get("--mode").unwrap_or("native")
   guard ["native", "compat"].contains(mode) else { fail("INVALID_MODE") }
-  let g : Gateway = { home, sessions: Map([]), }
+  let g : Gateway = {
+    home,
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
   match opts.args {
     [] | ["--help"] | ["-h"] => js(help(language(home, f).0))
     ["--version"] => js("actp 0.1.0 (MoonBit)")
@@ -88,6 +97,7 @@ async fn command(opts : Options) -> Json {
       @json.null
     }
     ["serve"] => {
+      g.refresh_policy()
       if f.contains("--stdio") {
         g.stdio(f.get("--principal").unwrap_or("stdio_local"), mode)
       } else if f.get("--uds") is Some(path) {
@@ -108,7 +118,11 @@ async fn command(opts : Options) -> Json {
         } else {
           integer(field(gateway, "port")).to_string()
         }
-        g.serve(host, f.get("--port").unwrap_or(port))
+        g.serve(
+          host,
+          f.get("--port").unwrap_or(port),
+          strict_protocol=f.contains("--require-protocol-version"),
+        )
       }
       @json.null
     }

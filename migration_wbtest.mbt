@@ -853,3 +853,259 @@ async test "catalog sampling, joins and sort flags" {
     1,
   )
 }
+
+///|
+async test "RPC envelope, notifications and header agreement" {
+  let g : Gateway = {
+    home: ".test-" + random_id(),
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
+  let req = request(1, "ping", Json::empty_object())
+  for invalid in [Json::boolean(true), Json::empty_object(), Json::array([])] {
+    obj(req)["id"] = invalid
+    let reply = g.rpc(req.stringify(), "alice", "native")
+    assert_eq(integer(field(field(reply, "error"), "code")), -32600)
+    assert_true(field(reply, "id") is Null)
+  }
+  obj(req)["id"] = @json.null
+  let reply = g.rpc(req.stringify(), "alice", "native")
+  assert_true(
+    obj(reply).contains("id") &&
+    field(reply, "id") is Null &&
+    field(reply, "result") is Object(_),
+  )
+  obj(req)["params"] = []
+  assert_eq(
+    integer(
+      field(field(g.rpc(req.stringify(), "alice", "native"), "error"), "code"),
+    ),
+    -32602,
+  )
+  obj(req).remove("id")
+  for v in [Json::empty_object(), @json.to_json(1)] {
+    obj(req)["params"] = v
+    assert_eq(
+      g.rpc_response(
+        req.stringify(),
+        "alice",
+        "native",
+        None,
+        Some("other"),
+        None,
+      ),
+      (400, @json.null),
+    )
+    assert_eq(
+      g.rpc_response(req.stringify(), "alice", "native", None, None, None),
+      (202, @json.null),
+    )
+  }
+  let req = request(5, "tools/call", {
+    "name": "actp.run",
+    "arguments": { "plan": "return 42" },
+    "_meta": { "io.modelcontextprotocol/protocolVersion": "2025-03-26" },
+  })
+  for
+    (version, name, code) in [
+      (Some("unknown"), None, -32022),
+      (Some("2025-06-18"), None, -32023),
+      (None, Some("other"), -32023),
+    ] {
+    let (status, reply) = g.rpc_response(
+      req.stringify(),
+      "alice",
+      "native",
+      version,
+      None,
+      name,
+    )
+    assert_eq(status, 400)
+    assert_eq(integer(field(field(reply, "error"), "code")), code)
+  }
+  assert_eq(g.sessions.length(), 0)
+  let result = field(g.rpc(req.stringify(), "alice", "native"), "result")
+  assert_eq(
+    text(field(result, "_meta"), "io.modelcontextprotocol/protocolVersion"),
+    "2025-03-26",
+  )
+  assert_eq(integer(field(field(result, "structuredContent"), "val")), 42)
+  for _, b in g.sessions {
+    b.close()
+  }
+}
+
+///|
+async test "per principal session quota and idle expiration" {
+  let g : Gateway = {
+    home: ".test-" + random_id(),
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
+  let first = g.session("alice", "a")
+  for i in 1..<32 {
+    ignore(g.session("alice", i.to_string()))
+  }
+  assert_true(
+    try {
+      ignore(g.session("alice", "c"))
+      false
+    } catch {
+      Fault("SESSION_LIMIT") => true
+      _ => false
+    },
+  )
+  ignore(g.session("bob", "default"))
+  first.last_use = 0UL
+  ignore(g.session("alice", "c"))
+  assert_true(first.closed)
+  assert_eq(g.sessions.length(), 33)
+  for _, b in g.sessions {
+    b.close()
+  }
+}
+
+///|
+async test "untrusted schema projection preserves property names and validation" {
+  let b = Broker::new()
+  defer b.close()
+  b.snapshot = { "corp": {} }
+  let prop : Json = {
+    "type": "string",
+    "default": "private",
+    "x-note": "private",
+    "enum": ["private"],
+    "const": "private",
+    "minLength": 1,
+  }
+  let schema : Json = {
+    "properties": {
+      "description": prop,
+      "list": { "type": "array", "items": prop },
+    },
+    "required": ["description"],
+  }
+  b.register(
+    "corp.search",
+    async fn(_) {
+      @async.pause()
+      1
+    },
+    schema~,
+  )
+  let view = field(
+    arr(field(b.find("search", detail="full"), "t"))[0],
+    "schema",
+  )
+  assert_false(view.stringify().contains("private"))
+  assert_eq(
+    field(field(view, "properties"), "description"),
+    ({ "type": "string", "minLength": 1 } : Json),
+  )
+  assert_eq(field(view, "required"), (["description"] : Json))
+  assert_eq(
+    field(
+      field(field(b.tools["corp.search"].schema, "properties"), "description"),
+      "enum",
+    ),
+    (["private"] : Json),
+  )
+  assert_eq(
+    public_schema({
+      "properties": {
+        "description": { "type": "string", "description": "hidden" },
+      },
+    }),
+    ({ "properties": { "description": { "type": "string" } } } : Json),
+  )
+}
+
+///|
+test "policy scope names, unknown fields, typed settings and guard operands" {
+  for name in ["my-server", "import", "True", "lambda", "class"] {
+    assert_false(valid_namespace(name))
+    assert_true(
+      try {
+        ignore(parse_policy("[tools.\"\{name}.ping\"]\nallowed_principals=[]"))
+        false
+      } catch {
+        _ => true
+      },
+    )
+  }
+  assert_true(valid_namespace("my_server"))
+  for
+    raw in [
+      "[tools.'demo.commit']\nallowed_principal=[]", "[tool.'demo.commit']", "[tools.demo.commit]\nallowed_principals=[]",
+      "[defaults]\nuse_autogat=true", "[gateway]\nprt=123", "[gateway]\nport=-5",
+      "[gateway]\ncas_ttl_sec=-1", "[defaults]\nuse_autogate='false'", "[namespaces.demo]\nallowed_principals='a'",
+      "[namespaces.demo]\ndenied_principals='a'", "[gateway]\nhost=''", "created=2025-01-01",
+      "[defaults]\negress_principal=3", "[tools.'demo.commit']\nvalue_guards=['n']",
+    ] {
+    if (try {
+        ignore(parse_policy(raw))
+        true
+      } catch {
+        _ => false
+      }) {
+      raise Failure("accepted " + raw)
+    }
+  }
+  for (op, v) in [("<=", "true"), ("startswith", "123"), ("in", "123")] {
+    assert_true(
+      try {
+        ignore(
+          parse_policy(
+            "[[tools.'demo.commit'.value_guards]]\narg='x'\nop='\{op}'\nvalue=\{v}",
+          ),
+        )
+        false
+      } catch {
+        _ => true
+      },
+    )
+  }
+  let b = Broker::new(caller="a,#b")
+  defer b.close()
+  b.policy = parse_policy(
+    "[namespaces.demo]\nallowed_principals=[\n\"a,#b\",\n]\n",
+  )
+  assert_true(b.visible("demo.read"))
+}
+
+///|
+test "untrusted schema omits nonprintable and oversized field names" {
+  let long = String::make(200, 'a')
+  let props : Map[String, Json] = Map([])
+  for k in ["ok", "x\nbad", long] {
+    props[k] = Json::empty_object()
+  }
+  let schema : Json = {
+    "properties": Json::object(props),
+    "required": ["ok", "x\nbad", js(long)],
+  }
+  let view = public_schema(schema)
+  assert_eq(field(view, "required"), (["ok"] : Json))
+  assert_eq(field(view, "properties"), ({ "ok": {} } : Json))
+  assert_eq(arr(field(schema, "required")).length(), 3)
+}
+
+///|
+test "redact gateway logs before output" {
+  let red = redact_sensitive({
+    "Authorization": "Bearer abc",
+    "nested": { "secret": "xyz", "ok": 1 },
+    "other": ["a BeArEr abc", "actp_gw_key"],
+  })
+  assert_eq(
+    red,
+    (
+      {
+        "Authorization": "[REDACTED]",
+        "nested": { "secret": "[REDACTED]", "ok": 1 },
+        "other": ["[REDACTED]", "[REDACTED]"],
+      } : Json),
+  )
+}

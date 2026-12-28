@@ -53,7 +53,12 @@ async test "TOML defaults, overrides, guards, restricted namespace and hot reloa
     #|value_guards = [{arg="n", op="<", value=10}]
   let path = home + "/policies.toml"
   @fs.write_text(path, source)
-  let gateway : Gateway = { home, sessions: Map([]), }
+  let gateway : Gateway = {
+    home,
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
   let b = gateway.session("user", "default")
   assert_eq(b.tools["notes.save"].risk, 1)
   assert_eq(b.tools["notes.get"].risk, 0)
@@ -121,10 +126,20 @@ async test "persistent sessions restore capabilities with principal and TTL isol
     home + "/policies.toml",
     "[gateway]\ncas_mode='persistent'\ncas_ttl_sec=3600",
   )
-  let first : Gateway = { home, sessions: Map([]), }
+  let first : Gateway = {
+    home,
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
   let broker = first.session("user", "session")
   let cap = str(field(broker.run("return 'retained'"), "cap"))
-  let second : Gateway = { home, sessions: Map([]), }
+  let second : Gateway = {
+    home,
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
   assert_true(
     (Some(second.session("user", "session")) catch { _ => None }) is None,
   )

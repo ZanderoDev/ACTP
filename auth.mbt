@@ -274,3 +274,35 @@ async fn Broker::finish(b : Broker, id : String, status : String) -> Unit {
     }),
   )
 }
+
+///|
+pub fn redact_sensitive(value : Json) -> Json {
+  match value {
+    Object(m) => {
+      let out = Map([])
+      for k, v in m {
+        let name = k.to_lower()
+        out[k] = if [
+            "authorization", "token", "secret", "password", "api_key", "apikey",
+            "bearer", "master_key", "credential",
+          ]
+          .iter()
+          .any(key => name.contains(key)) {
+          js("[REDACTED]")
+        } else {
+          redact_sensitive(v)
+        }
+      }
+      Json::object(out)
+    }
+    Array(items) => Json::array(items.map(redact_sensitive))
+    String(s) =>
+      if s.contains("actp_gw_") ||
+        (regex("\\bbearer\\s+\\S", s.to_lower()) catch { _ => true }) {
+        js("[REDACTED]")
+      } else {
+        value
+      }
+    _ => value
+  }
+}

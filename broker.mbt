@@ -103,6 +103,7 @@ struct Broker {
   mut bytes : Int32
   mut cache_hits : Int32
   mut busy : Bool
+  mut last_use : UInt64
 }
 
 ///|
@@ -160,6 +161,7 @@ pub fn Broker::new(
     bytes: 0,
     cache_hits: 0,
     busy: false,
+    last_use: @env.now(),
   }
 }
 

@@ -81,7 +81,12 @@ async test "token scopes and revocation" {
 
 ///|
 async test "session isolation and notification handling" {
-  let g : Gateway = { home: ".test-" + random_id(), sessions: Map([]), }
+  let g : Gateway = {
+    home: ".test-" + random_id(),
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
   let a = g.session("a", "b:c")
   let b = g.session("a:b", "c")
   let id = str(field(a.run("return 'private'"), "cap"))
@@ -348,7 +353,12 @@ async test "binding delta, scope filtering and removal" {
 
 ///|
 async test "protocol negotiation" {
-  let g : Gateway = { home: ".", sessions: Map([]), }
+  let g : Gateway = {
+    home: ".",
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
   for version in ["2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"] {
     let info = g.dispatch(
       request(1, "initialize", { "protocolVersion": js(version) }),

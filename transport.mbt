@@ -315,5 +315,11 @@ fn pin_matches(fresh : Json, pinned : Json) -> Bool raise {
         )
       )
   }
+  if field(fresh, "inputSchema") is Null &&
+    field(pinned, "inputSchema") is Object(_) {
+    let copy = obj(fresh).copy()
+    copy["inputSchema"] = normal_schema(fresh)
+    return canonical(Json::object(copy)) == canonical(pinned)
+  }
   canonical(fresh) == canonical(pinned)
 }
