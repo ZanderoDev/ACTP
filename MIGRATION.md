@@ -33,6 +33,6 @@ Commit [9e8dc1e](https://github.com/ZanderoDev/ACTP/commit/9e8dc1e25f9ad69a32238
 
 ## Remaining compatibility limits
 
-The Python SQLite registry, old bearer credentials and capability files have no direct importer. Use a separate state directory, bind sources again and issue new tokens. HTTP serves IPv4 loopback. Unix sockets and Windows transport behavior remain unverified. Existing Hermes YAML requires a fresh output file. Existing Codex entries may need a separate output file as well.
+The gateway reads Python version 1 token stores and earlier MoonBit token records. A token update writes the version 1 format. The Python SQLite registry and capability files have no direct importer. Use a separate state directory and bind sources again. HTTP accepts IPv4 and IPv6 loopback addresses. Unix sockets and Windows transport behavior remain unverified. Existing Hermes YAML requires a fresh output file. Existing Codex entries may need a separate output file as well.
 
 The native implementation includes bounded Thompson matching, BM25, trigrams, synonyms, optional semantic scoring and a validated extraction callback. Unicode normalization, advanced extraction heuristics, client configuration merging, schema edge cases and the complete legacy regression and benchmark suites still require comparison. No live model or sustained production load qualification is implied.

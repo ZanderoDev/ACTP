@@ -68,17 +68,12 @@ Use `http://127.0.0.1:1400/mcp` for `actp.find` and `actp.run`. The `/mcp/compat
 
 New homes use AutoGate with `UNTRUSTED` output integrity. Unknown verbs and external egress default to `HIGH_SINK`. Use either `policies.toml` or the older MoonBit `policy.json` in a given home. Inspect requests using `actp-moonbit approvals list`. Use `actp-moonbit approve ID` or `actp-moonbit reject ID`. Retry an approved call with its `approval_id` and the same principal, session, tool, arguments and registry and policy revisions.
 
-Example `~/.actp-moonbit/policy.json` for a tool you have verified is read-only. Merge the entry with any existing rules.
+Add this rule to `~/.actp-moonbit/policies.toml` after verifying that the tool only reads data.
 
-```json
-{
-  "notes.search": {
-    "risk": "READ_ONLY",
-    "principals": ["local_dev"],
-    "readers": ["local_dev"],
-    "egress": "notes"
-  }
-}
+```toml
+[tools."notes.search"]
+risk_level = "READ_ONLY"
+allowed_principals = ["local_dev"]
 ```
 
 External results stay behind a capability reference. If the broker returns register `$0`, use it in the same session. The extractor uses heuristics, so verify important decisions independently.

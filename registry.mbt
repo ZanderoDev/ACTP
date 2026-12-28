@@ -8,7 +8,7 @@ async fn update(
 ) -> Json {
   @fs.mkdir(home, permission=0o700, recursive=true, allow_existing=true)
   let lock = @fs.open(
-    home + "/state.lock",
+    home + (if table == "tokens" { "/tokens.lock" } else { "/state.lock" }),
     mode=ReadWrite,
     create_mode=OpenOrCreate,
     permission=0o600,
@@ -18,7 +18,12 @@ async fn update(
   let path = home + "/" + table + ".json"
   let state = obj(read_state(home, table))
   let value = change(state)
-  let raw = Json::object(state).stringify()
+  let document : Json = if table == "tokens" {
+    { "version": 1, "tokens": Json::object(state) }
+  } else {
+    Json::object(state)
+  }
+  let raw = document.stringify()
   guard @utf8.encode(raw).length() <= 16777216 else { fail("STATE_TOO_LARGE") }
   let tmp = path + "." + random_id()
   @fs.write_text(tmp, raw, sync=Full, create_mode=CreateNew, permission=0o600)
@@ -34,7 +39,12 @@ async fn read_state(home : String, table : String) -> Json {
       @fs.file_size(path) <= 16777216L else {
       fail("INVALID_STATE")
     }
-    parse_json(@fs.read_text(path))
+    let doc = parse_json(@fs.read_text(path))
+    if table == "tokens" {
+      token_records(doc)
+    } else {
+      doc
+    }
   } else {
     Json::empty_object()
   }

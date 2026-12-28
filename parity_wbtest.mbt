@@ -360,3 +360,48 @@ test "registration validates nested constraints, dialects and reference targets"
     },
   )
 }
+
+///|
+async test "token store reads previous MoonBit and Python records and hides digests" {
+  let home = ".test-" + random_id()
+  @fs.mkdir(home)
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let old : Json = {
+    "tok_old": {
+      "principal": "qa",
+      "harness": "app",
+      "scopes": ["mcp:native"],
+      "digest": js(hash("example")),
+    },
+  }
+  @fs.write_text(home + "/tokens.json", old.stringify())
+  assert_eq(authenticate(home, "bearer example", "native"), "qa")
+  ignore(token_create(home, "other", "app", ["mcp:compat"]))
+  let store = parse_json(@fs.read_text(home + "/tokens.json"))
+  assert_eq(
+    text(field(field(store, "tokens"), "tok_old"), "token_hash"),
+    hash("example"),
+  )
+  let listing = command(parse_options(["--home", home, "tokens", "list"]))
+  assert_false(listing.stringify().contains(hash("example")))
+  ignore(
+    command(parse_options(["--home", home, "tokens", "revoke", "tok_old"])),
+  )
+  assert_true(
+    (Some(authenticate(home, "Bearer example", "native")) catch { _ => None })
+    is None,
+  )
+}
+
+///|
+async test "doctor inspects without writing and initializes on request" {
+  let home = ".test-" + random_id()
+  assert_true(field(doctor(home, "qa", false), "ok") is False)
+  assert_false(@fs.exists(home))
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  assert_true(field(doctor(home, "qa", true), "ok") is True)
+  assert_true(@fs.exists(home + "/policies.toml"))
+  assert_true(loopback_origin("http://[::1]:1400"))
+  assert_false(loopback_origin("https://localhost.example.org"))
+  assert_false(loopback_authority("localhost:65536"))
+}

@@ -213,8 +213,8 @@ async fn respond(conn : @http.ServerConnection, code : Int32, v : Json) -> Unit 
 }
 
 ///|
-async fn Gateway::serve(g : Gateway, port : String) -> Unit {
-  let server = @http.Server(@socket.Addr::parse("127.0.0.1:" + port))
+async fn Gateway::serve(g : Gateway, host : String, port : String) -> Unit {
+  let server = @http.Server(@socket.Addr::parse(host + ":" + port))
   defer server.close()
   @stdio.stderr.text.write_string(
     "Listening on http://" + server.local_addr().to_string() + "\n",
@@ -222,7 +222,11 @@ async fn Gateway::serve(g : Gateway, port : String) -> Unit {
   server.run_forever(
     async fn(req, conn) {
       let origin = @http.CaseInsensitiveString("Origin")
-      if req.headers.contains(origin) {
+      let authority = req.headers
+        .get(@http.CaseInsensitiveString("Host"))
+        .unwrap_or("")
+      if !loopback_authority(authority) ||
+        (req.headers.get(origin) is Some(value) && !loopback_origin(value)) {
         return respond(conn, 403, { "error": "Forbidden" })
       }
       if req.path == "/health" && req.meth == Get {
@@ -236,6 +240,8 @@ async fn Gateway::serve(g : Gateway, port : String) -> Unit {
         .get(@http.CaseInsensitiveString("Authorization"))
         .unwrap_or("")
       let caller = authenticate(g.home, auth, mode) catch {
+        Fault("FORBIDDEN") =>
+          return respond(conn, 403, { "error": "Forbidden" })
         _ => return respond(conn, 401, { "error": "Unauthorized" })
       }
       let buf = Buffer()
@@ -252,4 +258,39 @@ async fn Gateway::serve(g : Gateway, port : String) -> Unit {
     allow_failure=true,
     max_connections=64,
   )
+}
+
+///|
+fn loopback_authority(raw : String) -> Bool {
+  let value = raw.trim().to_owned().to_lower()
+  for host in ["localhost", "127.0.0.1", "[::1]"] {
+    if value == host {
+      return true
+    }
+    if value.has_prefix(host + ":") {
+      let suffix = value[host.length() + 1:]
+      if suffix.is_empty() || suffix.length() > 5 {
+        return false
+      }
+      let mut port = 0
+      for c in suffix {
+        if !c.is_ascii_digit() {
+          return false
+        }
+        port = port * 10 + c.to_int() - 48
+      }
+      return port > 0 && port <= 65535
+    }
+  }
+  false
+}
+
+///|
+fn loopback_origin(value : String) -> Bool {
+  guard value.trim().split_once("://") is Some((scheme, authority)) &&
+    (scheme == "http" || scheme == "https") &&
+    authority.trim() == authority else {
+    return false
+  }
+  loopback_authority(authority.to_owned())
 }

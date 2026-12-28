@@ -91,18 +91,21 @@ async fn command(opts : Options) -> Json {
         g.stdio(f.get("--principal").unwrap_or("stdio_local"), mode)
       } else {
         let gateway = field(field(read_policy(home), "$toml"), "gateway")
-        guard f
+        let host = match
+          f
           .get("--host")
-          .unwrap_or(text(gateway, "host", fallback="127.0.0.1")) ==
-          "127.0.0.1" else {
-          fail("LOOPBACK_REQUIRED")
+          .unwrap_or(text(gateway, "host", fallback="127.0.0.1"))
+          .to_lower() {
+          "localhost" | "127.0.0.1" => "127.0.0.1"
+          "::1" | "[::1]" => "[::1]"
+          _ => fail("LOOPBACK_REQUIRED")
         }
         let port = if field(gateway, "port") is Null {
           "1400"
         } else {
           integer(field(gateway, "port")).to_string()
         }
-        g.serve(f.get("--port").unwrap_or(port))
+        g.serve(host, f.get("--port").unwrap_or(port))
       }
       @json.null
     }
@@ -146,13 +149,15 @@ async fn command(opts : Options) -> Json {
     ["tokens", "revoke", id] =>
       update(home, "tokens", m => {
         guard m.contains(id) else { fail("UNKNOWN_TOKEN") }
-        m.remove(id)
+        obj(m[id])["revoked"] = true
+        obj(m[id])["revoked_at"] = Json::number(@env.now().to_double() / 1000.0)
         { "ok": true, "token_id": js(id) }
       })
     ["tokens", "list"] => {
       let records = []
       for id, v in obj(read_state(home, "tokens")) {
-        obj(v).remove("digest")
+        obj(v).remove("token_hash")
+        obj(v).remove("revoked_at")
         obj(v)["token_id"] = js(id)
         records.push(v)
       }
@@ -178,18 +183,7 @@ async fn command(opts : Options) -> Json {
     }
     ["approve", id] => decision(home, id, "APPROVED")
     ["reject", id] => decision(home, id, "REJECTED")
-    ["doctor"] => {
-      if f.contains("--init") {
-        @fs.mkdir(home, permission=0o700, recursive=true, allow_existing=true)
-      }
-      let b = load_broker(home, caller, false)
-      {
-        "ok": true,
-        "home": js(home),
-        "tools": @json.to_json(b.tools.length()),
-        "initialized": @json.to_json(@fs.exists(home)),
-      }
-    }
+    ["doctor"] => doctor(home, caller, f.contains("--init"))
     ["lang"] | ["lang", "show" | "get"] => {
       let (lang, source) = language(home, f)
       {

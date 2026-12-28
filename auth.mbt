@@ -119,20 +119,25 @@ async fn token_create(
   harness : String,
   scopes : Array[String],
 ) -> Json {
+  let principal = principal.trim().to_owned()
+  let harness = harness.trim().to_owned()
   guard principal != "" &&
     harness != "" &&
     !scopes.is_empty() &&
     scopes.iter().all(s => s == "mcp:native" || s == "mcp:compat") else {
     fail("INVALID_PARAMS")
   }
-  let token = "actp_" + random_id()
+  let token = "actp_gw_" + random_id()
   let id = "tok_" + random_id()[:16].to_owned()
   update(home, "tokens", m => {
     m[id] = {
-      "principal": js(principal),
-      "harness": js(harness),
+      "token_id": js(id),
+      "principal_id": js(principal),
+      "harness_name": js(harness),
       "scopes": @json.to_json(scopes),
-      "digest": js(hash(token)),
+      "created_at": Json::number(@env.now().to_double() / 1000.0),
+      "revoked": false,
+      "token_hash": js(hash(token)),
     }
     {
       "token_id": js(id),
@@ -145,19 +150,73 @@ async fn token_create(
 
 ///|
 async fn authenticate(home : String, header : String, mode : String) -> String {
-  guard header.has_prefix("Bearer ") else { fail("UNAUTHORIZED") }
-  let digest = hash(header[7:].to_owned())
+  guard header.trim().split_once(" ") is Some((scheme, raw)) &&
+    scheme.to_owned().to_lower() == "bearer" &&
+    !raw.trim().is_empty() else {
+    fail("UNAUTHORIZED")
+  }
+  let digest = @utf8.encode(hash(raw.trim().to_owned()))
+  let mut found = @json.null
   for _, entry in obj(read_state(home, "tokens")) {
     if @subtle.constant_time_compare(
-        @utf8.encode(digest),
-        @utf8.encode(text(entry, "digest")),
+        digest,
+        @utf8.encode(text(entry, "token_hash")),
       ) ==
-      1 &&
-      arr(field(entry, "scopes")).contains(js("mcp:" + mode)) {
-      return str(field(entry, "principal"))
+      1 {
+      found = entry
     }
   }
-  fail("UNAUTHORIZED")
+  guard field(found, "revoked") is False else { fail("UNAUTHORIZED") }
+  guard arr(field(found, "scopes")).contains(js("mcp:" + mode)) else {
+    fail("FORBIDDEN")
+  }
+  str(field(found, "principal_id"))
+}
+
+///|
+fn token_records(document : Json) -> Json raise {
+  let modern = obj(document).contains("tokens")
+  let entries = if modern {
+    obj(field(document, "tokens"))
+  } else {
+    obj(document)
+  }
+  let result = Map([])
+  for id, record in entries {
+    let item : Json = if modern {
+      record
+    } else {
+      {
+        "token_id": js(id),
+        "principal_id": field(record, "principal"),
+        "harness_name": field(record, "harness"),
+        "scopes": field(record, "scopes"),
+        "token_hash": field(record, "digest"),
+        "revoked": false,
+        "created_at": 0,
+      }
+    }
+    let digest = text(item, "token_hash")
+    guard id != "" &&
+      text(item, "token_id") == id &&
+      !text(item, "principal_id").trim().is_empty() &&
+      !text(item, "harness_name").trim().is_empty() &&
+      digest.length() == 64 &&
+      digest
+      .to_array()
+      .iter()
+      .all(c => c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) &&
+      field(item, "scopes") is Array(scopes) &&
+      scopes.iter().all(x => x == js("mcp:native") || x == js("mcp:compat")) &&
+      (field(item, "revoked") is True || field(item, "revoked") is False) &&
+      field(item, "created_at") is Number(n, ..) &&
+      n.is_finite() &&
+      n >= 0 else {
+      fail("INVALID_TOKEN_STORE")
+    }
+    result[id] = item
+  }
+  Json::object(result)
 }
 
 ///|

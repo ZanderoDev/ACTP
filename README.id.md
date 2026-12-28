@@ -68,17 +68,12 @@ Gunakan `http://127.0.0.1:1400/mcp` untuk `actp.find` dan `actp.run`. Endpoint `
 
 Direktori baru menggunakan AutoGate dengan integritas keluaran `UNTRUSTED`. Operasi yang tidak dikenali dan pengiriman eksternal mendapat risiko `HIGH_SINK`. Pilih salah satu berkas kebijakan untuk setiap direktori, yaitu `policies.toml` atau `policy.json` lama dari MoonBit. Periksa permintaan dengan `actp-moonbit approvals list`. Gunakan `actp-moonbit approve ID` atau `actp-moonbit reject ID`. Untuk mengulang permintaan yang disetujui, sertakan `approval_id` dengan identitas, sesi, tool, argumen, serta revisi registry dan kebijakan yang sama.
 
-Contoh `~/.actp-moonbit/policy.json` untuk tool yang sudah Anda pastikan hanya membaca data. Gabungkan entri ini dengan aturan yang sudah ada.
+Tambahkan aturan ini ke `~/.actp-moonbit/policies.toml` setelah memastikan tool hanya membaca data.
 
-```json
-{
-  "notes.search": {
-    "risk": "READ_ONLY",
-    "principals": ["local_dev"],
-    "readers": ["local_dev"],
-    "egress": "notes"
-  }
-}
+```toml
+[tools."notes.search"]
+risk_level = "READ_ONLY"
+allowed_principals = ["local_dev"]
 ```
 
 Broker mengembalikan referensi untuk hasil eksternal. Jika Anda menerima register `$0`, gunakan dalam sesi yang sama. Ekstraksi menggunakan heuristik sehingga hasil penting perlu diverifikasi secara terpisah.
