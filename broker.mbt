@@ -104,6 +104,7 @@ struct Broker {
   mut bytes : Int32
   mut cache_hits : Int32
   mut busy : Bool
+  unavailable : Map[String, Bool]
   mut tainted : Bool
   mut last_use : UInt64
 }
@@ -163,6 +164,7 @@ pub fn Broker::new(
     bytes: 0,
     cache_hits: 0,
     busy: false,
+    unavailable: Map([]),
     tainted: false,
     last_use: @env.now(),
   }
@@ -173,6 +175,7 @@ pub fn Broker::register(
   b : Broker,
   name : String,
   handler : async (Json) -> Json,
+  allow_overwrite~ : Bool = false,
   compensate? : async (Json, Json) -> Unit,
   guards~ : Array[Json] = [],
   param_limits~ : Map[String, Int32] = Map([]),
@@ -185,7 +188,8 @@ pub fn Broker::register(
 ) -> Unit raise {
   guard name.contains(".") &&
     name.split(".").all(x => name_ok(x.to_owned())) &&
-    !b.tools.contains(name) &&
+    (!b.tools.contains(name) || allow_overwrite) &&
+    !name.to_lower().has_prefix("actp.") &&
     risk >= 0 &&
     risk <= 2 &&
     integrity >= 0 &&
@@ -430,7 +434,15 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
           if tool.risk == 2 && b.tainted && b.home == "" && !target {
             fail("IFC_CONTROL_PLANE_BLOCK")
           }
-          let key = hash(canonical(@json.to_json((op, m.data))))
+          let identity = hash(canonical(@json.to_json((op, m.data))))
+          let source = field(
+            b.snapshot,
+            op.split(".").next().unwrap_or("").to_owned(),
+          )
+          let key = identity + text(source, "source_id")
+          if b.unavailable.contains(key) {
+            fail("CACHED_RESULT_UNAVAILABLE")
+          }
           if b.home == "" &&
             ctx.approval == "" &&
             tool.risk > 0 &&
@@ -450,7 +462,7 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
               b.authorize(op, m.data, ctx.approval)
             } else {
               guard b.approvals.get(ctx.approval) is Some((expected, expiry, _)) &&
-                expected == key &&
+                expected == identity &&
                 expiry > @env.now() else {
                 fail("APPROVAL_REQUIRED")
               }
@@ -494,6 +506,18 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
                   "HANDLER_ERROR"
                 },
               )
+            }
+          }
+          validate_tree(output, 0) catch {
+            _ => {
+              if tool.risk > 0 {
+                b.pending.remove(key)
+                b.unavailable[key] = true
+                if gated {
+                  b.finish(ctx.approval, "UNKNOWN")
+                }
+              }
+              fail("INVALID_TOOL_OUTPUT")
             }
           }
           if tool.risk > 0 {

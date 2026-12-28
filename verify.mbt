@@ -113,9 +113,24 @@ fn infer(e : Expr, types : Map[String, String]) -> String raise {
     }
     Dict(_) | Call("q_extract", _, _) => "object"
     Seq(_) => "array"
-    Bin("|", left, Call(op, args, _)) => {
+    Call("get", [src, _], _) => {
+      guard infer(src, types).split(",").all(t => t == "?" || t == "object") else {
+        fail("TYPE_ERROR")
+      }
+      "?"
+    }
+    Bin("|", left, Call(op, args, opts)) => {
+      if op == "sort" &&
+        opts.get("desc") is Some(Lit(v)) &&
+        !(v is True || v is False) {
+        fail("TYPE_ERROR")
+      }
       if op == "slice" || op == "lines" {
         for arg in args {
+          if arg is Lit(Number(_, ..)) &&
+            literal(arg).stringify().contains_any(chars=".eE") {
+            fail("TYPE_ERROR")
+          }
           guard infer(arg, types).split(",").all(k => k == "scalar" || k == "?") else {
             fail("TYPE_ERROR")
           }

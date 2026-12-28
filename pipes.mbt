@@ -122,11 +122,19 @@ fn predicate(e : Expr, row : Json) -> Bool raise {
 
 ///|
 fn lines(s : String) -> Array[String] {
-  let a = s
-    .replace_all(old="\r\n", new="\n")
-    .split("\n")
-    .map(v => v.to_owned())
-    .collect()
+  let buf = StringBuilder()
+  let mut cr = false
+  for c in s {
+    if !(cr && c == '\n') {
+      if [10, 11, 12, 13, 28, 29, 30, 133, 8232, 8233].contains(c.to_int()) {
+        buf.write_char('\n')
+      } else {
+        buf.write_char(c)
+      }
+    }
+    cr = c == '\r'
+  }
+  let a = buf.to_string().split("\n").map(v => v.to_owned()).collect()
   if a.last() == Some("") {
     ignore(a.pop())
   }

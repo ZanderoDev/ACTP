@@ -135,6 +135,62 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Pe
         assert any(a["status"]=="REJECTED" for a in cli("approvals","list")["approvals"])
         assert run("return demo.commit(n=4)",approval_id=ids[1])["code"]=="INVALID_APPROVAL"
         assert len(calls)==2
+        # Rebind the same endpoint, preserving unaffected tools and sessions.
+        calls.clear()
+        cli("bind",url,"--name","demo")
+        cli("unbind","other")
+        pending=run("return demo.commit(n=5)")
+        aid=pending["approval_id"]
+        cli("approve",aid)
+        for _ in range(4):
+            assert run("return 1",approval_id=aid)["code"]=="INVALID_APPROVAL"
+        assert not calls
+        assert run("return demo.commit(n=5)",approval_id=aid)["ok"]
+        assert calls.pop()==("commit",{"n":5})
+        tools[:]=[{"name":"delete_db"},{"name":"delete_note"},{"name":"create_note"}]
+        config.write_text("")
+        cli("sync")
+        ids=[run(f"return demo.{name}()")["approval_id"] for name in ("delete_db","delete_note")]
+        for aid in ids:
+            cli("approve",aid)
+        removed=tools.pop(0)
+        cli("sync")
+        tools.append(removed)
+        cli("sync")
+        def states():
+            return {a["approval_id"]:a["status"] for a in cli("approvals","list")["approvals"]}
+        assert states()[ids[0]]=="REJECTED"
+        assert run("return demo.delete_note()",approval_id=ids[1])["ok"]
+        assert calls.pop()==("delete_note",{})
+        stale=run("return demo.delete_db()")["approval_id"]
+        cli("approve",stale)
+        removed["inputSchema"]={"properties":{"id":{"type":"string"}}}
+        cli("sync")
+        denied=run("w=demo.create_note(); return demo.delete_db()",approval_id=stale)
+        assert denied["code"]=="INVALID_APPROVAL" and denied["stage"]=="preflight"
+        assert not calls
+        tools[:]=[{"name":"get_info","inputSchema":{"properties":{"type":{"enum":["choice"]}}}}]
+        cli("sync")
+        assert "SCHEMA_VIOLATION" in str(rpc("demo.get_info",{"type":"other"}))
+        assert not calls
+        # Definition drift is checked on every invocation, including retries.
+        tools[0]["inputSchema"]={"required":["x"]}
+        for _ in range(2):
+            assert rpc("demo.get_info",{})["isError"]
+        assert not calls
+        tools[:]=[{"name":"getInfo"},{"name":"commit"}]
+        cli("sync")
+        config.write_text('[tools."demo.getInfo"]\nallowed_principals=[]')
+        delta=rpc("actp.find",{"since_rev":0,"limit":1})["structuredContent"]
+        assert delta["added"][0]["tool_name"]=="demo.commit",delta
+        plan="return demo.commit(n=2)"
+        pending=run(plan)
+        assert pending["code"]=="APPROVAL_REQUIRED" and not calls
+        aid=pending["approval_id"]
+        cli("approve",aid)
+        assert run(plan,approval_id=aid)["ok"]
+        assert run(plan,approval_id=aid)["code"]=="INVALID_APPROVAL"
+        assert calls==[("commit",{"n":2})]
     finally:
         server.terminate()
         server.wait(timeout=5)

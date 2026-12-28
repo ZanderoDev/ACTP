@@ -218,8 +218,7 @@ pub async fn tiered_q_extract(
   let parsed = @json.parse(raw, preserve_number_repr=true) catch {
     _ => @json.null
   }
-  let duplicate = !(parsed is Null) &&
-    (Some(parse_json(raw)) catch { _ => None }) is None
+  let duplicate = if parsed is Null { Map([]) } else { duplicate_names(raw) }
   let doc = if parsed is Null {
     raw
   } else {
@@ -231,7 +230,7 @@ pub async fn tiered_q_extract(
   let hints = Map([])
   for k, d in fields {
     let v = sieve(chars, parsed, k, d)
-    if !duplicate && v is Some(value) {
+    if !duplicate.contains(k) && v is Some(value) {
       out[k] = value
       continue
     }
@@ -295,4 +294,48 @@ pub async fn tiered_q_extract(
       "conflict_detected": true,
     },
   )
+}
+
+// Scan already validated JSON. The standard decoder only retains the last value.
+
+///|
+fn duplicate_names(raw : String) -> Map[String, Bool] raise {
+  let stack : Array[Map[String, Bool]] = []
+  let duplicate = Map([])
+  let mut i = 0
+  while i < raw.length() {
+    let c = raw[i].to_int()
+    i += 1
+    if c == 123 {
+      stack.push(Map([]))
+      continue
+    }
+    if c == 125 {
+      ignore(stack.pop())
+      continue
+    }
+    if c != 34 {
+      continue
+    }
+    let start = i - 1
+    while i < raw.length() && raw[i].to_int() != 34 {
+      if raw[i].to_int() == 92 {
+        i += 1
+      }
+      i += 1
+    }
+    i += 1
+    let end = i
+    while i < raw.length() && raw[i].to_int() <= 32 {
+      i += 1
+    }
+    if i < raw.length() && raw[i].to_int() == 58 && stack.last() is Some(seen) {
+      let key = str(parse_json(raw[start:end].to_owned()))
+      if seen.contains(key) {
+        duplicate[key] = true
+      }
+      seen[key] = true
+    }
+  }
+  duplicate
 }

@@ -114,3 +114,13 @@ os._exit(0)
         sql.execute("ALTER TABLE old_queue RENAME TO approvals")
     sql.close()
     assert cli("approvals","list","--status","REJECTED")["approvals"][0]["approval_id"] == legacy
+
+with tempfile.TemporaryDirectory() as directory:
+    home = Path(directory)
+    registry = GatewayRegistry(home)
+    registry.upsert_source_and_tools(name="my-server", transport="http",
+                                     endpoint_url="http://localhost", command=None, tools=[])
+    (home/"policies.toml").write_text('[namespaces.my-server]\nallowed_principals=[]')
+    assert cli("unbind","my-server")["ok"]
+    assert registry.get_source_by_name("my-server") is None
+    registry.close()

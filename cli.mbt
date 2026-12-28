@@ -146,6 +146,8 @@ async fn command(opts : Options) -> Json {
       bind(home, ns, @json.to_json(opts.command)) catch {
         _ => fail("BIND_FAILED")
       }
+    ["unbind", name] if owned_mode(c_path(home + "/registry.db")) != -1 =>
+      remove_catalog_source(home, name)
     ["unbind", name] =>
       update(home, "bindings", m => {
         guard m.contains(name) else { fail("UNKNOWN_NAMESPACE") }

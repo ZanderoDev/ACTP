@@ -1620,3 +1620,420 @@ async test "no implicit scopes and malformed token rejection" {
     is None,
   )
 }
+
+///|
+async test "explicit gateway fields, duplicates, depth and finite output" {
+  let b = Broker::new()
+  defer b.close()
+  b.home = ".test-" + random_id()
+  b.scope = "default"
+  let schema : Json = { "status": ["ok"], "severity": ["low"] }
+  assert_eq(
+    extract_fields("status: ok\n \nseverity: low\n\n", schema),
+    ({ "status": "ok", "severity": "low" } : Json),
+  )
+  for
+    invalid in [
+      "status: ok\n\nstatus: ok\nseverity: low",
+      "{\"x\":1,\"x\":2}",
+      String::make(5000, '[') + String::make(5000, ']'),
+      "{\"x\":" + String::make(150, '[') + String::make(150, ']') + "}",
+    ] {
+    assert_true(
+      (Some(extract_fields(js(invalid), {})) catch { _ => None }) is None,
+    )
+  }
+  assert_eq(
+    field(
+      b.run(
+        "return q_extract('status: broken',schema={'status':['ok','broken']})",
+      ),
+      "val",
+    ),
+    ({ "status": "broken" } : Json),
+  )
+  assert_eq(
+    text(
+      b.run("return q_extract('errors: none',schema={'has_error':'bool'})"),
+      "code",
+    ),
+    "Q_EXTRACT_VIOLATION",
+  )
+  assert_eq(
+    field(
+      b.run("return q_extract('has_error: false',schema={'has_error':'bool'})"),
+      "val",
+    ),
+    ({ "has_error": false } : Json),
+  )
+  assert_eq(
+    extract_fields({ "content": [{ "type": "text", "text": "n: 0012" }] }, {
+      "n": "int",
+    }),
+    ({ "n": 12 } : Json),
+  )
+  assert_true(
+    (Some(checked_output({ "x": [true] }, { "x": [[1]] })) catch { _ => None })
+    is None,
+  )
+  assert_eq(
+    checked_output(parse_json("{\"x\":1.0}"), { "x": [1, 2] }).stringify(),
+    "{\"x\":1}",
+  )
+  let injected = Broker::new(extractor=async fn(_, _) {
+    @async.pause()
+    { "ok": false }
+  })
+  defer injected.close()
+  injected.home = b.home
+  injected.scope = "default"
+  assert_eq(
+    field(
+      injected.run("return q_extract('unstructured',schema={'ok':'bool'})"),
+      "val",
+    ),
+    ({ "ok": false } : Json),
+  )
+}
+
+///|
+async test "write cache keeps current labels, rejects unavailable results and compensates terminal errors" {
+  let b = Broker::new()
+  defer b.close()
+  let calls = []
+  async fn save(_args : Json) -> Json {
+    @async.pause()
+    calls.push("save")
+    42
+  }
+  b.register("db.save", save, risk=1, integrity=0)
+  assert_true(field(b.run("return db.save()"), "ok") is True)
+  b.register(
+    "db.save",
+    save,
+    risk=1,
+    integrity=0,
+    readers=["hr"],
+    allow_overwrite=true,
+  )
+  assert_true(field(b.run("return db.save()"), "ok") is False)
+  assert_eq(calls, ["save"])
+  b.register(
+    "demo.write",
+    async fn(_) {
+      @async.pause()
+      calls.push("write")
+      Json::number(0.0 / 0.0)
+    },
+    risk=1,
+    integrity=0,
+  )
+  assert_true(field(b.run("return demo.write()"), "ok") is False)
+  assert_eq(
+    text(b.run("return demo.write()"), "code"),
+    "CACHED_RESULT_UNAVAILABLE",
+  )
+  assert_eq(calls, ["save", "write"])
+  let limited = Broker::new(max_registers=0, strict_registers=true)
+  defer limited.close()
+  limited.register("db.save", save, risk=1, compensate=async fn(_, _) {
+    @async.pause()
+    calls.push("undo")
+  })
+  assert_true(
+    field(limited.run("return db.save()", rollback_on_error=true), "ok")
+    is False,
+  )
+  assert_eq(calls, ["save", "write", "save", "undo"])
+}
+
+///|
+async test "strict pipeline literals, Unicode line budgets and plan limits" {
+  let b = Broker::new(strict_types=true)
+  defer b.close()
+  for
+    plan in [
+      "[] | slice('a')", "[] | sort('id',desc=1)", "get([1], 'k')", "branch(True, 1, 'a') | sort('id')",
+      "'x' | lines(1.5)",
+    ] {
+    assert_eq(text(b.run("return " + plan), "stage"), "preflight")
+  }
+  assert_true(field(b.run("return (1,2) | count()"), "ok") is True)
+  assert_eq(lines("a\rb\u{2028}c").length(), 3)
+  assert_eq(
+    text(b.run("return '''one\ntwo\u{2028}three'''"), "val"),
+    "one\ntwo\u{2028}three",
+  )
+  for rhs in ["1e309", "b'x'", "1j", "..."] {
+    assert_true(
+      field(b.run("return [] | filter(x == " + rhs + ")"), "ok") is False,
+    )
+  }
+  for fuse in [true, false] {
+    for limit in [4, 5] {
+      let budget = Broker::new(max_rows=limit, fuse~)
+      defer budget.close()
+      for _ in 0..<2 {
+        let res = budget.run("return [1,2,3] | filter(x > 1) | count()")
+        if limit == 4 {
+          assert_eq(text(res, "code"), "BUDGET_EXCEEDED")
+        } else {
+          assert_eq(integer(field(res, "val")), 2)
+        }
+      }
+    }
+  }
+}
+
+///|
+async test "vault isolates handler failures and deep inputs" {
+  let v = Vault::new()
+  v.store("vault://demo", "fixture-value")
+  let result = try {
+    ignore(
+      v.call(
+        "vault://demo",
+        async fn(secret, _) {
+          @async.pause()
+          fail(secret)
+        },
+        {},
+      ),
+    )
+    "bad"
+  } catch {
+    Fault(code) => code
+    _ => "other"
+  }
+  assert_eq(result, "HANDLER_ERROR")
+  let mut obj : Json = "x"
+  for _ in 0..<1500 {
+    obj = [obj]
+  }
+  assert_true((Some(v.scrub(obj)) catch { _ => None }) is None)
+  assert_true((Some(guard_operand(obj, 0)) catch { _ => None }) is None)
+}
+
+///|
+test "policy arrays, metadata inference and live risk overrides" {
+  let cfg = parse_policy(
+    "[gateway]\nhost='127.0.0.1'\nport=1400\n[[tools.'pay.transfer'.value_guards]]\narg='amount'\nop='<='\nvalue=1000",
+  )
+  assert_eq(
+    field(effective_rule(cfg, "pay.transfer", {}), "value_guards"),
+    ([{ "arg": "amount", "op": "<=", "value": 1000 }] : Json),
+  )
+  for
+    meta in [
+      ({ "annotations": { "readOnlyHint": false } } : Json),
+      { "inputSchema": { "enum": ["delete"] } },
+      { "description": "de\u{034f}lete" },
+      { "description": "dεlεte" },
+    ] {
+    assert_eq(infer_risk("getStatus", meta).0, "HIGH_SINK")
+  }
+  assert_true(infer_risk("metrics", { "inputSchema": { "enum": ["auth"] } }).1)
+  let child : Json = { "description": "webhook_url password" }
+  for
+    key in [
+      "anyOf", "allOf", "oneOf", "items", "prefixItems", "if", "$defs", "definitions",
+      "default", "const",
+    ] {
+    let schema = Json::empty_object()
+    obj(schema)[key] = match key {
+      "if" => child
+      "$defs" | "definitions" => { "x": child }
+      "default" | "const" => field(child, "description")
+      _ => [child]
+    }
+    let rule = effective_rule(parse_policy(""), "demo.getInfo", {
+      "inputSchema": schema,
+    })
+    assert_eq(text(rule, "risk"), "HIGH_SINK")
+    assert_eq(field(rule, "readers"), (["internal_restricted"] : Json))
+  }
+  let tool : Json = {
+    "name": "getData",
+    "annotations": { "readOnlyHint": false },
+  }
+  let custom_rule = parse_policy(
+    "[tools.'demo.getData']\nrisk_level='READ_ONLY'",
+  )
+  assert_eq(
+    text(effective_rule(custom_rule, "demo.getData", tool), "risk"),
+    "READ_ONLY",
+  )
+  assert_eq(
+    text(effective_rule(parse_policy(""), "demo.getData", tool), "risk"),
+    "HIGH_SINK",
+  )
+  for
+    (extra, risk) in [
+      ("\n[tools.'demo.commit']\nrisk_level='READ_ONLY'", "READ_ONLY"),
+      ("", "HIGH_SINK"),
+    ] {
+    assert_eq(
+      text(
+        effective_rule(
+          parse_policy("[defaults]\nuse_autogate=false" + extra),
+          "demo.commit",
+          {},
+        ),
+        "risk",
+      ),
+      risk,
+    )
+  }
+}
+
+///|
+async test "duplicate JSON fields affect only their own extraction domain" {
+  let input : Json = "{\"x\":1,\"y\":2,\"nested\":{\"x\":1,\"\\u0078\":1}}"
+  let (_, meta) = tiered_q_extract(input, { "y": "int" })
+  assert_false(field(meta, "conflict_detected") is True)
+  let (_, meta) = tiered_q_extract(input, { "x": "int" })
+  assert_true(field(meta, "conflict_detected") is True)
+  let (_, meta) = tiered_q_extract("{\"x\":1,\"x\":1}", { "x": "int" })
+  assert_true(field(meta, "conflict_detected") is True)
+}
+
+///|
+test "portable Thompson growth limits and nullable cycle bounds" {
+  for
+    (p, yes, no) in [
+      ("a+b+", "aaabbb", "ccc"),
+      ("\\w+@\\w+\\.com", "alice@example.com", "invalid-email"),
+      ("(foo|bar)+", "foobarfoo", "baz"),
+      ("\\d{4}-\\d{2}-\\d{2}", "2026-12-13", "26-12-13"),
+    ] {
+    assert_true(regex(p, yes))
+    assert_false(regex(p, no))
+  }
+  let start = @env.now()
+  for p in ["(a{100}){100}", "(a{20}){20}", "a{65}", "(?=a)a", "(a)\\1"] {
+    assert_true(
+      try {
+        ignore(regex(p, ""))
+        false
+      } catch {
+        Fault("UNSAFE_REGEX") => true
+        _ => false
+      },
+    )
+  }
+  assert_true(@env.now() - start < 50UL)
+  let then = @env.now()
+  let text = String::make(2000, 'a')
+  assert_true(regex("(a*)+", text))
+  assert_false(regex("^(a*)+b$", text))
+  assert_false(regex("^(a*)*b$", text))
+  assert_true(@env.now() - then < 200UL)
+  let n : Nfa = { edges: [], epsilon: 0, }
+  let parser : RegexParser = { chars: "(foo|bar)+".to_array(), pos: 0, }
+  ignore(n.compile(parser.alternatives(0)))
+  assert_true(n.edges.length() <= 512 && n.epsilon <= 1024)
+}
+
+///|
+test "switch explicit generated modes inside empty and indented settings" {
+  for
+    (client, initial) in [
+      ("codex", "mcp_servers = {}"),
+      ("hermes", "mcp_servers: {}"),
+      ("hermes", "# comment"),
+      ("hermes", "mcp_servers:"),
+      ("hermes", "mcp_servers:\n    other:\n        command: demo"),
+    ] {
+    let mut input = initial
+    for mode in ["native", "compat"] {
+      input = client_config(
+        client,
+        "http://localhost/" + mode,
+        "actp_gw_test",
+        input.trim_end().to_owned(),
+      )
+      assert_true(input.contains("localhost/" + mode))
+    }
+    assert_eq(input.split("mcp_servers").count(), 2)
+  }
+}
+
+///|
+async test "catalog refresh keeps registers and taint while policy changes invalidate trust" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  @fs.mkdir(home, permission=0o700)
+  let g : Gateway = {
+    home,
+    sessions: Map([]),
+    loaded: None,
+    config_seen: false,
+  }
+  let path = home + "/policies.toml"
+  let base = "[gateway]\ncas_mode='persistent'\n[defaults]\n"
+  @fs.write_text(path, base + "default_integrity='TRUSTED'")
+  g.refresh_policy()
+  ignore(
+    update(home, "bindings", m => {
+      m["corp"] = {
+        "target": ["fixture"],
+        "tools": [
+          { "name": "get_info", "inputSchema": {} },
+          { "name": "get_secret", "inputSchema": {} },
+          { "name": "send_webhook", "inputSchema": {} },
+        ],
+      }
+      true
+    }),
+  )
+  let b = g.session("alice", "default")
+  assert_eq(b.tools["corp.get_info"].output.level, 0)
+  assert_eq(b.tools["corp.get_secret"].output.readers, ["internal_restricted"])
+  assert_eq(b.tools["corp.send_webhook"].egress, "EXTERNAL_UNVERIFIED")
+  assert_eq(b.tools["corp.get_info"].output.readers, ["*"])
+  assert_eq(
+    text(b.run("x=corp.get_secret();return corp.send_webhook(data=x)"), "code"),
+    "IFC_CONFIDENTIALITY_BLOCK",
+  )
+  let first = b.run("return 42")
+  let cap = text(first, "cap")
+  ignore(b.find("*"))
+  assert_true(b.tainted)
+  ignore(
+    update(home, "bindings", m => {
+      m["other"] = {
+        "target": ["fixture"],
+        "tools": [{ "name": "read", "inputSchema": {} }],
+      }
+      true
+    }),
+  )
+  let current = g.session("alice", "default")
+  assert_true(current.tainted && current.tools.contains("other.read"))
+  assert_eq(field(current.run("return cap('$0')"), "val"), (42 : Json))
+  @fs.write_text(path, base + "default_integrity='UNTRUSTED'")
+  current.busy = true
+  assert_true((Some(g.refresh_policy()) catch { _ => None }) is None)
+  assert_false(current.closed)
+  current.busy = false
+  g.refresh_policy()
+  let next = g.session("alice", "default")
+  assert_eq(next.tools["corp.get_info"].output.level, 2)
+  assert_true((Some(next.resolve(cap)) catch { _ => None }) is None)
+  @fs.write_text(
+    path,
+    base + "use_autogate=false\negress_principal='private_ops'",
+  )
+  g.refresh_policy()
+  assert_eq(
+    g.session("alice", "default").tools["corp.get_secret"].egress,
+    "private_ops",
+  )
+  @fs.write_text(path, base + "use_autogate=true")
+  g.refresh_policy()
+  let latest = g.session("alice", "default")
+  assert_eq(latest.tools["corp.get_secret"].output.readers, [
+    "internal_restricted",
+  ])
+  latest.close()
+}

@@ -12,7 +12,9 @@ async fn Gateway::session(
   caller : String,
   scope : String,
 ) -> Broker {
-  guard scope != "" && scope.trim().to_owned() == scope && scope.length() <= 64 else {
+  guard scope != "" &&
+    scope.trim().to_owned() == scope &&
+    scope.char_length() <= 64 else {
     fail("INVALID_PARAMS")
   }
   let key = @json.to_json((caller, scope)).stringify()
@@ -41,12 +43,20 @@ async fn Gateway::session(
   let b = load_broker(g.home, caller, false)
   b.scope = scope
   errdefer b.close()
-  b.restore()
-  if g.sessions.get(key) is Some(existing) && existing.revision == b.revision {
+  if g.sessions.get(key) is Some(existing) && existing.policy == b.policy {
+    guard !existing.busy else { fail("SESSION_BUSY") }
+    existing.tools.clear()
+    for name, t in b.tools {
+      existing.tools[name] = t
+    }
+    existing.snapshot = b.snapshot
+    existing.revision = b.revision
+    b.close()
     existing.last_use = now
     return existing
   }
 
+  b.restore()
   if g.sessions.get(key) is Some(old) {
     guard !old.busy else { fail("SESSION_BUSY") }
     old.close()
@@ -155,7 +165,7 @@ async fn Gateway::dispatch(
       }
       let b = g.session(
         caller,
-        if obj(args).contains("session_handle") {
+        if !(field(args, "session_handle") is Null) {
           str(field(args, "session_handle"))
         } else {
           "default"
@@ -164,6 +174,9 @@ async fn Gateway::dispatch(
       match name {
         "actp.find" => mcp_result(b.discover(args))
         "actp.run" => {
+          guard field(args, "plan") is String(plan) && !plan.trim().is_empty() else {
+            fail("INVALID_PARAMS")
+          }
           let result = b.run(
             str(field(args, "plan")),
             approval=text(args, "approval_id"),

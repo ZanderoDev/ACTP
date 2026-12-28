@@ -53,14 +53,19 @@ async fn read_state(home : String, table : String) -> Json {
   if table == "approvals" && use_queue(home) {
     let db = database(home + "/registry.db", false)
     defer db.close()
-    return Json::object(db.queue())
+    db.exec("BEGIN")
+    let snapshot = Json::object(db.queue())
+    db.exec("COMMIT")
+    return snapshot
   }
   if table == "bindings" && owned_mode(c_path(home + "/registry.db")) != -1 {
     guard !@fs.exists(path) else { fail("AMBIGUOUS_REGISTRY") }
     let db = database(home + "/registry.db", false)
     defer db.close()
     db.exec("BEGIN")
-    return Json::object(db.catalog())
+    let snapshot = Json::object(db.catalog())
+    db.exec("COMMIT")
+    return snapshot
   }
   if owned_mode(c_path(path)) != -1 {
     if table == "cli_config" && @fs.file_size(path) > 4096 {

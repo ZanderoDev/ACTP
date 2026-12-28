@@ -145,5 +145,71 @@ async fn Execution::extract(ctx : Execution, v : Json, schema : Json) -> Json {
     )
     return checked_output(response, schema)
   }
+  if ctx.broker.home != "" && ctx.broker.scope != "" {
+    return checked_output(extract_fields(v, schema), schema)
+  }
   default_extract(v, schema)
+}
+
+///|
+/// The offline gateway only accepts explicit fields. The standalone broker also supports heuristics.
+fn extract_fields(raw : Json, schema : Json) -> Json raise {
+  let value = if field(raw, "structuredContent") is Object(o) {
+    Json::object(o)
+  } else if field(raw, "content") is Array([item]) &&
+    text(item, "type") == "text" {
+    field(item, "text")
+  } else {
+    raw
+  }
+  let data = if value is String(s) {
+    parse_json(s) catch {
+      _ => {
+        let fields = Map([])
+        for line in lines(s) {
+          if line.trim().is_empty() {
+            continue
+          }
+          let parts = line.trim().to_owned().to_array()
+          let mut pos = 0
+          while pos < parts.length() && (qword(parts[pos]) || parts[pos] == '.') {
+            pos += 1
+          }
+          let name = String::from_array(parts[:pos])
+          while pos < parts.length() && parts[pos].is_whitespace() {
+            pos += 1
+          }
+          guard name != "" &&
+            !fields.contains(name) &&
+            (parts.get(pos) == Some(':') || parts.get(pos) == Some('=')) else {
+            fail("Q_EXTRACT_VIOLATION")
+          }
+          fields[name] = js(
+            String::from_array(parts[pos + 1:]).trim().to_owned(),
+          )
+        }
+        Json::object(fields)
+      }
+    }
+  } else {
+    value
+  }
+  guard data is Object(fields) else { fail("Q_EXTRACT_VIOLATION") }
+  validate_tree(data, 0) catch {
+    _ => fail("Q_EXTRACT_VIOLATION")
+  }
+  let result = Map([])
+  for name, domain in obj(schema) {
+    guard fields.get(name) is Some(x) else { fail("Q_EXTRACT_VIOLATION") }
+    result[name] = match (domain, x) {
+      (String("bool"), String(v)) if ["true", "false"].contains(v.to_lower()) =>
+        Json::boolean(v.to_lower() == "true")
+      (String("int"), String(v)) if v.length() > 0 &&
+        v.length() <= 4 &&
+        v.to_array().iter().all(c => c.is_ascii_digit()) =>
+        @json.to_json(@string.parse_int(v, radix=10))
+      _ => x
+    }
+  }
+  Json::object(result)
 }

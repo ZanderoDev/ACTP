@@ -137,11 +137,11 @@ fn Db::save_namespace(
     ],
   )
   let rev = self.query("SELECT last_insert_rowid()")[0]
-  self.exec(
-    "UPDATE approvals SET status='REJECTED' WHERE source_id=? AND status IN ('APPROVED','PENDING')",
-    params=[id],
-  )
   if entry is Null {
+    self.exec(
+      "UPDATE approvals SET status='REJECTED' WHERE source_id=? AND status IN ('APPROVED','PENDING')",
+      params=[id],
+    )
     self.exec(
       "UPDATE sources SET status='unbound',updated_at=?,last_sync_rev=? WHERE source_id=?",
       params=[now, rev, id],
@@ -188,6 +188,10 @@ fn Db::save_namespace(
     guard !names.contains(name) else { fail("INVALID_TOOL") }
     names[name] = true
     let schema = canonical(normal_schema(t))
+    self.exec(
+      "UPDATE approvals SET status='REJECTED' WHERE source_id=? AND tool_name=? AND status IN ('APPROVED','PENDING') AND (schema_fingerprint!=? OR EXISTS(SELECT 1 FROM tools WHERE tool_name=? AND raw_name!=?))",
+      params=[id, name, hash(schema), name, raw],
+    )
     let (risk, restricted) = infer_risk(ns + "." + raw, t)
     let ifc : Json = {
       "output_readers": if restricted {
@@ -225,7 +229,7 @@ fn Db::save_namespace(
       ),
       rev,
       rev,
-      t.stringify(),
+      canonical(t),
     ])
   }
   for
@@ -234,6 +238,10 @@ fn Db::save_namespace(
       params=[id],
     ) {
     if !names.contains(name) {
+      self.exec(
+        "UPDATE approvals SET status='REJECTED' WHERE source_id=? AND tool_name=? AND status IN ('APPROVED','PENDING')",
+        params=[id, name],
+      )
       self.exec("UPDATE tools SET deleted=1,updated_rev=? WHERE tool_name=?", params=[
         rev, name,
       ])
@@ -288,4 +296,27 @@ fn catalog_tools(entry : Json) -> Array[String] raise {
   let tools = arr(field(entry, "tools")).map(canonical)
   tools.sort()
   tools
+}
+
+// Removing a pre-migration source must also work when its old name is no longer accepted.
+
+///|
+async fn remove_catalog_source(home : String, name : String) -> Json {
+  guard owned_mode(c_path(home + "/bindings.json")) == -1 else {
+    fail("AMBIGUOUS_REGISTRY")
+  }
+  let db = database(home + "/registry.db", true)
+  defer db.close()
+  db.exec("BEGIN IMMEDIATE")
+  db.init_registry()
+  guard !db
+    .query("SELECT source_id FROM sources WHERE name=? AND status='active'", params=[
+      name,
+    ])
+    .is_empty() else {
+    fail("UNKNOWN_NAMESPACE")
+  }
+  db.save_namespace(name, @json.null, @json.null)
+  db.exec("COMMIT")
+  { "ok": true }
 }
