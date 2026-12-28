@@ -1,3 +1,0 @@
-# Benchmark environment only. Install the package itself from pyproject.toml.
-# NumPy is used by bench_discovery_scale.py and suites that import it.
-numpy>=1.24.0
