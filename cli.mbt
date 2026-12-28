@@ -112,6 +112,12 @@ async fn command(opts : Options) -> Json {
       }
       @json.null
     }
+    ["bind"] if opts.command.is_empty() => {
+      @stdio.stderr.text.write_string(
+        messages(language(home, f).0)["err_bind_target"] + "\n",
+      )
+      @env.exit(2)
+    }
     ["bind", url] => bind(home, ns, js(url))
     ["bind"] if !opts.command.is_empty() =>
       bind(home, ns, @json.to_json(opts.command))

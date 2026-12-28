@@ -434,3 +434,191 @@ async test "group count collisions and compatible keys" {
   assert_eq(field(group([{}, {}]), "val"), ({ "None": 2 } : Json))
   assert_eq(field(group([]), "val"), Json::empty_object())
 }
+
+///|
+async test "planner options, partial branch types and join budget" {
+  let mut calls = 0
+  for
+    (strict, sites, code, plan) in [
+      (true, 128, "TYPE_ERROR", "x=data.read();n=x|count();return n|sort('id')"),
+      (false, 1, "BUDGET_EXCEEDED", "x=data.read();return data.read()"),
+      (
+        false, 1, "BUDGET_EXCEEDED", "return branch(True,data.read(),data.read())",
+      ),
+      (
+        true, 128, "TYPE_ERROR", "c=False;return branch(c,1,data.read())|sort('x')",
+      ),
+    ] {
+    let b = Broker::new(strict_types=strict, max_sites=sites)
+    defer b.close()
+    b.register("data.read", async fn(_) {
+      @async.pause()
+      calls += 1
+      []
+    })
+    let r = b.run(plan)
+    assert_eq(text(r, "stage"), "preflight")
+    assert_eq(text(r, "code"), code)
+  }
+  assert_eq(calls, 0)
+  let b = Broker::new(strict_types=true)
+  defer b.close()
+  b.register("data.read", async fn(_) {
+    @async.pause()
+    1
+  })
+  assert_true(
+    field(b.run("c=True;return branch(c,[],data.read())|sort('x')"), "ok")
+    is True,
+  )
+  assert_eq(text(b.run("return data.read() | count()"), "stage"), "runtime")
+  assert_eq(text(b.run("return 1 | count()"), "stage"), "preflight")
+  assert_eq(integer(field(b.run("return {'a':1}|count()"), "val")), 1)
+  let d = Broker::new(max_rows=1)
+  defer d.close()
+  assert_eq(text(d.run("return 1 | count()"), "stage"), "runtime")
+  assert_eq(
+    text(d.run("return [{'id':1}]|join([{'id':1}],on='id')"), "code"),
+    "BUDGET_EXCEEDED",
+  )
+}
+
+///|
+async test "seed 13 filter fusion differential" {
+  let a = Broker::new(fuse=false)
+  let b = Broker::new(fuse=true)
+  defer a.close()
+  defer b.close()
+  let cases = arr(parse_json(@fs.read_text("conformance/fusion.json")))
+  assert_eq(cases.length(), 100)
+  for c in cases {
+    let item = arr(c)
+    for broker in [a, b] {
+      assert_eq(field(broker.run(str(item[0])), "val"), item[1])
+    }
+  }
+  for
+    plan in [
+      "return 'a\\n\\nb'|filter(x!='b')|count()", "a=[1,2]|filter(x==1);return [a,a|count()]",
+    ] {
+    assert_eq(field(a.run(plan), "val"), field(b.run(plan), "val"))
+  }
+}
+
+///|
+test "reader and integrity Cartesian product" {
+  let labels : Array[Label] = []
+  for level in 0..<3 {
+    for readers in [["*"], [], ["a"], ["b"], ["a", "b"]] {
+      labels.push({ level, readers, })
+    }
+  }
+  for left in labels {
+    for right in labels {
+      let result = left.join(right)
+      assert_eq(result.level, left.level.max(right.level))
+      for p in ["a", "b", "other"] {
+        assert_eq(result.allows(p), left.allows(p) && right.allows(p))
+      }
+    }
+  }
+}
+
+///|
+async test "policy preflight, sink classification and single use" {
+  for
+    name in [
+      "commit", "merge", "apply", "sync_records", "sendEmail", "post", "upload",
+    ] {
+    assert_eq(infer_risk("demo." + name, {}).0, "HIGH_SINK")
+  }
+  let b = Broker::new()
+  defer b.close()
+  let calls = []
+  for (name, risk) in [("read", 0), ("save", 1)] {
+    b.register(
+      "demo." + name,
+      async fn(args) {
+        @async.pause()
+        calls.push(args)
+        "data"
+      },
+      risk~,
+      integrity=2,
+      schema={
+        "type": "object",
+        "properties": { "text": { "type": "string" } },
+      },
+    )
+  }
+  assert_eq(
+    text(b.run("x=demo.read()\nreturn demo.save(text=x)"), "code"),
+    "IFC_INTEGRITY_BLOCK",
+  )
+  assert_true(calls.is_empty())
+  let standalone = Broker::new()
+  defer standalone.close()
+  standalone.register(
+    "demo.save",
+    async fn(args) {
+      @async.pause()
+      calls.push(args)
+      "done"
+    },
+    risk=2,
+    integrity=0,
+  )
+  let token = standalone.issue_approval("demo.save", {})
+  let plan = "return demo.save()"
+  assert_true(field(standalone.run(plan, approval=token), "ok") is True)
+  assert_eq(
+    text(standalone.run(plan, approval=token), "code"),
+    "INVALID_APPROVAL",
+  )
+  assert_eq(integer(field(standalone.run(plan), "cache_hits")), 1)
+  assert_eq(calls, [Json::empty_object()])
+}
+
+///|
+test "native bilingual catalog parity and hygiene" {
+  let en = messages("en")
+  let id = messages("id")
+  assert_eq(en.length(), id.length())
+  for key, v in en {
+    assert_true(id.contains(key))
+    for s in [v, id[key]] {
+      assert_true(!s.trim().is_empty() && !s.contains("—"))
+    }
+  }
+}
+
+///|
+test "AutoGate follows schema metadata and structural keywords" {
+  let child : Json = { "description": "webhook_url password" }
+  for
+    key in [
+      "additionalProperties", "items", "anyOf", "allOf", "oneOf", "prefixItems",
+      "if", "$defs", "definitions", "default", "const",
+    ] {
+    let schema = Json::empty_object()
+    obj(schema)[key] = match key {
+      "anyOf" | "allOf" | "oneOf" | "prefixItems" => [child]
+      "$defs" | "definitions" => { "x": child }
+      "default" | "const" => field(child, "description")
+      _ => child
+    }
+    let (risk, restricted) = infer_risk("demo.getInfo", {
+      "inputSchema": schema,
+    })
+    assert_true(risk == "HIGH_SINK" && restricted)
+  }
+  for
+    schema in (
+      [
+        { "format": "uri" },
+        { "required": ["webhook_url"] },
+        { "dependentRequired": { "x": ["url"] } },
+      ] : Array[Json]) {
+    assert_eq(infer_risk("getItem", { "inputSchema": schema }).0, "HIGH_SINK")
+  }
+}

@@ -50,6 +50,7 @@ jobs:
           sparse-checkout: |
             verification
             src
+            tests
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -61,6 +62,7 @@ jobs:
           python -m pip install mcp==1.30.0
           ln -s "$PWD/_build/native/release/build/cmd/actp/actp.exe" "$VIRTUAL_ENV/bin/actp"
           python -I conformance/sqlite_interop.py "$VIRTUAL_ENV/bin/actp" reference
+          python -I conformance/cli_reference.py "$VIRTUAL_ENV/bin/actp" reference
           python -I reference/verification/wheel_e2e.py
           python -I reference/verification/soak.py --seconds 10
           python -I reference/verification/sdk_matrix.py --actp "$VIRTUAL_ENV/bin/actp"

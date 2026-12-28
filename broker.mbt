@@ -91,6 +91,7 @@ struct Broker {
   approvals : Map[String, (String, UInt64)]
   mut bits : Double
   mut bytes : Int32
+  mut cache_hits : Int32
   mut busy : Bool
 }
 
@@ -143,6 +144,7 @@ pub fn Broker::new(
     approvals: Map([]),
     bits: 0.0,
     bytes: 0,
+    cache_hits: 0,
     busy: false,
   }
 }
@@ -330,6 +332,10 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
         let a = ctx.eval(Seq(args), pc)
         let m = ctx.eval(Dict(kw), pc)
         label = label.join(a.label).join(m.label)
+        if op == "join" && a.data is Array([Array(right)]) {
+          ctx.rows += right.length()
+          guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
+        }
         pipe(v.data, op, arr(a.data), obj(m.data))
       }
     }
@@ -367,6 +373,14 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
           validate(tool.schema, m.data, 0)
           b.guard_args(tool.guards, m.data)
           let key = hash(canonical(@json.to_json((op, m.data))))
+          if b.home == "" &&
+            ctx.approval == "" &&
+            tool.risk > 0 &&
+            b.cache.get(key) is Some((expiry, cached)) &&
+            expiry > @env.now() {
+            b.cache_hits += 1
+            return { data: cached.data, label: label.join(cached.label), }
+          }
           let gated = tool.risk == 2 || label.level > 2 - tool.risk
           if gated {
             if b.home != "" {
@@ -468,6 +482,7 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
   let steps = compile(plan)
   b.stage = "preflight"
   b.verify(steps)
+  b.check_flows(steps, approval)
   b.stage = "runtime"
   for (k, e) in steps {
     let v = ctx.eval(e, trusted())
@@ -533,6 +548,7 @@ pub async fn Broker::run(
     return { "ok": false, "code": "SESSION_BUSY" }
   }
   b.journal.clear()
+  b.cache_hits = 0
   b.busy = true
   b.requested = ""
   defer {
@@ -575,6 +591,9 @@ pub async fn Broker::run(
   }
   if rollback_on_error && field(response, "ok") is False {
     b.rollback(response)
+  }
+  if b.cache_hits > 0 {
+    obj(response)["cache_hits"] = @json.to_json(b.cache_hits)
   }
   b.checkpoint()
   response

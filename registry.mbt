@@ -58,6 +58,9 @@ async fn read_state(home : String, table : String) -> Json {
     return Json::object(db.catalog())
   }
   if @fs.exists(path) {
+    if table == "cli_config" && @fs.file_size(path) > 4096 {
+      fail("INVALID_STATE")
+    }
     guard @fs.kind(path, follow_symlink=false) == Regular &&
       @fs.file_size(path) <= 16777216L else {
       fail("INVALID_STATE")

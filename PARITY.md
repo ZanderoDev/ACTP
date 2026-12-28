@@ -48,7 +48,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:90 Invariants.test_mode_binding | registry.mbt | Open |
 | test_beta_invariants.py:102 Invariants.test_cache_labels_without_repeating_write | broker.mbt | Open |
 | test_beta_invariants.py:113 Invariants.test_annotation_pin | broker.mbt | Open |
-| test_beta_invariants.py:121 Invariants.test_schema_traversal | registration.mbt, schema.mbt | Open |
+| test_beta_invariants.py:121 Invariants.test_schema_traversal | autogate.mbt | Verified · AutoGate follows schema metadata and structural keywords |
 | test_beta_invariants.py:129 Invariants.test_assignment_conflict | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:136 Invariants.test_init_symlink | broker.mbt | Open |
 | test_beta_invariants.py:146 Invariants.test_key_rotation | auth.mbt | Open |
@@ -69,7 +69,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:252 Invariants.test_ttl | broker.mbt | Open |
 | test_beta_invariants.py:257 Invariants.test_ephemeral_tokens | auth.mbt | Open |
 | test_beta_invariants.py:265 Invariants.test_notification | gateway.mbt | Open |
-| test_beta_invariants.py:272 Invariants.test_partial_union | registration.mbt, schema.mbt | Open |
+| test_beta_invariants.py:272 Invariants.test_partial_union | verify.mbt | Verified · planner options, partial branch types and join budget |
 | test_beta_invariants.py:280 Invariants.test_stdio_decode | transport.mbt | Open |
 | test_beta_invariants.py:287 Invariants.test_redirect | transport.mbt | Open |
 | test_beta_invariants.py:293 Invariants.test_namespace | registry.mbt | Open |
@@ -116,7 +116,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:688 Invariants.test_close_after_success | broker.mbt | Open |
 | test_beta_invariants.py:696 Invariants.test_interrupt_recovery | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:702 Invariants.test_lock_check | broker.mbt | Open |
-| test_beta_invariants.py:707 Invariants.test_schema_hints | registration.mbt, schema.mbt | Open |
+| test_beta_invariants.py:707 Invariants.test_schema_hints | autogate.mbt | Verified · AutoGate follows schema metadata and structural keywords |
 | test_beta_invariants.py:712 Invariants.test_text_null | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:717 Invariants.test_unsupported_constraints | registration.mbt, schema.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
 | test_beta_invariants.py:722 Invariants.test_signed_fallback | broker.mbt | Open |
@@ -145,15 +145,15 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_reliability.py:196 Reliability.test_vault_error_chain | broker.mbt | Open |
 | test_beta_reliability.py:212 Reliability.test_expired_session | broker.mbt | Open |
 | test_beta_reliability.py:224 Reliability.test_regex | regex.mbt | Open |
-| test_cli_i18n.py:34 TestCLIBilingual.test_message_catalog_parity_and_hygiene | i18n.mbt | Open |
-| test_cli_i18n.py:43 TestCLIBilingual.test_default_en_does_not_create_state_dir | i18n.mbt | Open |
-| test_cli_i18n.py:55 TestCLIBilingual.test_set_and_persist_id_and_en | i18n.mbt | Open |
-| test_cli_i18n.py:91 TestCLIBilingual.test_precedence_cli_flag_over_env_over_config | cli.mbt | Open |
-| test_cli_i18n.py:115 TestCLIBilingual.test_invalid_language_rejected_without_overwriting_saved_config | i18n.mbt | Open |
-| test_cli_i18n.py:136 TestCLIBilingual.test_corrupt_and_oversized_config_fall_back_safely | i18n.mbt | Open |
-| test_cli_i18n.py:154 TestCLIBilingual.test_symlink_config_rejected_on_write_and_ignored_on_read | i18n.mbt | Open |
-| test_cli_i18n.py:173 TestCLIBilingual.test_doctor_and_run_unaffected_after_setting_id | i18n.mbt | Open |
-| test_cli_i18n.py:190 TestCLIBilingual.test_bind_missing_target_localized_and_lang_flag_before_double_dash | registry.mbt | Open |
+| test_cli_i18n.py:34 TestCLIBilingual.test_message_catalog_parity_and_hygiene | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:43 TestCLIBilingual.test_default_en_does_not_create_state_dir | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:55 TestCLIBilingual.test_set_and_persist_id_and_en | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:91 TestCLIBilingual.test_precedence_cli_flag_over_env_over_config | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:115 TestCLIBilingual.test_invalid_language_rejected_without_overwriting_saved_config | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:136 TestCLIBilingual.test_corrupt_and_oversized_config_fall_back_safely | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:154 TestCLIBilingual.test_symlink_config_rejected_on_write_and_ignored_on_read | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:173 TestCLIBilingual.test_doctor_and_run_unaffected_after_setting_id | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
+| test_cli_i18n.py:190 TestCLIBilingual.test_bind_missing_target_localized_and_lang_flag_before_double_dash | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
 | test_conformance.py:15 Conformance.test_reference | conformance_wbtest.mbt | Verified · reference vectors |
 | test_conformance.py:18 Conformance.test_planned | conformance_wbtest.mbt | Verified · reference vectors |
 | test_gateway_boundaries.py:48 Boundaries.test_guard_order | guards.mbt | Open |
@@ -224,15 +224,15 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_mcp_schema_bridge.py:256 BridgeCases.test_upstream_tool_error_preserved | schema.mbt, transport.mbt | Open |
 | test_numeric_order.py:7 NumericOrder.test_exact_order | pipes.mbt | Verified · numeric and signed plan regressions |
 | test_planning.py:10 PlanningTests.test_compatibility | verify.mbt | Open |
-| test_planning.py:22 PlanningTests.test_preflight | verify.mbt | Open |
+| test_planning.py:22 PlanningTests.test_preflight | verify.mbt | Verified · planner options, partial branch types and join budget |
 | test_planning.py:47 PlanningTests.test_limits | verify.mbt | Open |
-| test_planning.py:62 PlanningTests.test_dynamic_and_strict | verify.mbt | Open |
-| test_planning.py:73 PlanningTests.test_fusion_differential | verify.mbt | Open |
-| test_planning.py:92 PlanningTests.test_join_budget | verify.mbt | Open |
-| test_planning.py:99 LabelModelTests.test_reader_and_integrity_product | verify.mbt | Open |
-| test_policy_defaults.py:7 PolicyTests.test_classification | autogate.mbt | Open |
-| test_policy_defaults.py:11 PolicyTests.test_integrity | policies.mbt | Open |
-| test_policy_defaults.py:20 PolicyTests.test_single_use | policies.mbt | Open |
+| test_planning.py:62 PlanningTests.test_dynamic_and_strict | verify.mbt | Verified · planner options, partial branch types and join budget |
+| test_planning.py:73 PlanningTests.test_fusion_differential | broker.mbt | Verified · seed 13 filter fusion differential |
+| test_planning.py:92 PlanningTests.test_join_budget | verify.mbt | Verified · planner options, partial branch types and join budget |
+| test_planning.py:99 LabelModelTests.test_reader_and_integrity_product | broker.mbt | Verified · reader and integrity Cartesian product |
+| test_policy_defaults.py:7 PolicyTests.test_classification | broker.mbt | Verified · policy preflight, sink classification and single use |
+| test_policy_defaults.py:11 PolicyTests.test_integrity | broker.mbt | Verified · policy preflight, sink classification and single use |
+| test_policy_defaults.py:20 PolicyTests.test_single_use | broker.mbt | Verified · policy preflight, sink classification and single use |
 | test_policy_defaults.py:31 PolicyTests.test_gateway | policies.mbt | Open |
 | test_policy_lifecycle.py:36 Lifecycle.test_live_risk | broker.mbt | Open |
 | test_policy_lifecycle.py:44 Lifecycle.test_source_generation | broker.mbt | Open |

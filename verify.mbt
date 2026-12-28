@@ -94,6 +94,15 @@ fn infer(e : Expr, types : Map[String, String]) -> String raise {
     Var(k) => types.get(k).unwrap_or("?")
     Lit(String(_)) | Call("template", _, _) => "string"
     Lit(_) => "scalar"
+    Call("branch", [_, l, r], _) => {
+      let left = infer(l, types)
+      let right = infer(r, types)
+      if left == right {
+        left
+      } else {
+        left + "," + right
+      }
+    }
     Dict(_) | Call("q_extract", _, _) => "object"
     Seq(_) => "array"
     Bin("|", left, Call(op, _, _)) => {
@@ -105,7 +114,9 @@ fn infer(e : Expr, types : Map[String, String]) -> String raise {
         "lines" => ["array", "string", "object", "scalar"]
         _ => ["array"]
       }
-      guard kind == "?" || allowed.contains(kind) else { fail("TYPE_ERROR") }
+      guard kind.split(",").all(t => t == "?" || allowed.contains(t.to_owned())) else {
+        fail("TYPE_ERROR")
+      }
       match op {
         "count" => "scalar"
         "group_count" => "object"
@@ -115,5 +126,76 @@ fn infer(e : Expr, types : Map[String, String]) -> String raise {
       }
     }
     _ => "?"
+  }
+}
+
+///|
+/// Propagate argument and branch labels before invoking the first handler.
+fn Broker::check_flows(
+  b : Broker,
+  steps : Array[(String, Expr)],
+  approval : String,
+) -> Unit raise {
+  let vars : Map[String, Label] = Map([])
+  let mut matched = 0
+  fn flow(x : Expr, pc : Label) -> Label raise {
+    match x {
+      Lit(_) => pc
+      Var(k) => pc.join(vars.get(k).unwrap_or(trusted()))
+      Seq(items) => {
+        let mut result = pc
+        for item in items {
+          result = result.join(flow(item, pc))
+        }
+        result
+      }
+      Dict(m) => flow(Seq(m.values().collect()), pc)
+      Bin("|", left, Call("filter", _, _)) => flow(left, pc)
+      Bin(_, left, right) => flow(left, pc).join(flow(right, pc))
+      Call("branch", [condition, left, right], _) => {
+        let nested = flow(condition, pc)
+        flow(left, nested).join(flow(right, nested))
+      }
+      Call("q_extract", [arg], _) => {
+        let v = flow(arg, pc)
+        pc.join({ level: v.level.min(1), readers: v.readers, })
+      }
+      Call(raw, a, kw) => {
+        let name = b.resolve_name(raw)
+        let inputs = flow(Seq(a), pc).join(flow(Dict(kw), pc))
+        guard b.tools.get(name) is Some(tool) else { return inputs }
+        let args = Some(literal(Dict(kw))) catch { _ => None }
+        if args is Some(data) {
+          validate(tool.schema, data, 0)
+        }
+        guard inputs.allows(tool.egress) else {
+          fail("IFC_CONFIDENTIALITY_BLOCK")
+        }
+        let approved = if approval != "" &&
+          b.home == "" &&
+          b.approvals.get(approval) is Some((key, exp)) &&
+          exp > @env.now() &&
+          args is Some(data) {
+          key == hash(canonical(@json.to_json((name, data))))
+        } else {
+          false
+        }
+        if approved {
+          matched += 1
+        }
+        if inputs.level > 2 - tool.risk &&
+          !approved &&
+          (approval == "" || b.home == "") {
+          fail("IFC_INTEGRITY_BLOCK")
+        }
+        inputs.join(tool.output)
+      }
+    }
+  }
+  for (key, e) in steps {
+    vars[key] = flow(e, trusted())
+  }
+  if b.home == "" && approval != "" && matched != 1 {
+    fail("INVALID_APPROVAL")
   }
 }
