@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn canonicalize_text(String) -> String
+
 pub async fn cli(Array[String]) -> Unit
 
 pub fn estimate_bpe_approx(@json.Json) -> Int32

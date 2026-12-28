@@ -15,3 +15,10 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/crypto/sha256",
 }
+
+pkgtype(kind: "library")
+
+options(
+  "native-stub": [ "native.c" ],
+  link: { "native": { "cc-link-flags": "-licuuc -lsqlite3 -lyaml" } },
+)

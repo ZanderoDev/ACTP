@@ -1,6 +1,6 @@
 ///|
 fn words(input : String) -> Array[String] {
-  let chars = input.to_array()
+  let chars = canonicalize_text(input).to_array()
   let tokens = []
   let mut token = StringBuilder()
   for i, c in chars {

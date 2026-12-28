@@ -12,7 +12,7 @@ Pasang dependensi kompilasi dan [toolchain resmi MoonBit](https://www.moonbitlan
 
 ```sh
 sudo apt update
-sudo apt install -y git curl ca-certificates build-essential
+sudo apt install -y git curl ca-certificates build-essential libicu-dev libsqlite3-dev libyaml-dev
 curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
 export PATH="$HOME/.moon/bin:$HOME/.local/bin:$PATH"
 moon version --all

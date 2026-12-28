@@ -2,21 +2,23 @@
 async test "reference vectors" {
   let vectors = parse_json(@fs.read_text("conformance/cases.json"))
   let rows = field(vectors, "rows")
-  for vector in arr(field(vectors, "cases")) {
-    let a = arr(vector)
-    let b = Broker::new()
-    b.register(
-      "logs.query",
-      async fn(_) {
-        @async.pause()
-        rows
-      },
-      integrity=0,
-    )
-    let result = b.run(str(a[1]))
-    if field(result, "val") != a[2] {
-      println(display(a[0]) + " " + result.stringify())
-      assert_true(false)
+  for fuse in [false, true] {
+    for vector in arr(field(vectors, "cases")) {
+      let a = arr(vector)
+      let b = Broker::new(fuse~, strict_types=fuse)
+      b.register(
+        "logs.query",
+        async fn(_) {
+          @async.pause()
+          rows
+        },
+        integrity=0,
+      )
+      let result = b.run(str(a[1]))
+      if field(result, "val") != a[2] {
+        println(display(a[0]) + " " + result.stringify())
+        assert_true(false)
+      }
     }
   }
 }

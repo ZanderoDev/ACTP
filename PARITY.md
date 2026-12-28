@@ -154,8 +154,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_cli_i18n.py:154 TestCLIBilingual.test_symlink_config_rejected_on_write_and_ignored_on_read | i18n.mbt | Open |
 | test_cli_i18n.py:173 TestCLIBilingual.test_doctor_and_run_unaffected_after_setting_id | i18n.mbt | Open |
 | test_cli_i18n.py:190 TestCLIBilingual.test_bind_missing_target_localized_and_lang_flag_before_double_dash | registry.mbt | Open |
-| test_conformance.py:15 Conformance.test_reference | conformance_wbtest.mbt | Open |
-| test_conformance.py:18 Conformance.test_planned | conformance_wbtest.mbt | Open |
+| test_conformance.py:15 Conformance.test_reference | conformance_wbtest.mbt | Verified · reference vectors |
+| test_conformance.py:18 Conformance.test_planned | conformance_wbtest.mbt | Verified · reference vectors |
 | test_gateway_boundaries.py:48 Boundaries.test_guard_order | guards.mbt | Open |
 | test_gateway_boundaries.py:59 Boundaries.test_confidentiality | gateway.mbt | Open |
 | test_gateway_boundaries.py:70 Boundaries.test_untrusted_schema_view | registration.mbt, schema.mbt | Open |
@@ -333,7 +333,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | src/actp_core.py:1009 ACTPBroker._remember_write | broker.mbt, pipes.mbt | Open |
 | src/actp_core.py:1017 ACTPBroker._call_handler_with_timeout | broker.mbt, pipes.mbt | Open |
 | src/actp_core.py:1034 ACTPBroker.run | broker.mbt, pipes.mbt | Open |
-| src/actp_extensions.py:39 canonicalize_text | autogate.mbt, extraction.mbt, ranking.mbt | Open |
+| src/actp_extensions.py:39 canonicalize_text | unicode.mbt | Verified · canonical Unicode before tokenization |
 | src/actp_extensions.py:46 _split_camel_case | cas.mbt, persistent.mbt | Open |
 | src/actp_extensions.py:52 _words | autogate.mbt, extraction.mbt, ranking.mbt | Open |
 | src/actp_extensions.py:56 _trigrams | autogate.mbt, extraction.mbt, ranking.mbt | Open |
@@ -689,18 +689,18 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 
 ## Conformance
 
-- count · conformance_wbtest.mbt · Open
-- empty · conformance_wbtest.mbt · Open
-- boundary · conformance_wbtest.mbt · Open
-- compound · conformance_wbtest.mbt · Open
-- project · conformance_wbtest.mbt · Open
-- group · conformance_wbtest.mbt · Open
-- descending · conformance_wbtest.mbt · Open
-- slice · conformance_wbtest.mbt · Open
-- binding · conformance_wbtest.mbt · Open
-- chain · conformance_wbtest.mbt · Open
-- bell · conformance_wbtest.mbt · Open
-- bell-class · conformance_wbtest.mbt · Open
-- not-bell · conformance_wbtest.mbt · Open
-- bell-range · conformance_wbtest.mbt · Open
-- literal-backslash · conformance_wbtest.mbt · Open
+- count · conformance_wbtest.mbt · Verified in both planner modes
+- empty · conformance_wbtest.mbt · Verified in both planner modes
+- boundary · conformance_wbtest.mbt · Verified in both planner modes
+- compound · conformance_wbtest.mbt · Verified in both planner modes
+- project · conformance_wbtest.mbt · Verified in both planner modes
+- group · conformance_wbtest.mbt · Verified in both planner modes
+- descending · conformance_wbtest.mbt · Verified in both planner modes
+- slice · conformance_wbtest.mbt · Verified in both planner modes
+- binding · conformance_wbtest.mbt · Verified in both planner modes
+- chain · conformance_wbtest.mbt · Verified in both planner modes
+- bell · conformance_wbtest.mbt · Verified in both planner modes
+- bell-class · conformance_wbtest.mbt · Verified in both planner modes
+- not-bell · conformance_wbtest.mbt · Verified in both planner modes
+- bell-range · conformance_wbtest.mbt · Verified in both planner modes
+- literal-backslash · conformance_wbtest.mbt · Verified in both planner modes
