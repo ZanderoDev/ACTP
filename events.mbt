@@ -11,6 +11,7 @@ fn validate_session_header(value : String) -> Unit raise {
 fn rpc_json(bytes : Bytes) -> Json raise {
   try {
     let value = parse_json(@utf8.decode(bytes))
+    validate_tree(value, 0)
     guard value is Object(_) else { fail("UPSTREAM_PROTOCOL_ERROR") }
     value
   } catch {

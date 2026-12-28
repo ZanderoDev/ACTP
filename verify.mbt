@@ -150,9 +150,11 @@ fn Broker::check_flows(
   b : Broker,
   steps : Array[(String, Expr)],
   approval : String,
+  authorized : Json,
 ) -> Unit raise {
   let vars : Map[String, Label] = Map([])
   let mut matched = 0
+  let mut writes = false
   fn flow(x : Expr, pc : Label) -> Label raise {
     match x {
       Lit(_) => pc
@@ -181,7 +183,13 @@ fn Broker::check_flows(
       }
       Call(raw, a, kw) => {
         let name = b.resolve_name(raw)
-        let inputs = flow(Seq(a), pc).join(flow(Dict(kw), pc))
+        let mut inputs = flow(Seq(a), pc)
+        let labels = Map([])
+        for k, e in kw {
+          let l = flow(e, pc)
+          labels[k] = l
+          inputs = inputs.join(l)
+        }
         guard b.tools.get(name) is Some(tool) else { return inputs }
         let args = Some(literal(Dict(kw))) catch { _ => None }
         if args is Some(data) {
@@ -190,22 +198,42 @@ fn Broker::check_flows(
         guard inputs.allows(tool.egress) else {
           fail("IFC_CONFIDENTIALITY_BLOCK")
         }
-        let approved = if approval != "" &&
-          b.home == "" &&
-          b.approvals.get(approval) is Some((key, exp)) &&
-          exp > @env.now() &&
-          args is Some(data) {
-          key == hash(canonical(@json.to_json((name, data))))
+        let approved = if approval == "" {
+          false
+        } else if b.home != "" {
+          text(authorized, "tool") == name &&
+          (
+            args is None ||
+            (
+              args is Some(v) &&
+              canonical(v) == canonical(field(authorized, "args"))
+            )
+          )
+        } else if b.approvals.get(approval) is Some((key, exp, n)) &&
+          n == name &&
+          exp > @env.now() {
+          args is None ||
+          (args is Some(v) && key == hash(canonical(@json.to_json((name, v)))))
         } else {
           false
         }
         if approved {
+          if writes && args is None {
+            fail("INVALID_APPROVAL")
+          }
           matched += 1
         }
-        if inputs.level > 2 - tool.risk &&
-          !approved &&
-          (approval == "" || b.home == "") {
+        if tool.risk == 2 && b.home != "" && approval != "" && !approved {
+          fail("INVALID_APPROVAL")
+        }
+        if !approved && b.requires_approval(tool, pc, labels) {
           fail("IFC_INTEGRITY_BLOCK")
+        }
+        if tool.risk == 2 && !approved && b.tainted && b.home == "" {
+          fail("IFC_CONTROL_PLANE_BLOCK")
+        }
+        if tool.risk > 0 {
+          writes = true
         }
         inputs.join(tool.output)
       }
@@ -214,7 +242,36 @@ fn Broker::check_flows(
   for (key, e) in steps {
     vars[key] = flow(e, trusted())
   }
-  if b.home == "" && approval != "" && matched != 1 {
+  if approval != "" && matched != 1 {
     fail("INVALID_APPROVAL")
   }
+}
+
+///|
+fn Broker::requires_approval(
+  b : Broker,
+  t : Tool,
+  pc : Label,
+  labels : Map[String, Label],
+) -> Bool {
+  let limit = 2 - t.risk
+  if pc.level > limit {
+    return true
+  }
+  for k, label in labels {
+    let allowed = t.param_limits.get(k).unwrap_or(limit)
+    if label.level <= allowed {
+      continue
+    }
+    if t.risk == 2 &&
+      !t.param_limits.contains(k) &&
+      pc.level == 0 &&
+      !b.tainted &&
+      label.level == 1 &&
+      t.guards.iter().any(g => text(g, "arg") == k) {
+      continue
+    }
+    return true
+  }
+  false
 }

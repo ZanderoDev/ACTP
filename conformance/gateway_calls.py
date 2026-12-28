@@ -101,11 +101,40 @@ with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Pe
         assert pending["code"]=="APPROVAL_REQUIRED" and not calls,pending
         aid=pending["approval_id"]
         cli("approve",aid)
+        retry=run(plan)
+        assert retry["approval_id"]==aid and "approval_id" in retry["hint"]
+        assert len(cli("approvals","list")["approvals"])==1
+        assert rpc("actp.run",{"plan":"return 1","session_handle":"a"*65})["isError"]
         result=run(plan,approval_id=aid)
         assert result["ok"],result
         assert calls==[("commit",{"n":2})]
         assert run(plan,approval_id=aid)["code"]=="INVALID_APPROVAL"
         assert len(calls)==1
+        calls.clear()
+        dynamic="n = 1; return demo.commit(n=n)"
+        aid=run(dynamic)["approval_id"]
+        cli("approve",aid)
+        assert run(dynamic)["code"]=="APPROVAL_REQUIRED" and not calls
+        assert run(dynamic,approval_id=aid)["ok"]
+        assert calls==[("commit",{"n":1})]
+        calls.clear()
+        ids=[run(f"return demo.commit(n={n})")["approval_id"] for n in (3,4)]
+        for key in ids:
+            cli("approve",key)
+        assert not run("v=demo.commit(n=3); return demo.commit(n=4)",approval_id=ids[0])["ok"]
+        assert not calls
+        assert len([a for a in cli("approvals","list")["approvals"] if a["status"]=="APPROVED"])==2
+        other=rpc("demo.commit",{"n":3})["structuredContent"]
+        assert other["approval_id"] not in ids and not calls
+        cli("approve",other["approval_id"])
+        assert run("return demo.commit(n=3)",approval_id=other["approval_id"])["code"]=="INVALID_APPROVAL"
+        assert run("return demo.commit(n=3)",approval_id=ids[0])["ok"]
+        assert not rpc("demo.commit",{"n":3})["isError"]
+        assert len(calls)==2
+        cli("unbind","demo")
+        assert any(a["status"]=="REJECTED" for a in cli("approvals","list")["approvals"])
+        assert run("return demo.commit(n=4)",approval_id=ids[1])["code"]=="INVALID_APPROVAL"
+        assert len(calls)==2
     finally:
         server.terminate()
         server.wait(timeout=5)

@@ -161,7 +161,6 @@ async fn token_create(
   let harness = harness.trim().to_owned()
   guard principal != "" &&
     harness != "" &&
-    !scopes.is_empty() &&
     scopes.iter().all(s => s == "mcp:native" || s == "mcp:compat") else {
     fail("INVALID_PARAMS")
   }

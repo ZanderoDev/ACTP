@@ -304,6 +304,7 @@ pub fn Broker::find(
     result["t"] = Json::array(items)
   }
   if tainted {
+    b.tainted = true
     result["control_plane_taint"] = "UNTRUSTED"
     result["untrusted_metadata"] = true
   }

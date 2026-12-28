@@ -126,6 +126,7 @@ fn Broker::discover(b : Broker, args : Json) -> Json raise {
       continue
     }
     let t = b.tools[name]
+    b.tainted = true
     let item : Json = {
       "tool_name": js(name),
       "namespace": field(entry, "namespace"),

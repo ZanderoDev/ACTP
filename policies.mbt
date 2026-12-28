@@ -120,7 +120,7 @@ fn parse_policy(source : String) -> Json raise {
 ///|
 async fn read_policy(home : String) -> Json {
   let path = home + "/policies.toml"
-  if !@fs.exists(path) {
+  if owned_mode(c_path(path)) == -1 {
     if @fs.exists(home + "/policy.json") {
       return read_state(home, "policy")
     }

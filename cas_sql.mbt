@@ -21,50 +21,6 @@ fn session_id(user : String, scope : String) -> String {
 }
 
 ///|
-async fn master_key(home : String) -> (String, Bytes) {
-  let path = home + "/master.key"
-  let lock = @fs.open(
-    home + "/master.lock",
-    mode=ReadWrite,
-    create_mode=OpenOrCreate,
-    permission=0o600,
-  )
-  defer lock.close()
-  lock.lock(Exclusive)
-  if owned_mode(c_path(path)) == -1 {
-    let doc : Json = {
-      "active_key_id": "k1",
-      "keys": { "k1": js(random_id()) },
-    }
-    let tmp = path + "." + random_id()
-    @fs.write_text(
-      tmp,
-      doc.stringify(),
-      permission=0o600,
-      create_mode=CreateNew,
-      sync=Full,
-    )
-    errdefer @fs.remove(tmp, allow_missing=true)
-    @fs.rename(tmp, path, replace=false)
-  }
-  guard owned_mode(c_path(path)) == 0o100600 && @fs.file_size(path) <= 8388608L else {
-    fail("INVALID_KEY")
-  }
-  let doc = parse_json(@fs.read_text(path))
-  let kid = str(field(doc, "active_key_id"))
-  let keys = obj(field(doc, "keys"))
-  for name, v in keys {
-    guard !name.trim().is_empty() &&
-      str(v).length() == 64 &&
-      @hex.decode(str(v)).length() == 32 else {
-      fail("INVALID_KEY")
-    }
-  }
-  guard keys.get(kid) is Some(key) else { fail("INVALID_KEY") }
-  (kid, @hex.decode(str(key)))
-}
-
-///|
 fn session_key(
   kid : String,
   master : Bytes,
@@ -73,15 +29,7 @@ fn session_key(
   policy : Json,
 ) -> Bytes {
   let rev = hash(ascii_json(canonical(field(policy, "$toml"))))[:16].to_owned()
-  let parts = ["cas-session-ifc-v1:" + rev, "local", user, sid]
-  let info = if parts.iter().any(p => p.contains("|")) {
-    "actp-hkdf-v2:" + ascii_json(@json.to_json(parts).stringify())
-  } else {
-    "actp-hkdf-v1|" + parts.join("|")
-  }
-  let salt = @sha256.sum256(@utf8.encode("actp-salt-v1|" + kid + "|local"))
-  let prk = @hmac.sum(Sha256, key=salt, master)
-  @hmac.sum(Sha256, key=prk, @utf8.encode(info + "\u{1}"))
+  derive_bytes(kid, master, "local", user, sid, "cas-session-ifc-v1:" + rev, 32)
 }
 
 ///|
@@ -127,6 +75,9 @@ async fn Broker::open_cas(b : Broker, name : String) -> Unit {
   b.sid = session_id(b.caller, b.scope)
   b.key = Some(session_key(kid, master, b.caller, b.sid, b.policy))
   let db = database(b.home + "/cas.db", true)
+  if owned_mode(c_path(b.home + "/cas.db")) != 0o100600 {
+    @fs.chmod(b.home + "/cas.db", 0o600)
+  }
   defer db.close()
   db.exec("BEGIN IMMEDIATE")
   db.init_cas()
@@ -225,6 +176,9 @@ fn cas_info(data : Json) -> (String, Json) raise {
 ///|
 async fn Broker::write_cas(b : Broker) -> Unit {
   let db = database(b.home + "/cas.db", true)
+  if owned_mode(c_path(b.home + "/cas.db")) != 0o100600 {
+    @fs.chmod(b.home + "/cas.db", 0o600)
+  }
   defer db.close()
   let rows = []
   for id, expiry in b.expires {

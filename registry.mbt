@@ -6,9 +6,14 @@ async fn update(
   table : String,
   change : (Map[String, Json]) -> Json raise,
 ) -> Json {
+  check_output(home)
   @fs.mkdir(home, permission=0o700, recursive=true, allow_existing=true)
+  let name = home +
+    (if table == "tokens" { "/tokens.lock" } else { "/state.lock" })
+  let mode = owned_mode(c_path(name))
+  guard mode == -1 || mode == 0o100600 else { fail("INVALID_LOCK") }
   let lock = @fs.open(
-    home + (if table == "tokens" { "/tokens.lock" } else { "/state.lock" }),
+    name,
     mode=ReadWrite,
     create_mode=OpenOrCreate,
     permission=0o600,
@@ -57,7 +62,7 @@ async fn read_state(home : String, table : String) -> Json {
     db.exec("BEGIN")
     return Json::object(db.catalog())
   }
-  if @fs.exists(path) {
+  if owned_mode(c_path(path)) != -1 {
     if table == "cli_config" && @fs.file_size(path) > 4096 {
       fail("INVALID_STATE")
     }
@@ -67,6 +72,10 @@ async fn read_state(home : String, table : String) -> Json {
     }
     let doc = parse_json(@fs.read_text(path))
     if table == "tokens" {
+      if field(doc, "tokens") is Object(_) &&
+        owned_mode(c_path(path)) != 0o100600 {
+        fail("INVALID_TOKEN_STORE")
+      }
       token_records(doc)
     } else {
       doc

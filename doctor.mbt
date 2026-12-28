@@ -11,6 +11,7 @@ async fn doctor(home : String, caller : String, init : Bool) -> Json {
     ok = ok && passed
   }
   if init {
+    check_output(home)
     @fs.mkdir(home, permission=0o700, recursive=true, allow_existing=true)
     guard @fs.kind(home, follow_symlink=false) == Directory else {
       fail("INVALID_PATH")
@@ -45,7 +46,13 @@ async fn doctor(home : String, caller : String, init : Bool) -> Json {
   }
   let exists = @fs.exists(home) &&
     @fs.kind(home, follow_symlink=false) == Directory
-  report("home_dir", exists, home)
+  report("home_dir", exists && owned_mode(c_path(home)) == 0o40700, home)
+  for name in ["policies.lock", "tokens.lock", "master.lock", "state.lock"] {
+    let mode = owned_mode(c_path(home + "/" + name))
+    if mode != -1 {
+      report(name + "_permissions", mode == 0o100600, name)
+    }
+  }
   try {
     let records = obj(read_state(home, "tokens"))
     let active = records
@@ -59,6 +66,24 @@ async fn doctor(home : String, caller : String, init : Bool) -> Json {
   let mut count = 0
   try {
     let policy = read_policy(home)
+    if text(field(field(policy, "$toml"), "gateway"), "cas_mode") ==
+      "persistent" {
+      let path = home + "/cas.db"
+      let mode = owned_mode(c_path(path))
+      report("cas.db_permissions", mode == 0o100600, path)
+      let healthy = try {
+        let db = database(path, false)
+        defer db.close()
+        db.query("PRAGMA integrity_check") == ["ok"] &&
+        db.query(
+          "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('cas_objects','cas_meta')",
+        ) ==
+        ["2"]
+      } catch {
+        _ => false
+      }
+      report("cas_db_integrity", healthy, path)
+    }
     let host = text(
       field(field(policy, "$toml"), "gateway"),
       "host",

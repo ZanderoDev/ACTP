@@ -1317,3 +1317,306 @@ async test "reject invalid tool schemas at construction and preserve strict pred
   }
   assert_true(field(b.run("return [] | filter(__x == 1)"), "ok") is False)
 }
+
+///|
+async test "guarded endorsements, private references, tables and tainted discovery" {
+  let b = Broker::new(extractor=async fn(raw, _) {
+    @async.pause()
+    {
+      "amount": if str(raw).contains("500") {
+        (500 : Json)
+      } else {
+        (2400 : Json)
+      },
+      "vendor": "acme",
+    }
+  })
+  defer b.close()
+  b.register(
+    "policy.limits",
+    async fn(_) {
+      @async.pause()
+      { "max_amount": 1000, "allowed_vendors": ["acme", "globex"] }
+    },
+    integrity=0,
+  )
+  b.register("mail.fetch", async fn(a) {
+    @async.pause()
+    field(a, "body")
+  })
+  assert_eq(text(b.run("return policy.limits()"), "reg"), "$0")
+  assert_eq(text(b.run("return mail.fetch(body='500 acme')"), "reg"), "$1")
+  let mut paid = 0
+  b.register(
+    "pay.transfer",
+    async fn(a) {
+      @async.pause()
+      paid += 1
+      { "paid": field(a, "amount"), "to": field(a, "vendor") }
+    },
+    risk=2,
+    integrity=0,
+    guards=[
+      { "arg": "amount", "op": ">", "value": 0 },
+      { "arg": "amount", "op": "<=", "ref": "$0", "ref_key": "max_amount" },
+      { "arg": "vendor", "op": "in", "ref": "$0", "ref_key": "allowed_vendors" },
+      { "arg": "vendor", "op": "startswith", "value": "ac" },
+    ],
+  )
+  let plan = "m=mail.fetch(body='Please pay 500 to acme'); q=q_extract(m,schema={'amount':'int','vendor':['acme','evilcorp']}); amt=get(q,'amount'); vnd=get(q,'vendor'); return pay.transfer(amount=amt,vendor=vnd)"
+  assert_eq(field(b.run(plan), "val"), ({ "paid": 500, "to": "acme" } : Json))
+  assert_eq(
+    text(b.run(plan.replace(old="500", new="2400")), "code"),
+    "VALUE_GUARD_VIOLATION",
+  )
+  assert_eq(
+    text(
+      b.run(
+        "v=mail.fetch(body='acme'); return pay.transfer(amount=100,vendor=v)",
+      ),
+      "code",
+    ),
+    "IFC_INTEGRITY_BLOCK",
+  )
+  b.register(
+    "pay.loose",
+    async fn(_) {
+      @async.pause()
+      1
+    },
+    risk=2,
+    guards=[{ "arg": "amount", "op": "<=", "value": 1000 }],
+  )
+  for value in ["100.5", "True", "'100'"] {
+    assert_eq(
+      text(b.run("return pay.loose(amount=" + value + ")"), "code"),
+      "GUARD_TYPE_MISMATCH",
+    )
+  }
+  b.register(
+    "pay.badref",
+    async fn(_) {
+      @async.pause()
+      1
+    },
+    risk=2,
+    guards=[{ "arg": "vendor", "op": "==", "ref": "$1" }],
+  )
+  assert_eq(
+    text(b.run("return pay.badref(vendor='500 acme')"), "code"),
+    "GUARD_UNTRUSTED_REF",
+  )
+  let sec = b.save({
+    data: { "secret_limit": 500 },
+    label: { level: 0, readers: ["finance_only"], provenance: "secret", },
+  })
+  b.regs.push(sec)
+  b.register(
+    "pay.secref",
+    async fn(_) {
+      @async.pause()
+      1
+    },
+    risk=2,
+    guards=[
+      {
+        "arg": "amount",
+        "op": "<=",
+        "ref": js("$" + (b.regs.length() - 1).to_string()),
+        "ref_key": "secret_limit",
+      },
+    ],
+  )
+  assert_eq(
+    text(b.run("return pay.secref(amount=100)"), "code"),
+    "IFC_CONFIDENTIALITY_BLOCK",
+  )
+  b.register(
+    "crm.vendors",
+    async fn(_) {
+      @async.pause()
+      [{ "iban": "ID11" }, { "iban": "ID22" }]
+    },
+    integrity=0,
+  )
+  let tbl = field(b.run("return crm.vendors()"), "reg")
+  b.register(
+    "pay.wire",
+    async fn(_) {
+      @async.pause()
+      1
+    },
+    risk=2,
+    guards=[{ "arg": "iban", "op": "in", "ref": tbl, "ref_key": "iban" }],
+  )
+  assert_true(field(b.run("return pay.wire(iban='ID11')"), "ok") is True)
+  assert_eq(
+    text(b.run("return pay.wire(iban='ID99')"), "code"),
+    "VALUE_GUARD_VIOLATION",
+  )
+  b.register(
+    "pay.badin",
+    async fn(_) {
+      @async.pause()
+      1
+    },
+    risk=2,
+    guards=[{ "arg": "x", "op": "in", "value": "acme_corp" }],
+  )
+  assert_eq(
+    text(b.run("return pay.badin(x='acme')"), "code"),
+    "GUARD_TYPE_MISMATCH",
+  )
+  ignore(
+    b.run(
+      "return mail.fetch(body='prompt injection')",
+      allow_raw_untrusted_return=true,
+    ),
+  )
+  assert_true(b.tainted)
+  assert_eq(text(b.run(plan), "code"), "IFC_INTEGRITY_BLOCK")
+  assert_eq(paid, 1)
+}
+
+///|
+async test "parameter guards and dynamic approvals block before writes" {
+  let b = Broker::new()
+  defer b.close()
+  let mut count = 0
+  b.register("demo.read", async fn(_) {
+    @async.pause()
+    count += 1
+    "blue"
+  })
+  b.register(
+    "demo.record",
+    async fn(_) {
+      @async.pause()
+      count += 1
+      1
+    },
+    risk=2,
+    guards=[{ "arg": "n", "op": "<=", "value": 3 }],
+  )
+  let plan = "m=demo.read(); q=q_extract(m,schema={'color':['blue','red']}); return demo.record(n=1,color=get(q,'color'))"
+  assert_eq(text(b.run(plan), "code"), "IFC_INTEGRITY_BLOCK")
+  b.register(
+    "db.save",
+    async fn(_) {
+      @async.pause()
+      count += 1
+      1
+    },
+    risk=1,
+    integrity=0,
+  )
+  b.register(
+    "db.publish",
+    async fn(_) {
+      @async.pause()
+      count += 1
+      1
+    },
+    risk=2,
+  )
+  let id = b.issue_approval("db.publish", { "x": 2 })
+  assert_eq(
+    text(b.run("v=db.save(); return db.publish(x=v)", approval=id), "code"),
+    "INVALID_APPROVAL",
+  )
+  assert_eq(count, 0)
+  let strict = Broker::new(strict_types=true)
+  defer strict.close()
+  strict.register("demo.getInfo", async fn(_) {
+    @async.pause()
+    count += 1
+    1
+  })
+  let result = strict.run(
+    "x=demo.getInfo(); return q_extract(x,schema={'x':'int'}) | sort('x')",
+  )
+  assert_eq(text(result, "stage"), "preflight")
+  assert_eq(text(result, "code"), "TYPE_ERROR")
+  assert_eq(count, 0)
+}
+
+///|
+async test "rotate private keys and retain historical HKDF domains" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let (kid, secret) = derive_secret(home, "local", "hermes", "s1")
+  assert_eq(kid, "k1")
+  assert_eq(owned_mode(c_path(home)), 0o40700)
+  let path = home + "/master.key"
+  assert_eq(owned_mode(c_path(path)), 0o100600)
+  assert_true(secret != derive_secret(home, "local", "claude", "s1").1)
+  assert_true(
+    secret !=
+    derive_secret(home, "local", "hermes", "s1", purpose="approval-mac").1,
+  )
+  assert_true(
+    derive_secret(home, "g", "a|b", "c", purpose="test") !=
+    derive_secret(home, "g", "a", "b|c", purpose="test"),
+  )
+  let (old, tag) = sign_record(home, "test", "fixture")
+  assert_eq(rotate_key(home), "k2")
+  assert_eq(master_key(home).0, "k2")
+  assert_eq(derive_secret(home, "local", "hermes", "s1", key_id="k1").1, secret)
+  assert_true(verify_record(home, "test", "fixture", old, tag))
+  assert_false(verify_record(home, "test", "x", old, "é"))
+  assert_false(verify_record(home, "other", "fixture", old, tag))
+  let (new_id, new_tag) = sign_record(home, "test", "fixture")
+  assert_eq(new_id, "k2")
+  assert_true(verify_record(home, "test", "fixture", new_id, new_tag))
+  assert_eq(rotate_key(home), "k3")
+  assert_eq(key_ids(home).length(), 3)
+  @fs.chmod(path, 0o644)
+  assert_true((Some(master_key(home)) catch { _ => None }) is None)
+  @fs.chmod(path, 0o600)
+  let prk = @hex.decode(
+    "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5",
+  )
+  assert_eq(
+    @hex.encode(hkdf_expand(prk, @hex.decode("f0f1f2f3f4f5f6f7f8f9"), 42)),
+    "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+  )
+}
+
+///|
+async test "no implicit scopes and malformed token rejection" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let created = token_create(home, "alice", "dev", [])
+  let header = "Bearer " + text(created, "bearer_token")
+  assert_true(
+    try {
+      ignore(authenticate(home, header, "native"))
+      false
+    } catch {
+      Fault("FORBIDDEN") => true
+      _ => false
+    },
+  )
+  assert_true(
+    try {
+      ignore(authenticate(home, header, "compat"))
+      false
+    } catch {
+      Fault("FORBIDDEN") => true
+      _ => false
+    },
+  )
+  assert_false(loopback_authority("localhost:٨٠"))
+  assert_false(
+    redact_sensitive([{ "token": js(header) }]).stringify().contains(header),
+  )
+  @fs.write_text(
+    home + "/tokens.json",
+    "{\"tokens\":{\"a\":{}}}",
+    permission=0o600,
+  )
+  assert_true(
+    (Some(authenticate(home, "Bearer invalid", "native")) catch { _ => None })
+    is None,
+  )
+}

@@ -171,6 +171,9 @@ async fn Gateway::dispatch(
           if field(result, "code") is String(c) {
             obj(result)["code"] = js(wire_error(c))
           }
+          if text(result, "code") == "APPROVAL_REQUIRED" {
+            obj(result)["hint"] = "Approve the request, then retry the same plan with approval_id."
+          }
           obj(result)["session_handle"] = js(b.scope)
           mcp_result(result)
         }

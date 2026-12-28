@@ -52,6 +52,7 @@ priv struct Value {
 ///|
 priv struct Tool {
   guards : Array[Json]
+  param_limits : Map[String, Int32]
   schema : Json
   summary : String
   risk : Int32
@@ -98,11 +99,12 @@ struct Broker {
   regs : Array[String]
   cache : Map[String, (UInt64, Value)]
   pending : Map[String, Bool]
-  approvals : Map[String, (String, UInt64)]
+  approvals : Map[String, (String, UInt64, String)]
   mut bits : Double
   mut bytes : Int32
   mut cache_hits : Int32
   mut busy : Bool
+  mut tainted : Bool
   mut last_use : UInt64
 }
 
@@ -161,6 +163,7 @@ pub fn Broker::new(
     bytes: 0,
     cache_hits: 0,
     busy: false,
+    tainted: false,
     last_use: @env.now(),
   }
 }
@@ -172,6 +175,7 @@ pub fn Broker::register(
   handler : async (Json) -> Json,
   compensate? : async (Json, Json) -> Unit,
   guards~ : Array[Json] = [],
+  param_limits~ : Map[String, Int32] = Map([]),
   schema~ : Json = Json::empty_object(),
   summary~ : String = "",
   risk~ : Int32 = 0,
@@ -194,6 +198,7 @@ pub fn Broker::register(
   }
   b.tools[name] = {
     guards,
+    param_limits,
     compensate,
     schema,
     summary,
@@ -349,7 +354,16 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
         ctx.filter_rows(v.data, p)
       } else {
         let a = ctx.eval(Seq(args), pc)
-        let m = ctx.eval(Dict(kw), pc)
+        let values = Map([])
+        let labels = Map([])
+        let mut combined = pc
+        for k, expr in kw {
+          let item = ctx.eval(expr, pc)
+          values[k] = item.data
+          labels[k] = item.label
+          combined = combined.join(item.label)
+        }
+        let m : Value = { data: Json::object(values), label: combined, }
         label = label.join(a.label).join(m.label)
         if op == "join" && a.data is Array([Array(right)]) {
           ctx.rows += right.length()
@@ -376,7 +390,16 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
     Call(op, args, kw) => {
       let op = b.resolve_name(op)
       let a = ctx.eval(Seq(args), pc)
-      let m = ctx.eval(Dict(kw), pc)
+      let values = Map([])
+      let labels = Map([])
+      let mut combined = pc
+      for k, expr in kw {
+        let item = ctx.eval(expr, pc)
+        values[k] = item.data
+        labels[k] = item.label
+        combined = combined.join(item.label)
+      }
+      let m : Value = { data: Json::object(values), label: combined, }
       label = label.join(a.label).join(m.label)
       match (op, arr(a.data)) {
         ("get", [Object(o), String(k)]) if kw.is_empty() => {
@@ -394,7 +417,19 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
             fail("IFC_CONFIDENTIALITY_BLOCK")
           }
           validate(tool.schema, m.data, 0)
-          b.guard_args(tool.guards, m.data)
+          b.guard_args(tool.guards, m.data, egress=tool.egress)
+          let blocked = b.requires_approval(tool, pc, labels)
+          let target = ctx.approval != "" &&
+            (
+              b.home != "" ||
+              (b.approvals.get(ctx.approval) is Some((_, _, n)) && n == op)
+            )
+          if blocked && !target {
+            fail("IFC_INTEGRITY_BLOCK")
+          }
+          if tool.risk == 2 && b.tainted && b.home == "" && !target {
+            fail("IFC_CONTROL_PLANE_BLOCK")
+          }
           let key = hash(canonical(@json.to_json((op, m.data))))
           if b.home == "" &&
             ctx.approval == "" &&
@@ -402,14 +437,19 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
             b.cache.get(key) is Some((expiry, cached)) &&
             expiry > @env.now() {
             b.cache_hits += 1
-            return { data: cached.data, label: label.join(cached.label), }
+            return {
+              data: cached.data,
+              label: label.join(tool.output).join(cached.label),
+            }
           }
-          let gated = tool.risk == 2 || label.level > 2 - tool.risk
+          let gated = (b.home != "" && tool.risk == 2) ||
+            (b.home == "" && target) ||
+            blocked
           if gated {
             if b.home != "" {
               b.authorize(op, m.data, ctx.approval)
             } else {
-              guard b.approvals.get(ctx.approval) is Some((expected, expiry)) &&
+              guard b.approvals.get(ctx.approval) is Some((expected, expiry, _)) &&
                 expected == key &&
                 expiry > @env.now() else {
                 fail("APPROVAL_REQUIRED")
@@ -486,12 +526,18 @@ pub fn Broker::issue_approval(
   b.approvals[token] = (
     hash(canonical(@json.to_json((name, args)))),
     @env.now() + 300000UL,
+    name,
   )
   token
 }
 
 ///|
-async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
+async fn Broker::execute(
+  b : Broker,
+  plan : String,
+  approval : String,
+  raw : Bool,
+) -> Json {
   let ctx = {
     broker: b,
     vars: Map([]),
@@ -508,7 +554,12 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
   let steps = compile(plan)
   b.stage = "preflight"
   b.verify(steps)
-  b.check_flows(steps, approval)
+  let authorized = if b.home != "" && approval != "" {
+    field(read_state(b.home, "approvals"), approval)
+  } else {
+    @json.null
+  }
+  b.check_flows(steps, approval, authorized)
   b.stage = "runtime"
   for (k, e) in steps {
     let v = ctx.eval(e, trusted())
@@ -539,7 +590,11 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
       }
     }
     let size = @utf8.encode(v.data.stringify()).length()
-    if v.label.level == 2 || estimate_tokens(v.data) > 8000 {
+    if raw && v.label.level == 2 {
+      b.tainted = true
+      m["control_plane_taint"] = "UNTRUSTED"
+    }
+    if (v.label.level == 2 && !raw) || estimate_tokens(v.data) > 8000 {
       m["mode"] = "ref"
       m["fp"] = {
         "cap": Json::string(id),
@@ -572,6 +627,7 @@ pub async fn Broker::run(
   plan : String,
   approval~ : String = "",
   rollback_on_error~ : Bool = false,
+  allow_raw_untrusted_return~ : Bool = false,
 ) -> Json {
   if b.closed {
     return { "ok": false, "code": "CLOSED" }
@@ -608,7 +664,7 @@ pub async fn Broker::run(
   })
   let response : Json = @async.with_timeout(
     30000,
-    async fn() { b.execute(plan, approval) },
+    async fn() { b.execute(plan, approval, allow_raw_untrusted_return) },
     error=Fault("EXECUTION_TIMEOUT"),
   ) catch {
     Fault("APPROVAL_REQUIRED") if b.requested != "" =>

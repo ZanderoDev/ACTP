@@ -16,6 +16,7 @@ fn client_config(
       } else {
         parse_json(original)
       }
+      check_request_depth(root, 0)
       let key = if client == "claude" { "mcpServers" } else { "servers" }
       let servers = obj(root).get_or_init(key, () => Json::empty_object())
       obj(servers)["actp"] = {

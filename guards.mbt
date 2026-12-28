@@ -3,20 +3,43 @@ async fn Broker::guard_args(
   b : Broker,
   guards : Array[Json],
   args : Json,
+  egress~ : String = "external",
 ) -> Unit {
+  let violation = if b.home == "" {
+    "VALUE_GUARD_VIOLATION"
+  } else {
+    "VALUE_GUARD_FAILED"
+  }
   for rule in guards {
     let arg = str(field(rule, "arg"))
-    guard obj(args).get(arg) is Some(v) else { fail("VALUE_GUARD_FAILED") }
+    guard obj(args).get(arg) is Some(v) else { fail(violation) }
     let op = str(field(rule, "op"))
     let rhs = if field(rule, "ref") is String(key) {
       guard !obj(rule).contains("value") else { fail("INVALID_VALUE_GUARD") }
       let source = b.resolve(key)
-      guard source.label.level == 0 else { fail("INVALID_VALUE_GUARD") }
+      guard source.label.level == 0 else { fail("GUARD_UNTRUSTED_REF") }
+      guard source.label.allows(egress) else {
+        fail("IFC_CONFIDENTIALITY_BLOCK")
+      }
       if field(rule, "ref_key") is String(k) {
-        guard obj(source.data).get(k) is Some(val) else {
-          fail("INVALID_VALUE_GUARD")
+        match source.data {
+          Array(rows) => {
+            let values = []
+            for row in rows {
+              guard row is Object(m) else { fail(violation) }
+              if m.get(k) is Some(value) {
+                values.push(value)
+              }
+            }
+            Json::array(values)
+          }
+          Object(m) =>
+            match m.get(k) {
+              Some(v) => v
+              None => fail(violation)
+            }
+          _ => fail(violation)
         }
-        val
       } else {
         source.data
       }
@@ -27,7 +50,7 @@ async fn Broker::guard_args(
       value
     }
     let ok = guard_predicate(op, v, rhs)
-    guard ok else { fail("VALUE_GUARD_FAILED") }
+    guard ok else { fail(violation) }
   }
 }
 

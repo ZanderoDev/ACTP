@@ -29,8 +29,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_contracts.py:120 GatewayContracts.test_rpc_error_isolation | gateway.mbt | Open |
 | test_beta_contracts.py:136 GatewayContracts.test_policy_validation | gateway.mbt | Verified · conformance/http_boundary.py and redact gateway logs before output |
 | test_beta_contracts.py:142 GatewayContracts.test_skill_paths | cli.mbt | Verified · conformance/stdio_boundary.py and gateway URLs, TTL bounds, namespaces and union skill fields |
-| test_beta_contracts.py:156 GatewayContracts.test_key_separation | broker.mbt | Open |
-| test_beta_contracts.py:166 CoreContracts.test_per_parameter | broker.mbt | Open |
+| test_beta_contracts.py:156 GatewayContracts.test_key_separation | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| test_beta_contracts.py:166 CoreContracts.test_per_parameter | verify.mbt | Verified · parameter guards and dynamic approvals block before writes |
 | test_beta_contracts.py:179 CoreContracts.test_guard_vm | guards.mbt | Verified · nested guard comparison order and membership domains |
 | test_beta_contracts.py:189 CoreContracts.test_nested_membership_is_order_independent | guards.mbt | Verified · nested guard comparison order and membership domains |
 | test_beta_contracts.py:205 CoreContracts.test_invalid_tool_schema_at_construction | broker, verify.mbt | Verified · reject invalid tool schemas at construction and preserve strict predicates |
@@ -45,15 +45,15 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_contracts.py:293 CoreContracts.test_transports | transport.mbt | Open |
 | test_beta_invariants.py:56 Invariants.test_http_body | gateway.mbt | Verified · conformance/http_boundary.py |
 | test_beta_invariants.py:77 Invariants.test_session_refresh | transport.mbt | Open |
-| test_beta_invariants.py:90 Invariants.test_mode_binding | registry.mbt | Open |
+| test_beta_invariants.py:90 Invariants.test_mode_binding | queue.mbt, broker.mbt | Verified · conformance/gateway_calls.py |
 | test_beta_invariants.py:102 Invariants.test_cache_labels_without_repeating_write | broker.mbt | Open |
 | test_beta_invariants.py:113 Invariants.test_annotation_pin | broker.mbt | Open |
 | test_beta_invariants.py:121 Invariants.test_schema_traversal | autogate.mbt | Verified · AutoGate follows schema metadata and structural keywords |
 | test_beta_invariants.py:129 Invariants.test_assignment_conflict | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
-| test_beta_invariants.py:136 Invariants.test_init_symlink | broker.mbt | Open |
-| test_beta_invariants.py:146 Invariants.test_key_rotation | auth.mbt | Open |
+| test_beta_invariants.py:136 Invariants.test_init_symlink | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
+| test_beta_invariants.py:146 Invariants.test_key_rotation | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
 | test_beta_invariants.py:152 Invariants.test_bad_key | cas_sql.mbt | Verified · reject malformed master keys and separate colon session IDs |
-| test_beta_invariants.py:159 Invariants.test_invalid_token | auth.mbt | Open |
+| test_beta_invariants.py:159 Invariants.test_invalid_token | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_beta_invariants.py:166 Invariants.test_lazy_pin | broker.mbt | Open |
 | test_beta_invariants.py:176 Invariants.test_alias | registry.mbt | Verified · registry rollback, source generations and alias separation |
 | test_beta_invariants.py:182 Invariants.test_handler_cleanup | broker.mbt | Open |
@@ -87,8 +87,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:424 Invariants.test_short_reservation | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_invariants.py:434 Invariants.test_busy_approval | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:443 Invariants.test_http_close | gateway.mbt | Verified · conformance/http_boundary.py |
-| test_beta_invariants.py:464 Invariants.test_cas_ttl | cas.mbt, persistent.mbt | Open |
-| test_beta_invariants.py:469 Invariants.test_state_links | broker.mbt | Open |
+| test_beta_invariants.py:464 Invariants.test_cas_ttl | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
+| test_beta_invariants.py:469 Invariants.test_state_links | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_beta_invariants.py:480 Invariants.test_db_links | sqlite.mbt | Verified · registry rejects links including dangling journal paths |
 | test_beta_invariants.py:489 Invariants.test_duplicate_fields | broker.mbt | Open |
 | test_beta_invariants.py:493 Invariants.test_enum_assignments | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
@@ -99,23 +99,23 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:536 Invariants.test_snapshot | broker.mbt | Open |
 | test_beta_invariants.py:547 Invariants.test_enum_canonical | broker.mbt | Open |
 | test_beta_invariants.py:552 Invariants.test_ascii_numeric | extraction.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
-| test_beta_invariants.py:558 Invariants.test_extract_type | extraction.mbt | Open |
+| test_beta_invariants.py:558 Invariants.test_extract_type | verify.mbt | Verified · parameter guards and dynamic approvals block before writes |
 | test_beta_invariants.py:565 Invariants.test_nested_cli | cli.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_invariants.py:573 Invariants.test_error_message | broker.mbt | Open |
 | test_beta_invariants.py:580 Invariants.test_bad_session | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
 | test_beta_invariants.py:589 Invariants.test_stdio_cleanup | transport.mbt | Open |
 | test_beta_invariants.py:601 Invariants.test_keep_live_disk_entry | cas.mbt, persistent.mbt | Open |
-| test_beta_invariants.py:616 Invariants.test_state_fifo | broker.mbt | Open |
+| test_beta_invariants.py:616 Invariants.test_state_fifo | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_beta_invariants.py:625 Invariants.test_transaction_rollback | broker.mbt | Open |
-| test_beta_invariants.py:631 Invariants.test_nested_installer | installers.mbt | Open |
-| test_beta_invariants.py:641 Invariants.test_live_token_store_replacement | auth.mbt | Open |
+| test_beta_invariants.py:631 Invariants.test_nested_installer | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
+| test_beta_invariants.py:641 Invariants.test_live_token_store_replacement | auth.mbt | Verified · conformance/http_boundary.py |
 | test_beta_invariants.py:651 Invariants.test_refused_pin_is_non_destructive | broker.mbt | Open |
 | test_beta_invariants.py:668 Invariants.test_decoded_conflicts | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:675 Invariants.test_session_partition | cas_sql.mbt | Verified · reject malformed master keys and separate colon session IDs |
 | test_beta_invariants.py:680 Invariants.test_summary_pin | broker.mbt | Open |
 | test_beta_invariants.py:688 Invariants.test_close_after_success | broker.mbt | Open |
 | test_beta_invariants.py:696 Invariants.test_interrupt_recovery | auth.mbt, recovery.mbt | Open |
-| test_beta_invariants.py:702 Invariants.test_lock_check | broker.mbt | Open |
+| test_beta_invariants.py:702 Invariants.test_lock_check | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_beta_invariants.py:707 Invariants.test_schema_hints | autogate.mbt | Verified · AutoGate follows schema metadata and structural keywords |
 | test_beta_invariants.py:712 Invariants.test_text_null | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:717 Invariants.test_unsupported_constraints | registration.mbt, schema.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
@@ -139,7 +139,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_reliability.py:118 Reliability.test_policy_types_and_toml | policies.mbt | Verified · policy scope names, unknown fields, typed settings and guard operands |
 | test_beta_reliability.py:130 Reliability.test_dead_owner | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_reliability.py:147 Reliability.test_execution_recovery | queue.mbt | Verified · conformance/sqlite_interop.py |
-| test_beta_reliability.py:162 Reliability.test_read_only_doctor_and_uds | unix.mbt | Partial · conformance/unix.sh |
+| test_beta_reliability.py:162 Reliability.test_read_only_doctor_and_uds | doctor.mbt, unix.mbt | Verified · conformance/state_boundary.py and unix.sh |
 | test_beta_reliability.py:176 Reliability.test_auth_and_installer | installers.mbt | Open |
 | test_beta_reliability.py:187 Reliability.test_sse_unicode | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
 | test_beta_reliability.py:196 Reliability.test_vault_error_chain | broker.mbt | Open |
@@ -163,7 +163,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_boundaries.py:92 Boundaries.test_namespace | policies.mbt | Verified · policy scope names, unknown fields, typed settings and guard operands |
 | test_gateway_boundaries.py:102 Boundaries.test_legacy_negotiation | gateway.mbt | Open |
 | test_gateway_boundaries.py:121 Boundaries.test_integrity_reload | gateway.mbt | Open |
-| test_gateway_boundaries.py:128 Boundaries.test_persistent_doctor | gateway.mbt | Open |
+| test_gateway_boundaries.py:128 Boundaries.test_persistent_doctor | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_gateway_boundaries.py:146 Boundaries.test_union | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_gateway_boundaries.py:153 Boundaries.test_blank_lines | gateway.mbt | Open |
 | test_gateway_boundaries.py:160 Boundaries.test_utf8 | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
@@ -191,8 +191,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_execution.py:119 ExecutionTests.test_policy_typos | policies.mbt | Verified · policy scope names, unknown fields, typed settings and guard operands |
 | test_gateway_execution.py:127 ExecutionTests.test_live_policy | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
 | test_gateway_execution.py:148 ExecutionTests.test_session_quota_isolation | gateway.mbt | Verified · per principal session quota and idle expiration |
-| test_gateway_execution.py:161 ExecutionTests.test_approval_retry_and_protocol | auth.mbt, recovery.mbt | Open |
-| test_gateway_execution.py:181 ExecutionTests.test_parallel_token_updates | auth.mbt | Open |
+| test_gateway_execution.py:161 ExecutionTests.test_approval_retry_and_protocol | queue.mbt, broker.mbt | Verified · conformance/gateway_calls.py |
+| test_gateway_execution.py:181 ExecutionTests.test_parallel_token_updates | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_gateway_integration.py:36 GatewayIntegration.test_json_install_preserves_other_servers_and_inputs | installers.mbt | Verified · conformance/stdio_boundary.py |
 | test_gateway_integration.py:46 GatewayIntegration.test_failed_install | installers.mbt | Open |
 | test_gateway_integration.py:59 GatewayIntegration.test_adapter_pages_and_cycle | gateway.mbt | Open |
@@ -200,7 +200,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_integration.py:85 GatewayIntegration.test_legacy_call_error_both_modes | gateway.mbt | Open |
 | test_gateway_integration.py:115 GatewayIntegration.test_sync_and_catalog | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
 | test_gateway_integration.py:129 GatewayIntegration.test_cli_sync_errors | registry.mbt | Verified · conformance/stdio_boundary.py |
-| test_gateway_vnext.py:197 TestACTPGatewayVNext.test_01_keyring_hkdf_and_permissions | gateway.mbt | Open |
+| test_gateway_vnext.py:197 TestACTPGatewayVNext.test_01_keyring_hkdf_and_permissions | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
 | test_gateway_vnext.py:224 TestACTPGatewayVNext.test_02_http_security_dual_era_and_auth | gateway.mbt | Verified · conformance/http_boundary.py and redact gateway logs before output |
 | test_gateway_vnext.py:355 TestACTPGatewayVNext.test_03_universal_binding_http_stdio_delta_and_dual_endpoints | registry.mbt | Open |
 | test_gateway_vnext.py:519 TestACTPGatewayVNext.test_04_approval_unknown_state_on_transport_drop | auth.mbt, recovery.mbt | Open |
@@ -236,7 +236,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_defaults.py:31 PolicyTests.test_gateway | policies.mbt | Open |
 | test_policy_lifecycle.py:36 Lifecycle.test_live_risk | broker.mbt | Open |
 | test_policy_lifecycle.py:44 Lifecycle.test_source_generation | broker.mbt | Open |
-| test_policy_lifecycle.py:50 Lifecycle.test_key_rotation | auth.mbt | Open |
+| test_policy_lifecycle.py:50 Lifecycle.test_key_rotation | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
 | test_policy_lifecycle.py:55 Lifecycle.test_guard_config | policies.mbt | Verified · policy scope names, unknown fields, typed settings and guard operands |
 | test_policy_lifecycle.py:60 Lifecycle.test_schema | registration.mbt, schema.mbt | Open |
 | test_policy_lifecycle.py:67 Lifecycle.test_inputs | broker.mbt | Open |
@@ -244,19 +244,19 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:86 Lifecycle.test_template | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_policy_lifecycle.py:89 Lifecycle.test_headers | gateway.mbt | Open |
 | test_policy_lifecycle.py:94 Lifecycle.test_tuple | broker.mbt | Verified · template checks before writes and strict union slice bounds |
-| test_policy_lifecycle.py:98 Lifecycle.test_native_requires_specific_approval | auth.mbt, recovery.mbt | Open |
-| test_policy_lifecycle.py:115 Lifecycle.test_approval_revocation | auth.mbt, recovery.mbt | Open |
+| test_policy_lifecycle.py:98 Lifecycle.test_native_requires_specific_approval | queue.mbt, broker.mbt | Verified · conformance/gateway_calls.py |
+| test_policy_lifecycle.py:115 Lifecycle.test_approval_revocation | queue.mbt, broker.mbt | Verified · conformance/gateway_calls.py |
 | test_policy_lifecycle.py:124 Lifecycle.test_reload_during_write | broker.mbt | Open |
-| test_policy_lifecycle.py:136 Lifecycle.test_token_mode | auth.mbt | Open |
+| test_policy_lifecycle.py:136 Lifecycle.test_token_mode | auth.mbt | Verified · conformance/http_boundary.py |
 | test_policy_lifecycle.py:146 Lifecycle.test_rollback_terminal | broker.mbt | Open |
-| test_policy_lifecycle.py:154 Lifecycle.test_dynamic_preflight | verify.mbt | Open |
+| test_policy_lifecycle.py:154 Lifecycle.test_dynamic_preflight | verify.mbt | Verified · parameter guards and dynamic approvals block before writes |
 | test_policy_lifecycle.py:164 Lifecycle.test_heap | cas.mbt, persistent.mbt | Open |
 | test_policy_lifecycle.py:179 Lifecycle.test_static_types | broker.mbt | Open |
 | test_policy_lifecycle.py:188 Lifecycle.test_metadata | ranking.mbt | Verified · untrusted schema projection preserves property names and validation |
 | test_policy_lifecycle.py:196 Lifecycle.test_extract | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_policy_lifecycle.py:206 Lifecycle.test_stream | broker.mbt | Open |
 | test_policy_lifecycle.py:218 Lifecycle.test_configs | broker.mbt | Open |
-| test_policy_lifecycle.py:236 Lifecycle.test_native_two_approvals | auth.mbt, recovery.mbt | Open |
+| test_policy_lifecycle.py:236 Lifecycle.test_native_two_approvals | queue.mbt, broker.mbt | Verified · conformance/gateway_calls.py |
 | test_policy_lifecycle.py:252 Lifecycle.test_annotation_survives_override | broker.mbt | Open |
 | test_policy_lifecycle.py:260 Lifecycle.test_strict_json | broker.mbt | Open |
 | test_policy_lifecycle.py:272 Lifecycle.test_predicates | broker, verify.mbt | Verified · reject invalid tool schemas at construction and preserve strict predicates |
@@ -264,7 +264,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:296 Lifecycle.test_deep_values | broker.mbt | Open |
 | test_policy_lifecycle.py:310 Lifecycle.test_paths | broker.mbt | Open |
 | test_policy_lifecycle.py:331 Lifecycle.test_http_stream_open | transport.mbt | Open |
-| test_policy_lifecycle.py:364 Lifecycle.test_corrupt_registry | registry.mbt | Open |
+| test_policy_lifecycle.py:364 Lifecycle.test_corrupt_registry | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_regex_escapes.py:9 ControlEscapes.test_escape_parity | regex.mbt | Verified · control escape matrix |
 | test_security_regressions.py:14 SecurityRegressions.test_security_release_gate | autogate.mbt | Open |
 | test_security_regressions.py:27 SecurityRegressions.test_llm_endpoint | unmapped | Open |
@@ -277,7 +277,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_signed_literals.py:19 SignedLiterals.test_only_numeric_constants_can_be_negated | ir.mbt | Verified · numeric and signed plan regressions |
 | test_v110_features.py:39 TestACTPv110Features.test_01_session_registers_resolution_dedup_and_no_eviction | cas.mbt | Verified · bounded registers and source-sensitive deduplication |
 | test_v110_features.py:115 TestACTPv110Features.test_02_state_budgeted_thompson_nfa | regex.mbt | Open |
-| test_v110_features.py:150 TestACTPv110Features.test_03_value_guards_endorsed_pass_and_security_invariants | guards.mbt | Open |
+| test_v110_features.py:150 TestACTPv110Features.test_03_value_guards_endorsed_pass_and_security_invariants | guards.mbt, verify.mbt | Verified · guarded endorsements, private references, tables and tainted discovery |
 | test_v110_features.py:393 TestACTPv110Features.test_04_policies_toml_value_guards_loading | guards.mbt | Open |
 
 ## Source behaviors
@@ -459,22 +459,22 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | src/gateway/crypto.py:55 read_state_text | auth.mbt | Open |
 | src/gateway/crypto.py:76 ensure_secure_dir | auth.mbt | Open |
 | src/gateway/crypto.py:85 atomic_write_secret | auth.mbt | Open |
-| src/gateway/crypto.py:111 hkdf_extract | extraction.mbt | Open |
+| src/gateway/crypto.py:111 hkdf_extract | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
 | src/gateway/crypto.py:118 hkdf_expand | auth.mbt | Open |
-| src/gateway/crypto.py:133 hkdf_sha256 | auth.mbt | Open |
+| src/gateway/crypto.py:133 hkdf_sha256 | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
 | src/gateway/crypto.py:140 secret_lock | auth.mbt | Open |
 | src/gateway/crypto.py:161 KeyRing | auth.mbt | Open |
 | src/gateway/crypto.py:168 KeyRing.__init__ | auth.mbt | Open |
 | src/gateway/crypto.py:179 KeyRing._signature | auth.mbt | Open |
 | src/gateway/crypto.py:186 KeyRing._refresh | auth.mbt | Open |
-| src/gateway/crypto.py:190 KeyRing._load_or_init | auth.mbt | Open |
-| src/gateway/crypto.py:221 KeyRing.active_key_id | auth.mbt | Open |
-| src/gateway/crypto.py:227 KeyRing.key_ids | auth.mbt | Open |
-| src/gateway/crypto.py:232 KeyRing.rotate_key | auth.mbt | Open |
-| src/gateway/crypto.py:240 KeyRing._rotate_locked | auth.mbt | Open |
-| src/gateway/crypto.py:256 KeyRing.derive_secret | auth.mbt | Open |
-| src/gateway/crypto.py:280 KeyRing.sign_record | auth.mbt | Open |
-| src/gateway/crypto.py:292 KeyRing.verify_record | auth.mbt | Open |
+| src/gateway/crypto.py:190 KeyRing._load_or_init | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| src/gateway/crypto.py:221 KeyRing.active_key_id | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| src/gateway/crypto.py:227 KeyRing.key_ids | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| src/gateway/crypto.py:232 KeyRing.rotate_key | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| src/gateway/crypto.py:240 KeyRing._rotate_locked | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| src/gateway/crypto.py:256 KeyRing.derive_secret | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| src/gateway/crypto.py:280 KeyRing.sign_record | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
+| src/gateway/crypto.py:292 KeyRing.verify_record | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
 | src/gateway/doctor.py:18 _check_mode | doctor.mbt | Open |
 | src/gateway/doctor.py:37 _readonly_database | doctor.mbt | Open |
 | src/gateway/doctor.py:48 run_doctor | doctor.mbt | Open |
