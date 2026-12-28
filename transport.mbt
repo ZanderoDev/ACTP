@@ -1,0 +1,177 @@
+///|
+fn js(s : String) -> Json {
+  Json::string(s)
+}
+
+///|
+fn text(v : Json, k : String, fallback~ : String = "") -> String {
+  match field(v, k) {
+    String(s) => s
+    _ => fallback
+  }
+}
+
+///|
+fn request(id : Int32, operation : String, params : Json) -> Json {
+  let r : Json = { "jsonrpc": "2.0", "method": js(operation), "params": params }
+  if r is Object(m) && id > 0 {
+    m["id"] = @json.to_json(id)
+  }
+  r
+}
+
+///|
+fn rpc_value(v : Json, id : Int32) -> Json raise {
+  guard field(v, "id") == @json.to_json(id) &&
+    field(v, "error") is Null &&
+    !(field(v, "result") is Null) else {
+    fail("UPSTREAM_ERROR")
+  }
+  field(v, "result")
+}
+
+///|
+async fn conversation(
+  send : async (Int32, String, Json) -> Json,
+  operation : String,
+  params : Json,
+) -> Json {
+  let init = send(1, "initialize", {
+    "protocolVersion": "2025-06-18",
+    "capabilities": Json::empty_object(),
+    "clientInfo": { "name": "actp", "version": "0.1.0" },
+  })
+  guard field(init, "protocolVersion") is String(_) else {
+    fail("INITIALIZE_FAILED")
+  }
+  ignore(send(0, "notifications/initialized", Json::empty_object()))
+  let first = send(2, operation, params)
+  if operation != "tools/list" {
+    return first
+  }
+  let tools = arr(field(first, "tools")).copy()
+  let mut cursor = text(first, "nextCursor")
+  let mut i = 3
+  while cursor != "" {
+    guard i < 67 && tools.length() < 4096 else { fail("BUDGET_EXCEEDED") }
+    let page = send(i, operation, { "cursor": js(cursor) })
+    tools.append(arr(field(page, "tools")))
+    cursor = text(page, "nextCursor")
+    i += 1
+  }
+  { "tools": Json::array(tools) }
+}
+
+///|
+async fn remote(url : String, operation : String, params : Json) -> Json {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers[@http.CaseInsensitiveString("Accept")] = "application/json, text/event-stream"
+  conversation(
+    async fn(id, op, data) {
+      let (head, body) = @http.post_json(url, request(id, op, data), headers~)
+      guard head.code >= 200 && head.code < 300 else { fail("HTTP_ERROR") }
+      let key = @http.CaseInsensitiveString("Mcp-Session-Id")
+      if head.headers.get(key) is Some(value) {
+        headers[key] = value
+      }
+      if id == 0 {
+        return @json.null
+      }
+      let raw = body.text()
+      guard raw.length() <= 4194304 else { fail("BUDGET_EXCEEDED") }
+      let result = if head.headers
+        .get(@http.CaseInsensitiveString("Content-Type"))
+        .unwrap_or("")
+        .contains("text/event-stream") {
+        let mut found = @json.null
+        for event in raw.replace_all(old="\r\n", new="\n").split("\n\n") {
+          let parts = []
+          for line in event.split("\n") {
+            if line.has_prefix("data:") {
+              parts.push(line[5:].trim().to_owned())
+            }
+          }
+          if !parts.is_empty() {
+            let msg = parse_json(parts.join("\n"))
+            if field(msg, "id") == @json.to_json(id) {
+              found = msg
+              break
+            }
+          }
+        }
+        found
+      } else {
+        parse_json(raw)
+      }
+      let value = rpc_value(result, id)
+      if id == 1 {
+        headers[@http.CaseInsensitiveString("MCP-Protocol-Version")] = str(
+          field(value, "protocolVersion"),
+        )
+      }
+      value
+    },
+    operation,
+    params,
+  )
+}
+
+///|
+async fn local_rpc(
+  cmd : Array[String],
+  operation : String,
+  params : Json,
+) -> Json {
+  guard !cmd.is_empty() else { fail("INVALID_COMMAND") }
+  let mut result = @json.null
+  @async.with_task_group(async fn(group) {
+    let (input, tx) = @process.write_to_process()
+    defer tx.close()
+    let (rx, output) = @process.read_from_process()
+    defer rx.close()
+    let child = @process.spawn(
+      group,
+      cmd[0],
+      cmd[1:],
+      stdin=Shared(input),
+      stdout=Shared(output),
+      stderr=Discard,
+      accepted_exit_code=fn(_) { true },
+    )
+    defer child.cancel()
+    result = conversation(
+      async fn(id, op, data) {
+        tx.text.write_string(request(id, op, data).stringify() + "\n")
+        if id == 0 {
+          return @json.null
+        }
+        for _ in 0..<128 {
+          guard rx.text.read_line() is Some(line) && line.length() <= 4194304 else {
+            fail("UPSTREAM_CLOSED")
+          }
+          let reply = parse_json(line)
+          if field(reply, "id") == @json.to_json(id) {
+            return rpc_value(reply, id)
+          }
+        }
+        fail("UPSTREAM_ERROR")
+      },
+      operation,
+      params,
+    )
+  })
+  result
+}
+
+///|
+async fn upstream(target : Json, operation : String, params : Json) -> Json {
+  @async.with_timeout(15000, async fn() {
+    match target {
+      String(url) if url.has_prefix("https://") ||
+        url.has_prefix("http://127.0.0.1:") ||
+        url.has_prefix("http://localhost:") => remote(url, operation, params)
+      Array(a) => local_rpc(a.map(x => str(x)), operation, params)
+      _ => fail("INVALID_TARGET")
+    }
+  })
+}

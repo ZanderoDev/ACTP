@@ -1,0 +1,6 @@
+import {
+  "zanderodev/actp" @protocol,
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")

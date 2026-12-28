@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "zanderodev/actp"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub async fn cli(Array[String]) -> Unit
+
+// Errors
+
+// Types and methods
+type Broker
+pub fn Broker::find(Self, String, detail? : String, k? : Int32, ns_filter? : String) -> @json.Json raise
+pub fn Broker::issue_approval(Self, String, @json.Json) -> String raise
+pub fn Broker::new(caller? : String) -> Self
+pub fn Broker::register(Self, String, async (@json.Json) -> @json.Json, schema? : @json.Json, summary? : String, risk? : Int32, integrity? : Int32, readers? : Array[String], egress? : String) -> Unit raise
+pub async fn Broker::run(Self, String, approval? : String) -> @json.Json
+
+// Type aliases
+
+// Traits
