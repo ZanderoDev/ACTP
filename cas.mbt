@@ -39,9 +39,6 @@ async fn Broker::file(b : Broker) -> @fs.File {
 async fn Broker::save(b : Broker, v : Value) -> String {
   let raw = v.data.stringify()
   let id = b.handle(raw, v.label)
-  if b.ttl > 0UL && !b.heap.contains(id) {
-    b.expires[id] = Json::number((@env.now() + b.ttl).to_double())
-  }
   if b.heap.contains(id) {
     return id
   }
@@ -57,6 +54,9 @@ async fn Broker::save(b : Broker, v : Value) -> String {
     b.file().at(offset).write(bytes)
     b.disk_bytes += size
     b.heap[id] = Disk(offset, size, v.label)
+  }
+  if b.ttl > 0UL {
+    b.expires[id] = Json::number((@env.now() + b.ttl).to_double())
   }
   id
 }
@@ -97,6 +97,7 @@ pub fn Broker::close(b : Broker) -> Unit {
     lock.close()
     b.lease = None
   }
+  b.release_execution()
   b.expires.clear()
   b.heap.clear()
   b.cache.clear()

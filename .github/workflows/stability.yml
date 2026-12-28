@@ -38,3 +38,22 @@ jobs:
           moon check
           moon build --release
           cp _build/js/release/build/actp_site.js ../docs/app.js
+      - name: Check out the pinned gateway acceptance tests
+        uses: actions/checkout@v4
+        with:
+          ref: 5e0e02b18a87cf407dfc44e5a68cfbe238f279a4
+          path: reference
+          sparse-checkout: verification
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run reference clients against the native executable
+        run: |
+          python -m venv "$RUNNER_TEMP/clients"
+          source "$RUNNER_TEMP/clients/bin/activate"
+          python -m pip install mcp==1.30.0
+          ln -s "$PWD/_build/native/release/build/cmd/actp/actp.exe" "$VIRTUAL_ENV/bin/actp"
+          python -I reference/verification/wheel_e2e.py
+          python -I reference/verification/soak.py --seconds 10
+          python -I reference/verification/sdk_matrix.py --actp "$VIRTUAL_ENV/bin/actp"

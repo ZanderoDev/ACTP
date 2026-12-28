@@ -60,6 +60,7 @@ struct Broker {
   mut key : Bytes?
   mut ttl : UInt64
   mut store_name : String
+  mut execution : @fs.File?
   mut lease : @fs.File?
   expires : Map[String, Json]
   strict_types : Bool
@@ -105,6 +106,7 @@ pub fn Broker::new(
     key: @env.rand(32),
     ttl: 0UL,
     store_name: "",
+    execution: None,
     lease: None,
     expires: Map([]),
     strict_types,
@@ -436,6 +438,13 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
           let output = @async.with_timeout(10000, async fn() {
             (tool.invoke)(m.data)
           }) catch {
+            Fault("SCHEMA_DRIFT") | Fault("UPSTREAM_TOOL_ERROR") as error => {
+              b.pending.remove(key)
+              if gated {
+                b.finish(ctx.approval, "FAILED")
+              }
+              raise error
+            }
             _ => {
               if gated {
                 b.finish(ctx.approval, "UNKNOWN")
@@ -568,6 +577,7 @@ pub async fn Broker::run(
   b.requested = ""
   defer {
     b.journal.clear()
+    b.release_execution()
     b.busy = false
   }
   let response : Json = @async.with_timeout(

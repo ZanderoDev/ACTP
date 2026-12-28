@@ -138,3 +138,79 @@ async test "persistent sessions restore capabilities with principal and TTL isol
   restored.expires[cap] = 0
   assert_true(field(restored.run("return cap('$0')"), "ok") is False)
 }
+
+///|
+async test "recovery leaves active writes alone and quarantines abandoned claims" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let b = Broker::new()
+  b.home = home
+  let id = b.claim("notes.send", {}, "", false)
+  ignore(decision(home, id, "APPROVED"))
+  b.authorize("notes.send", {}, id)
+  recover_approvals(home)
+  assert_eq(
+    text(field(read_state(home, "approvals"), id), "status"),
+    "EXECUTING",
+  )
+  b.close()
+  recover_approvals(home)
+  assert_eq(text(field(read_state(home, "approvals"), id), "status"), "UNKNOWN")
+  let next = Broker::new()
+  next.home = home
+  assert_true(
+    (Some(next.claim("notes.send", {}, "", false)) catch { _ => None }) is None,
+  )
+}
+
+///|
+async test "client profiles, scope and failure rollback" {
+  let home = ".test-" + random_id()
+  @fs.mkdir(home)
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  for client in ["vscode", "claude", "codex", "hermes"] {
+    let path = home + "/" + client
+    let flags : Map[String, String] = { "--apply": "true", "--output": path }
+    let report = install_client(home, client, "compat", flags)
+    let raw = @fs.read_text(path)
+    assert_true(raw.contains("/mcp/compat"))
+    assert_true(raw.contains("Bearer actp_"))
+    assert_true(!text(report, "config_preview").contains("Bearer actp_"))
+    let token = field(read_state(home, "tokens"), text(report, "token_id"))
+    assert_eq(field(token, "scopes").stringify(), "[\"mcp:compat\"]")
+  }
+  let before = read_state(home, "tokens")
+  let flags : Map[String, String] = {
+    "--apply": "true",
+    "--output": home + "/hermes",
+  }
+  assert_true(
+    (Some(install_client(home, "hermes", "native", flags)) catch { _ => None })
+    is None,
+  )
+  assert_eq(read_state(home, "tokens"), before)
+}
+
+///|
+test "hybrid discovery expands synonyms and exposes only structural schema metadata" {
+  let b = Broker::new()
+  b.register(
+    "support.ticket",
+    async fn(_) {
+      @async.pause()
+      true
+    },
+    schema={
+      "type": "object",
+      "properties": { "status": { "type": "string", "enum": ["hidden"] } },
+    },
+    egress="EXTERNAL_UNVERIFIED",
+  )
+  assert_eq(
+    str(arr(field(b.find("bug"), "t"))[0]),
+    "support.ticket(status?:enum)->obj !R [UNTRUSTED]",
+  )
+  let full = b.find("ticket", detail="full")
+  assert_true(!full.stringify().contains("hidden"))
+  assert_eq(text(full, "control_plane_taint"), "UNTRUSTED")
+}

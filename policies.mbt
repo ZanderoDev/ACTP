@@ -121,7 +121,10 @@ fn parse_policy(source : String) -> Json raise {
 async fn read_policy(home : String) -> Json {
   let path = home + "/policies.toml"
   if !@fs.exists(path) {
-    return read_state(home, "policy")
+    if @fs.exists(home + "/policy.json") {
+      return read_state(home, "policy")
+    }
+    return parse_policy("")
   }
   guard !@fs.exists(home + "/policy.json") &&
     @fs.kind(path, follow_symlink=false) == Regular &&

@@ -87,10 +87,9 @@ async fn main {
   ignore(cli(["approve", id]))
   let done = cli(["run", plan, "--approval-id", id])
   assert_eq(string(get(done, "mode")), "ref")
-  assert_eq(
-    string(get(get(cli(["approvals", "list"]), id), "status")),
-    "EXECUTED",
-  )
+  guard get(cli(["approvals","list"]),"approvals") is Array([entry]) else {fail("missing approval")}
+  assert_eq(string(get(entry,"approval_id")),id)
+  assert_eq(string(get(entry,"status")),"CONSUMED")
   let b = @actp.Broker::new()
   defer b.close()
   for i in 0..<500 {

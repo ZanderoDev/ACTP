@@ -145,23 +145,34 @@ async fn command(opts : Options) -> Json {
       update(home, "tokens", m => {
         guard m.contains(id) else { fail("UNKNOWN_TOKEN") }
         m.remove(id)
-        { "ok": true }
+        { "ok": true, "token_id": js(id) }
       })
     ["tokens", "list"] => {
-      let entries = read_state(home, "tokens")
-      for _, v in obj(entries) {
+      let records = []
+      for id, v in obj(read_state(home, "tokens")) {
         obj(v).remove("digest")
+        obj(v)["token_id"] = js(id)
+        records.push(v)
       }
-      entries
+      { "tokens": Json::array(records) }
     }
     ["approvals", "list"] => {
-      let entries = Map([])
-      for k, v in obj(read_state(home, "approvals")) {
-        if !f.contains("--status") || text(v, "status") == f["--status"] {
-          entries[k] = v
+      recover_approvals(home)
+      let records = []
+      for id, v in obj(read_state(home, "approvals")) {
+        let status = if text(v, "status") == "EXECUTED" {
+          "CONSUMED"
+        } else {
+          text(v, "status")
+        }
+        if !f.contains("--status") || status == f["--status"] {
+          obj(v)["approval_id"] = js(id)
+          obj(v)["status"] = js(status)
+          obj(v).remove("digest")
+          records.push(v)
         }
       }
-      Json::object(entries)
+      { "approvals": Json::array(records) }
     }
     ["approve", id] => decision(home, id, "APPROVED")
     ["reject", id] => decision(home, id, "REJECTED")
@@ -202,6 +213,9 @@ async fn command(opts : Options) -> Json {
       })
     }
     ["lang", ..] => fail("INVALID_LANGUAGE")
+    ["install", client] if ["claude", "hermes", "vscode", "codex"].contains(
+        client,
+      ) => install_client(home, client, mode, f)
     ["install", client] => {
       guard name_ok(client.replace_all(old="-", new="_")) else {
         fail("INVALID_CLIENT")

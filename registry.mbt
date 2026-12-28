@@ -154,7 +154,7 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
         async fn(args) {
           let result = invoke_bound(target, t, args)
           guard !(field(result, "isError") is True) else {
-            fail("UPSTREAM_ERROR")
+            fail("UPSTREAM_TOOL_ERROR")
           }
           if field(result, "structuredContent") is Null {
             field(result, "content")
@@ -216,75 +216,4 @@ fn definitions() -> Json {
       },
     },
   ]
-}
-
-///|
-pub fn Broker::find(
-  b : Broker,
-  query : String,
-  detail~ : String = "compact",
-  k~ : Int32 = 5,
-  ns_filter~ : String = "",
-) -> Json raise {
-  guard k > 0 && k <= 100 && ["catalog", "compact", "full"].contains(detail) else {
-    fail("INVALID_PARAMS")
-  }
-  let scores : Map[String, Int32] = Map([])
-  let catalog : Map[String, Array[String]] = Map([])
-  let words = query.to_lower().split(" ").map(x => x.to_owned()).collect()
-  for name, t in b.tools {
-    let ns = name.split(".").next().unwrap_or("").to_owned()
-    if ns_filter != "" && ns_filter != ns {
-      continue
-    }
-    catalog.get_or_init(ns, () => []).push(name)
-    let mut score = 0
-    for w in words {
-      if name.to_lower().contains(w) {
-        score += 3
-      } else if t.summary.to_lower().contains(w) {
-        score += 1
-      }
-    }
-    if score > 0 {
-      scores[name] = score
-    }
-  }
-  if query == "*" || detail == "catalog" {
-    let ns = Map([])
-    let mut n = 0
-    for key, a in catalog {
-      n += a.length()
-      let item : Json = {
-        "c": @json.to_json(a.length()),
-        "s": @json.to_json(a[:k.min(a.length())]),
-      }
-      ns[key] = item
-    }
-    return { "m": "cat", "n": @json.to_json(n), "ns": Json::object(ns) }
-  }
-  let names = scores.keys().collect()
-  names.mut_view().stable_sort_by((x, y) => scores[y].compare(scores[x]))
-  let items : Array[Json] = []
-  for name in names[:k.min(names.length())] {
-    let t = b.tools[name]
-    let props = match field(t.schema, "properties") {
-      Object(m) => m.keys().collect()
-      _ => []
-    }
-    if detail == "full" {
-      items.push({
-        "name": js(name),
-        "schema": t.schema,
-        "risk": js(["READ_ONLY", "LOW_WRITE", "HIGH_SINK"][t.risk]),
-        "untrusted_metadata": @json.to_json(t.output.level == 2),
-      })
-    } else {
-      items.push(js(name + "(" + props.join(",") + ")"))
-    }
-  }
-  {
-    "m": js(if detail == "full" { "full" } else { "c" }),
-    "t": Json::array(items),
-  }
 }

@@ -29,6 +29,11 @@ async fn Broker::claim(
     "approval_ttl_sec",
   )
   let seconds = if ttl is Null { 300 } else { integer(ttl) }
+  recover_approvals(b.home)
+  let lock = execution_lock(b.home, digest)
+  let mut held = false
+  defer (if !held { lock.close() })
+  guard lock.try_lock(Exclusive) else { fail("APPROVAL_IN_PROGRESS") }
   let result = update(b.home, "approvals", m => {
     let now = @env.now()
     let mut pending = ""
@@ -42,6 +47,9 @@ async fn Broker::claim(
         fail("APPROVAL_IN_PROGRESS")
       }
       if state == "UNKNOWN" {
+        if id != "" {
+          fail("INVALID_APPROVAL")
+        }
         fail("EXECUTION_OUTCOME_UNKNOWN")
       }
       if cmp(field(v, "expiry"), Json::number(now.to_double())) <= 0 {
@@ -59,6 +67,7 @@ async fn Broker::claim(
     }
     if approved != "" && (compat || id != "") {
       obj(m[approved])["status"] = "EXECUTING"
+      obj(m[approved])["started_at_ms"] = Json::number(now.to_double())
       return { "id": js(approved), "claimed": true }
     }
     if approved != "" {
@@ -82,6 +91,10 @@ async fn Broker::claim(
   if compat && !(field(result, "claimed") is True) {
     b.requested = text(result, "id")
     fail("APPROVAL_REQUIRED")
+  }
+  if field(result, "claimed") is True {
+    held = true
+    b.execution = Some(lock)
   }
   str(field(result, "id"))
 }
@@ -152,11 +165,13 @@ async fn Broker::finish(b : Broker, id : String, status : String) -> Unit {
   if b.home == "" || id == "" {
     return
   }
+  defer b.release_execution()
   ignore(
     update(b.home, "approvals", m => {
       guard m.get(id) is Some(v) && text(v, "status") == "EXECUTING" else {
         fail("INVALID_APPROVAL")
       }
+      obj(v)["finished_at_ms"] = Json::number(@env.now().to_double())
       obj(v)["status"] = js(status)
       true
     }),
