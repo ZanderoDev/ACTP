@@ -45,19 +45,30 @@ async fn conversation(
     fail("INITIALIZE_FAILED")
   }
   ignore(send(0, "notifications/initialized", Json::empty_object()))
-  let first = send(2, operation, params)
-  if operation != "tools/list" {
-    return first
+  let pinned = field(params, "$pinned")
+  if operation != "tools/list" && pinned is Null {
+    return send(2, operation, params)
   }
+  let first = send(2, "tools/list", Json::empty_object())
   let tools = arr(field(first, "tools")).copy()
   let mut cursor = text(first, "nextCursor")
   let mut i = 3
   while cursor != "" {
     guard i < 67 && tools.length() < 4096 else { fail("BUDGET_EXCEEDED") }
-    let page = send(i, operation, { "cursor": js(cursor) })
+    let page = send(i, "tools/list", { "cursor": js(cursor) })
     tools.append(arr(field(page, "tools")))
     cursor = text(page, "nextCursor")
     i += 1
+  }
+  if !(pinned is Null) {
+    let matches = tools.filter(t => text(t, "name") == text(pinned, "name"))
+    guard matches.length() == 1 && canonical(matches[0]) == canonical(pinned) else {
+      fail("SCHEMA_DRIFT")
+    }
+    return send(i, operation, {
+      "name": field(pinned, "name"),
+      "arguments": field(params, "arguments"),
+    })
   }
   { "tools": Json::array(tools) }
 }
@@ -198,4 +209,13 @@ async fn upstream(target : Json, operation : String, params : Json) -> Json {
       _ => fail("INVALID_TARGET")
     }
   })
+}
+
+///|
+async fn invoke_bound(target : Json, tool : Json, args : Json) -> Json {
+  let params : Json = { "name": field(tool, "name"), "arguments": args }
+  if target is Array(_) {
+    obj(params)["$pinned"] = tool
+  }
+  upstream(target, "tools/call", params)
 }

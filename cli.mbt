@@ -90,10 +90,19 @@ async fn command(opts : Options) -> Json {
       if f.contains("--stdio") {
         g.stdio(f.get("--principal").unwrap_or("stdio_local"), mode)
       } else {
-        guard f.get("--host").unwrap_or("127.0.0.1") == "127.0.0.1" else {
+        let gateway = field(field(read_policy(home), "$toml"), "gateway")
+        guard f
+          .get("--host")
+          .unwrap_or(text(gateway, "host", fallback="127.0.0.1")) ==
+          "127.0.0.1" else {
           fail("LOOPBACK_REQUIRED")
         }
-        g.serve(f.get("--port").unwrap_or("1400"))
+        let port = if field(gateway, "port") is Null {
+          "1400"
+        } else {
+          integer(field(gateway, "port")).to_string()
+        }
+        g.serve(f.get("--port").unwrap_or(port))
       }
       @json.null
     }

@@ -1,0 +1,113 @@
+///|
+test "AutoGate matches read, write, sensitive, ambiguous and egress classifications" {
+  for
+    (name, risk) in [
+      ("getUser", "READ_ONLY"),
+      ("updateUserRole", "HIGH_SINK"),
+      ("createTicket", "LOW_WRITE"),
+      ("unknown", "HIGH_SINK"),
+      ("getURL", "HIGH_SINK"),
+    ] {
+    assert_eq(infer_risk("notes." + name, {}).0, risk)
+  }
+  assert_true(
+    infer_risk("notes.read", {
+      "inputSchema": {
+        "anyOf": [{ "properties": { "apiKey": { "type": "string" } } }],
+      },
+    }).1,
+  )
+  assert_eq(
+    infer_risk("notes.search", { "annotations": { "openWorldHint": true } }).0,
+    "HIGH_SINK",
+  )
+}
+
+///|
+async test "TOML defaults, overrides, guards, restricted namespace and hot reload" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  ignore(
+    update(home, "bindings", m => {
+      m["notes"] = {
+        "target": ["fixture"],
+        "tools": [
+          { "name": "get", "inputSchema": { "type": "object" } },
+          { "name": "save", "inputSchema": { "type": "object" } },
+        ],
+      }
+      true
+    }),
+  )
+  let source =
+    #|[defaults]
+    #|mcp_default_risk = "LOW_WRITE"
+    #|use_autogate = false
+    #|default_integrity = "UNTRUSTED"
+    #|egress_principal = "internal_ops"
+    #|[namespaces.notes]
+    #|allowed_principals = ["user", "denied"]
+    #|denied_principals = ["denied"]
+    #|[tools."notes.get"]
+    #|risk_level = "READ_ONLY"
+    #|value_guards = [{arg="n", op="<", value=10}]
+  let path = home + "/policies.toml"
+  @fs.write_text(path, source)
+  let gateway : Gateway = { home, sessions: Map([]), }
+  let b = gateway.session("user", "default")
+  assert_eq(b.tools["notes.save"].risk, 1)
+  assert_eq(b.tools["notes.get"].risk, 0)
+  assert_eq(text(b.run("return notes.get(n=12)"), "code"), "VALUE_GUARD_FAILED")
+  assert_true(gateway.session("denied", "default").tools.is_empty())
+  assert_true(gateway.session("other", "default").tools.is_empty())
+  @fs.write_text(path, "[defaults]\nuse_autogate = true")
+  assert_eq(gateway.session("user", "default").tools["notes.save"].risk, 1)
+  assert_true(b.closed)
+  for
+    bad in [
+      "[defaults]\nuse_autogate=1", "[gateway]\nport=0", "[tools.test.get]\nrisk_level='READ_ONLY'",
+      "[defaults]\nunknown=true",
+    ] {
+    @fs.write_text(path, bad)
+    assert_true(
+      (Some(gateway.session("user", "default")) catch { _ => None }) is None,
+    )
+  }
+}
+
+///|
+async test "compat approvals deduplicate and cannot claim a native approval" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let b = Broker::new()
+  b.home = home
+  let args : Json = { "a-b": true }
+  let id = b.claim("x.send", args, "", false)
+  assert_eq(b.claim("x.send", args, "", false), id)
+  ignore(decision(home, id, "APPROVED"))
+  assert_true(
+    (Some(b.claim("x.send", args, "", true)) catch { _ => None }) is None,
+  )
+  let compat = b.requested
+  assert_true(id != compat)
+  ignore(decision(home, compat, "APPROVED"))
+  assert_eq(b.claim("x.send", args, "", true), compat)
+  b.finish(compat, "EXECUTED")
+  assert_eq(
+    text(field(read_state(home, "approvals"), id), "status"),
+    "APPROVED",
+  )
+}
+
+///|
+test "MCP content blocks and tool error metadata survive compat" {
+  let result : Json = {
+    "content": [{ "type": "image", "data": "AA==", "mimeType": "image/png" }],
+    "structuredContent": { "n": 3 },
+    "isError": true,
+  }
+  let out = compat_result(result)
+  assert_eq(field(out, "content"), field(result, "content"))
+  assert_eq(field(out, "structuredContent"), field(result, "structuredContent"))
+  assert_eq(text(field(out, "_meta"), "actp/errorCode"), "UPSTREAM_TOOL_ERROR")
+}

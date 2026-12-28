@@ -13,8 +13,7 @@ async fn Gateway::session(
   guard scope.length() <= 128 else { fail("INVALID_PARAMS") }
   let key = @json.to_json((caller, scope)).stringify()
   let revision = hash(
-    read_state(g.home, "bindings").stringify() +
-    read_state(g.home, "policy").stringify(),
+    read_state(g.home, "bindings").stringify() + read_policy(g.home).stringify(),
   )
   if g.sessions.get(key) is Some(existing) && existing.revision == revision {
     return existing
@@ -81,7 +80,8 @@ async fn Gateway::dispatch(
       if mode == "native" {
         return { "tools": definitions() }
       }
-      let b = g.session(caller, "default")
+      let b = load_broker(g.home, caller, false)
+      defer b.close()
       let tools : Array[Json] = []
       for name, t in b.tools {
         tools.push({ "name": js(name), "inputSchema": t.schema })
@@ -89,31 +89,23 @@ async fn Gateway::dispatch(
       { "tools": Json::array(tools) }
     }
     "tools/call" => {
-      let b = g.session(
-        caller,
-        if mode == "native" {
-          text(args, "session_handle", fallback="default")
-        } else {
-          "default"
-        },
-      )
       let name = text(params, "name")
       if mode == "compat" {
-        guard b.tools.contains(name) else { fail("UNKNOWN_TOOL") }
-        let parts = []
-        if !(args is Null) {
-          for k, v in obj(args) {
-            guard name_ok(k) else { fail("INVALID_PARAMS") }
-            parts.push(k + "=" + v.stringify())
-          }
-        }
-        return mcp_result(
-          b.run(
-            "return " + name + "(" + parts.join(",") + ")",
-            approval=text(params, "approval_id"),
-          ),
+        let broker = load_broker(g.home, caller, false)
+        defer broker.close()
+        return broker.compat(
+          name,
+          if obj(params).contains("arguments") {
+            args
+          } else {
+            Json::empty_object()
+          },
         )
       }
+      let b = g.session(
+        caller,
+        text(args, "session_handle", fallback="default"),
+      )
       match name {
         "actp.find" => mcp_result(b.discover(args))
         "actp.run" =>

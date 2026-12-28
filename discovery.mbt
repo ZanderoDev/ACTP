@@ -137,6 +137,20 @@ fn Broker::discover(b : Broker, args : Json) -> Json raise {
 
 ///|
 fn Broker::visible(b : Broker, name : String) -> Bool raise {
+  if field(b.policy, "$toml") is Object(_) {
+    let (ns, tool) = policy_scopes(field(b.policy, "$toml"), name)
+    for scope in [ns, tool] {
+      if field(scope, "denied_principals") is Array(a) &&
+        a.contains(js(b.caller)) {
+        return false
+      }
+      if field(scope, "allowed_principals") is Array(a) &&
+        !a.contains(js(b.caller)) {
+        return false
+      }
+    }
+    return true
+  }
   let rule = field(b.policy, name)
   if rule is Null {
     return true

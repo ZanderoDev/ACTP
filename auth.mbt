@@ -5,39 +5,85 @@ async fn Broker::authorize(
   args : Json,
   id : String,
 ) -> Unit {
-  let digest = hash(
-    canonical(@json.to_json((b.caller, b.scope, b.revision, name, args))),
-  )
-  if id == "" {
-    let key = "apr_" + random_id()
-    ignore(
-      update(b.home, "approvals", m => {
-        m[key] = {
-          "status": "PENDING",
-          "tool": js(name),
-          "args": args,
-          "principal": js(b.caller),
-          "digest": js(digest),
-          "expiry": Json::number((@env.now() + 300000UL).to_double()),
-        }
-        true
-      }),
-    )
-    b.requested = key
+  let claimed = b.claim(name, args, id, false)
+  if claimed != id || id == "" {
+    b.requested = claimed
     fail("APPROVAL_REQUIRED")
   }
-  ignore(
-    update(b.home, "approvals", m => {
-      guard m.get(id) is Some(v) &&
-        text(v, "status") == "APPROVED" &&
-        text(v, "digest") == digest &&
-        cmp(field(v, "expiry"), Json::number(@env.now().to_double())) > 0 else {
-        fail("INVALID_APPROVAL")
-      }
-      obj(v)["status"] = "EXECUTING"
-      true
-    }),
+}
+
+///|
+async fn Broker::claim(
+  b : Broker,
+  name : String,
+  args : Json,
+  id : String,
+  compat : Bool,
+) -> String {
+  let mode = if compat { "compat" } else { "native" }
+  let digest = hash(
+    canonical(@json.to_json((mode, b.caller, b.scope, b.revision, name, args))),
   )
+  let ttl = field(
+    field(field(b.policy, "$toml"), "gateway"),
+    "approval_ttl_sec",
+  )
+  let seconds = if ttl is Null { 300 } else { integer(ttl) }
+  let result = update(b.home, "approvals", m => {
+    let now = @env.now()
+    let mut pending = ""
+    let mut approved = ""
+    for key, v in m {
+      if text(v, "digest") != digest {
+        continue
+      }
+      let state = text(v, "status")
+      if state == "EXECUTING" {
+        fail("APPROVAL_IN_PROGRESS")
+      }
+      if state == "UNKNOWN" {
+        fail("EXECUTION_OUTCOME_UNKNOWN")
+      }
+      if cmp(field(v, "expiry"), Json::number(now.to_double())) <= 0 {
+        continue
+      }
+      if state == "APPROVED" {
+        approved = key
+      }
+      if state == "PENDING" {
+        pending = key
+      }
+    }
+    if id != "" && approved != id {
+      fail("INVALID_APPROVAL")
+    }
+    if approved != "" && (compat || id != "") {
+      obj(m[approved])["status"] = "EXECUTING"
+      return { "id": js(approved), "claimed": true }
+    }
+    if approved != "" {
+      return { "id": js(approved) }
+    }
+    if pending != "" {
+      return { "id": js(pending) }
+    }
+    let key = "apr_" + random_id()
+    m[key] = {
+      "mode": js(mode),
+      "status": "PENDING",
+      "tool": js(name),
+      "args": args,
+      "principal": js(b.caller),
+      "digest": js(digest),
+      "expiry": Json::number((now + seconds.to_uint64() * 1000UL).to_double()),
+    }
+    { "id": js(key) }
+  })
+  if compat && !(field(result, "claimed") is True) {
+    b.requested = text(result, "id")
+    fail("APPROVAL_REQUIRED")
+  }
+  str(field(result, "id"))
 }
 
 ///|

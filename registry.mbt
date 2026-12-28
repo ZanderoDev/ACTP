@@ -52,9 +52,8 @@ fn tool_alias(raw : String) -> String raise {
 
 ///|
 async fn bind(home : String, ns : String, target : Json) -> Json {
-  guard name_ok(ns) && ns.length() <= 48 && !ns.has_prefix("_") && ns != "actp" else {
-    fail("INVALID_NAMESPACE")
-  }
+  guard valid_namespace(ns) else { fail("INVALID_NAMESPACE") }
+  ignore(read_policy(home))
   let tools = arr(
     field(upstream(target, "tools/list", Json::empty_object()), "tools"),
   )
@@ -114,7 +113,7 @@ fn demo(caller : String) -> Broker raise {
 ///|
 async fn load_broker(home : String, caller : String, examples : Bool) -> Broker {
   let bindings = obj(read_state(home, "bindings"))
-  let policy = read_state(home, "policy")
+  let policy = read_policy(home)
   let b = if examples && bindings.keys().all(k => k.has_prefix("$")) {
     demo(caller)
   } else {
@@ -136,7 +135,7 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
       if !b.visible(name) {
         continue
       }
-      let rule = field(policy, name)
+      let rule = effective_rule(policy, name, t)
       let guards = match field(rule, "value_guards") {
         Null => []
         Array(a) => a
@@ -156,10 +155,7 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
       b.register(
         name,
         async fn(args) {
-          let result = upstream(target, "tools/call", {
-            "name": js(raw),
-            "arguments": args,
-          })
+          let result = invoke_bound(target, t, args)
           guard !(field(result, "isError") is True) else {
             fail("UPSTREAM_ERROR")
           }
@@ -168,6 +164,15 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
           } else {
             field(result, "structuredContent")
           }
+        },
+        integrity=if text(
+            field(field(policy, "$toml"), "defaults"),
+            "default_integrity",
+          ) ==
+          "TRUSTED" {
+          0
+        } else {
+          2
         },
         guards~,
         schema=field(t, "inputSchema"),
