@@ -1,5 +1,7 @@
 # Migration coverage
 
+See [the parity ledger](PARITY.md) for individual definitions and regression methods.
+
 The reference is [ACTP 5e0e02b](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4). This branch is experimental. Passing the checks below establishes coverage of the listed paths only.
 
 | Area | MoonBit source | Scope |
