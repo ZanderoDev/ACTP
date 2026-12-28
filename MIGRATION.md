@@ -10,7 +10,7 @@ The reference is [ACTP 5e0e02b](https://github.com/ZanderoDev/ACTP/tree/5e0e02b1
 | Tools | schema.mbt, guards.mbt, extensions.mbt | JSON Schema subset, local references, value guards, credential redaction, token estimates |
 | Side effects | auth.mbt, saga.mbt | Approval claims, cached writes, uncertain outcomes, optional compensation callbacks |
 | Gateway | gateway.mbt, transport.mbt, registry.mbt, discovery.mbt | MCP over stdio and loopback HTTP, upstream SSE, catalog revisions and scoped tokens |
-| CLI and checks | cli.mbt, cmd/actp, cmd/qualify | Local commands, generic client config export, skill generation, subprocess and HTTP qualification |
+| CLI and checks | cli.mbt, i18n.mbt, cmd/actp, cmd/qualify | English and Indonesian CLI preferences, local commands, generic client config export, skill generation, subprocess and HTTP qualification |
 | Documentation | site | MoonBit JS target, browser bindings and compiled static bundle |
 
 ## Test provenance
@@ -22,10 +22,10 @@ The reference is [ACTP 5e0e02b](https://github.com/ZanderoDev/ACTP/tree/5e0e02b1
 
 ## Compatibility limits
 
-The branch retains the Python reference package, its original tests, verification tools, benchmark drivers and Rust comparison harness. MoonBit does not import or invoke them. The Python publishing workflow is available in the reference revision. Their complete behavior has not been reproduced. The original 273 Python test methods do not map one-to-one to the MoonBit tests. Results under `results/` and older protocol papers describe previous implementations.
+Commit [9e8dc1e](https://github.com/ZanderoDev/ACTP/commit/9e8dc1e25f9ad69a32238ac1af9e2b4f92d84dd1) removed 68 legacy files from this branch. The Python package, original tests, benchmark drivers, verification tools, Rust harness and shell runner remain available in the reference revision linked above. The MoonBit implementation runs independently. The original 273 Python test methods do not map one-to-one to the MoonBit tests. Results under `results/` and older protocol papers describe previous implementations.
 
 - The native gateway uses JSON state and per-tool policy. There is no importer for legacy SQLite stores, TOML policy, credentials or persisted capabilities. Pending writes and session caches do not survive process restarts. Reconcile interrupted actions before retrying.
-- HTTP serves IPv4 loopback. Unix-domain sockets, automatic client-specific installation, all localized CLI messages and long-lived upstream process reuse are missing.
+- HTTP serves IPv4 loopback. Unix-domain sockets, automatic client-specific installation and long-lived upstream process reuse are missing. CLI help supports English and Indonesian. Some errors still use machine-readable codes only.
 - The new parser, regex, schema validator, extraction heuristics and discovery scoring implement subsets. Advanced regex forms, semantic ranking, model-backed extraction and automatic risk inference are incomplete. Bound tools require explicit policy or approval.
 - Local qualification replaces only part of the former benchmark and verification suite. External LLM evaluations, third-party client matrices, formal proofs, sustained production load and Windows behavior are unverified.
 

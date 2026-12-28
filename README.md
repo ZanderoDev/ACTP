@@ -1,62 +1,74 @@
 # ACTP for MoonBit
 
-[Indonesian guide](README.id.md) · [Migration coverage](MIGRATION.md) · [Protocol draft](https://datatracker.ietf.org/doc/draft-mufid-actp/) · [Reference implementation](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4)
+[Bahasa Indonesia](README.id.md) · [Migration coverage](MIGRATION.md) · [Protocol draft](https://datatracker.ietf.org/doc/draft-mufid-actp/)
 
-This experimental branch retains the original Python sources for comparison and builds ACTP as a native executable and a MoonBit library. The broker parses a small plan language, invokes registered tools and keeps intermediate values inside a session. The native target uses the MoonBit core library and the system C compiler. No Python interpreter, Node runtime or Rust compiler is needed to run ACTP.
+ACTP runs tool calls and data transformations in a single session. The experimental `actp-MoonBit` branch builds a native CLI and a MoonBit library. The CLI runs without Python, Rust, Node.js or Wine.
 
-## Build and run on Linux
+The [Python reference](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) lives in an earlier revision. Review the compatibility limits before moving an existing gateway. SQLite state, TOML policies and old credentials are not imported automatically.
 
-Use a recent [MoonBit toolchain](https://www.moonbitlang.com/download) with the integrated core async packages. Development used moon 0.1.20261218.
+## Install on Debian 13
 
-```sh
-git clone --branch actp-MoonBit --single-branch https://github.com/ZanderoDev/ACTP.git
-cd ACTP
-moon check
-moon test
-moon build --release
-base="$PWD/_build/native/release/build/cmd"
-install -Dm755 "$base/actp/actp.exe" "$HOME/.local/bin/actp"
-export PATH="$HOME/.local/bin:$PATH"
-actp run 'return logs.query() | filter(level == "ERROR") | count()'
-```
-
-The demo returns a JSON object with `"val":2`. The compiler uses an `.exe` suffix on Linux too. The demo tools are available in `run` and `stdio` when there are no bindings.
-
-## Export just the MoonBit project
-
-Run the following command from a checkout of this branch. The archive contains the native broker, CLI, qualification executable sources, documentation client sources, test fixtures and license. It can be built in a fresh directory without any reference code.
+Install the build dependencies and the [official MoonBit toolchain](https://www.moonbitlang.com/download). Skip the installer if you already have MoonBit with the integrated async packages. This port was tested with `moonc v1.0.0-rc3`. The installer may provide a newer version.
 
 ```sh
-git archive --format=zip --prefix=ACTP-MoonBit/ -o ACTP-MoonBit.zip HEAD -- \
-  '*.mbt' '*.mbti' moon.mod moon.pkg '*/moon.mod' '*/moon.pkg' \
-  'conformance/*.json' LICENSE NOTICE README.md README.id.md MIGRATION.md
+sudo apt update
+sudo apt install -y git curl ca-certificates build-essential
+curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+export PATH="$HOME/.moon/bin:$HOME/.local/bin:$PATH"
+moon version --all
 ```
 
-Set the CLI language with `actp lang set id` or `actp lang set en`. The `--lang` flag overrides `ACTP_LANG`, which takes precedence over the saved choice.
-
-## Use a gateway
+Clone into a separate directory. If you already checked out this branch, start with `cd ACTP-MoonBit`. The executable name `actp-moonbit` leaves any existing `actp` command intact.
 
 ```sh
-actp doctor --init
-actp serve --stdio
+git clone --depth 1 --single-branch --branch actp-MoonBit https://github.com/ZanderoDev/ACTP.git ACTP-MoonBit
+cd ACTP-MoonBit
+moon check && moon test && moon build --release && install -Dm755 _build/native/release/build/cmd/actp/actp.exe "$HOME/.local/bin/actp-moonbit"
+actp-moonbit --version
 ```
 
-For a local HTTP client, create a scoped credential and keep the returned `bearer_token` private.
+MoonBit uses the `.exe` suffix on Linux too. To keep the commands available in new Bash terminals, add the `export PATH` line above to `~/.bashrc` once.
+
+## Try a plan
+
+Use an empty temporary home so the demo runs independently of your existing tools. The result should include `"val":2`.
 
 ```sh
-actp tokens create --harness editor --principal local_dev --scopes mcp:native
-actp serve --port 1400
+demo_home=$(mktemp -d)
+actp-moonbit --home "$demo_home" run 'return logs.query() | filter(level == "ERROR") | count()'
+actp-moonbit lang set en
+actp-moonbit --help
 ```
 
-Use `http://127.0.0.1:1400/mcp` for `actp.find` and `actp.run`. The separate `/mcp/compat` endpoint requires the `mcp:compat` scope. Use `actp tokens list` and `actp tokens revoke TOKEN_ID` to manage credentials.
+Choose `en` or `id`. The `--lang` flag takes priority over `ACTP_LANG` and the saved preference.
 
-Bind a trusted local executable with `actp bind --name notes -- /absolute/path/to/notes-mcp` or supply an HTTPS endpoint with `actp bind https://example.org/mcp --name notes`. Replace the example before running. Local servers execute with the account's permissions. Use `actp list`, `actp sync --name notes`, and `actp unbind notes` to manage the catalog.
+## Connect MCP tools
 
-## Data and policy
+ACTP stores bindings, token records and approvals in locked JSON files under `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to choose a private directory. Session handles, capability keys and cached writes expire when the process ends.
 
-State defaults to `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to select a private directory. Keep this separate from old ACTP homes. Bindings, tokens and approvals use locked JSON files. Session handles, capability keys and the write cache are ephemeral.
+Replace the example URL with your server. For a trusted local executable, use `actp-moonbit bind --name notes -- /absolute/path/to/notes-mcp` instead. Local servers run with your account permissions.
 
-Bound tools default to HIGH_SINK and UNTRUSTED. Inspect the exact action with `actp approvals list`, then use `actp approve ID` or `actp reject ID`. A retry must match the principal, session, registry and policy revision, tool name and arguments. Only lower risk for a tool whose behavior you have verified. An example `policy.json` for a read-only tool follows.
+```sh
+actp-moonbit doctor --init
+actp-moonbit bind https://example.org/mcp --name notes
+actp-moonbit list
+actp-moonbit sync --name notes
+```
+
+Remove a binding with `actp-moonbit unbind notes`. For stdio, configure your MCP client to launch `actp-moonbit serve --stdio --principal local_dev`. For HTTP, run the following commands and keep the returned `bearer_token` private.
+
+```sh
+actp-moonbit tokens create --harness editor --principal local_dev --scopes mcp:native
+actp-moonbit serve --port 1400
+```
+
+Use `http://127.0.0.1:1400/mcp` for `actp.find` and `actp.run`. The `/mcp/compat` endpoint requires `mcp:compat`. Manage credentials in another terminal with `actp-moonbit tokens list` and `actp-moonbit tokens revoke TOKEN_ID`.
+
+## Policy and approvals
+
+Bound tools default to `HIGH_SINK` and `UNTRUSTED`. Inspect requests using `actp-moonbit approvals list`. Use `actp-moonbit approve ID` or `actp-moonbit reject ID`. Retry an approved call with its `approval_id` and the same principal, session, tool, arguments and registry and policy revisions.
+
+Example `~/.actp-moonbit/policy.json` for a tool you have verified is read-only. Merge the entry with any existing rules.
 
 ```json
 {
@@ -69,23 +81,31 @@ Bound tools default to HIGH_SINK and UNTRUSTED. Inspect the exact action with `a
 }
 ```
 
-External output stays behind a capability reference. Within the same session, use a returned register such as `$0` in a finite extraction plan.
+External results stay behind a capability reference. If the broker returns register `$0`, use it in the same session. The extractor uses heuristics, so verify important decisions independently.
 
 ```text
 return q_extract(cap("$0"), schema={"has_error":"bool"})
 ```
 
-The built-in extractor uses heuristics. Validate important decisions independently.
+## Verify the build
 
-## Verification
+Run from the repository root after the release build. This checks HTTP authentication, revocation, stdio, approval, discovery and plan execution locally without an API key.
 
 ```sh
 base="$PWD/_build/native/release/build/cmd"
 "$base/qualify/qualify.exe" "$base/actp/actp.exe"
 ```
 
-The qualification executable creates an isolated home, runs a loopback HTTP gateway, checks authentication and revocation, binds a subprocess over stdio, exercises approval and performs discovery and plan benchmarks. It needs no third-party API key.
+## Export the MoonBit project
 
-The documentation client is authored in `site/*.mbt`. To regenerate the browser bundle, run `(cd site && moon build --release)` and copy `site/_build/js/release/build/actp_site.js` to `docs/app.js`. DOM and Canvas calls use MoonBit's JavaScript foreign-function interface.
+Create a source ZIP from the current commit, including test fixtures and the documentation client.
 
-Licensed under Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+```sh
+git archive --format=zip --prefix=ACTP-MoonBit/ -o ACTP-MoonBit.zip HEAD -- \
+  '*.mbt' '*.mbti' moon.mod moon.pkg '*/moon.mod' '*/moon.pkg' \
+  'conformance/*.json' LICENSE NOTICE README.md README.id.md MIGRATION.md
+```
+
+To rebuild the browser bundle from the MoonBit sources in `site/`, run `(cd site && moon build --release)` and copy `site/_build/js/release/build/actp_site.js` to `docs/app.js`.
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
