@@ -92,3 +92,36 @@ uint64_t actp_inode(const char *path) {
     struct stat st;
     return lstat(path,&st) ? 0 : st.st_ino;
 }
+
+#include <sqlite3.h>
+#define SQL(name) LOAD("libsqlite3.so.0",name)
+sqlite3 *actp_open(const char *path,int write) {
+    sqlite3 *db=NULL;
+    int flags=(write?SQLITE_OPEN_READWRITE:SQLITE_OPEN_READONLY)|SQLITE_OPEN_NOFOLLOW;
+    if (SQL(sqlite3_open_v2)(path,&db,flags,NULL)!=SQLITE_OK) {
+        SQL(sqlite3_close)(db);
+        return NULL;
+    }
+    SQL(sqlite3_busy_timeout)(db,5000);
+    SQL(sqlite3_limit)(db,SQLITE_LIMIT_LENGTH,67108864);
+    return db;
+}
+int actp_valid(void *p) {return p!=NULL;}
+void actp_close(sqlite3 *db) {SQL(sqlite3_close)(db);}
+sqlite3_stmt *actp_prepare(sqlite3 *db,const char *query) {
+    sqlite3_stmt *s=NULL;
+    if (SQL(sqlite3_prepare_v2)(db,query,-1,&s,NULL)!=SQLITE_OK) return NULL;
+    return s;
+}
+void actp_finalize(sqlite3_stmt *s) {SQL(sqlite3_finalize)(s);}
+int actp_step(sqlite3_stmt *s) {return SQL(sqlite3_step)(s);}
+int actp_param(sqlite3_stmt *s,int i,moonbit_bytes_t v) {
+    return SQL(sqlite3_bind_text)(s,i,(char*)v,Moonbit_array_length(v),SQLITE_TRANSIENT);
+}
+moonbit_bytes_t actp_column(sqlite3_stmt *s) {
+    const unsigned char *v=SQL(sqlite3_column_text)(s,0);
+    int n=SQL(sqlite3_column_bytes)(s,0);
+    moonbit_bytes_t out=moonbit_make_bytes_raw(n);
+    if(n) memcpy(out,v,n);
+    return out;
+}

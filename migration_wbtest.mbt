@@ -51,3 +51,65 @@ test "merge clients twice preserving sibling servers and comments" {
     )
   }
 }
+
+///|
+async test "registry rollback, source generations and alias separation" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let names = [
+    "get-docs", "get_docs", "get.docs", "__init__", "--foo", "2.x", "getInfo",
+  ]
+  let aliases = Map([])
+  for n in names {
+    let k = tool_alias(n)
+    assert_true(name_ok(k) && k.length() <= 64 && !aliases.contains(k))
+    aliases[k] = true
+  }
+  assert_eq(tool_alias("get_docs"), "get_docs")
+  let tools = names.map(n => {
+    ({ "name": js(n), "inputSchema": { "type": "object" } } : Json)
+  })
+  for target in ["first", "first", "second"] {
+    ignore(
+      update(home, "bindings", m => {
+        m["demo"] = { "target": [js(target)], "tools": Json::array(tools) }
+        true
+      }),
+    )
+    let state = read_state(home, "bindings")
+    assert_eq(revision(obj(state)), if target == "first" { 1 } else { 2 })
+    assert_eq(arr(field(field(state, "demo"), "tools")).length(), 7)
+  }
+  let initial = read_state(home, "bindings")
+  assert_true(
+    (Some(
+      update(home, "bindings", m => {
+        m["demo"] = { "target": ["third"], "tools": [tools[0], tools[0]] }
+        true
+      }),
+    ) catch {
+      _ => None
+    })
+    is None,
+  )
+  assert_eq(read_state(home, "bindings"), initial)
+  let db = database(home + "/registry.db", false)
+  defer db.close()
+  assert_eq(db.query("PRAGMA integrity_check"), ["ok"])
+  assert_true(db.query("PRAGMA foreign_key_check").is_empty())
+}
+
+///|
+async test "registry rejects links including dangling journal paths" {
+  let home = ".test-" + random_id()
+  @fs.mkdir(home)
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  for suffix in ["", "-wal", "-shm", "-journal"] {
+    let path = home + "/registry.db" + suffix
+    @fs.symlink(target="missing", path)
+    assert_true(
+      (Some(update(home, "bindings", _ => true)) catch { _ => None }) is None,
+    )
+    @fs.remove(path)
+  }
+}

@@ -55,7 +55,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:152 Invariants.test_bad_key | auth.mbt | Open |
 | test_beta_invariants.py:159 Invariants.test_invalid_token | auth.mbt | Open |
 | test_beta_invariants.py:166 Invariants.test_lazy_pin | broker.mbt | Open |
-| test_beta_invariants.py:176 Invariants.test_alias | registry.mbt | Open |
+| test_beta_invariants.py:176 Invariants.test_alias | registry.mbt | Verified · registry rollback, source generations and alias separation |
 | test_beta_invariants.py:182 Invariants.test_handler_cleanup | broker.mbt | Open |
 | test_beta_invariants.py:189 Invariants.test_regex | regex.mbt | Open |
 | test_beta_invariants.py:198 Invariants.test_invalid_plan_no_approval | auth.mbt, recovery.mbt | Open |
@@ -89,7 +89,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:443 Invariants.test_http_close | transport.mbt | Open |
 | test_beta_invariants.py:464 Invariants.test_cas_ttl | cas.mbt, persistent.mbt | Open |
 | test_beta_invariants.py:469 Invariants.test_state_links | broker.mbt | Open |
-| test_beta_invariants.py:480 Invariants.test_db_links | broker.mbt | Open |
+| test_beta_invariants.py:480 Invariants.test_db_links | sqlite.mbt | Verified · registry rejects links including dangling journal paths |
 | test_beta_invariants.py:489 Invariants.test_duplicate_fields | broker.mbt | Open |
 | test_beta_invariants.py:493 Invariants.test_enum_assignments | extraction.mbt | Open |
 | test_beta_invariants.py:498 Invariants.test_enum_empty | extraction.mbt | Open |

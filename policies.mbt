@@ -152,10 +152,15 @@ fn effective_rule(policy : Json, name : String, tool : Json) -> Json {
   let defaults = field(data, "defaults")
   let auto = !(field(defaults, "use_autogate") is False)
   let (base, restricted) = if auto {
-    infer_risk(name, tool)
+    if field(tool, "$legacy_risk") is String(r) {
+      (r, infer_risk(name, tool).1)
+    } else {
+      infer_risk(name, tool)
+    }
   } else {
     (text(defaults, "mcp_default_risk", fallback="HIGH_SINK"), false)
   }
+  let legacy = if auto { field(tool, "$legacy_ifc") } else { @json.null }
   {
     "risk": js(
       text(rule, "risk_level", fallback=text(ns, "risk_level", fallback=base)),
@@ -163,12 +168,14 @@ fn effective_rule(policy : Json, name : String, tool : Json) -> Json {
     "value_guards": field(rule, "value_guards"),
     "egress": js(
       if auto {
-        "EXTERNAL_UNVERIFIED"
+        text(legacy, "egress_principal", fallback="EXTERNAL_UNVERIFIED")
       } else {
         text(defaults, "egress_principal", fallback="internal_ops")
       },
     ),
-    "readers": if restricted {
+    "readers": if field(legacy, "output_readers") is Array(_) {
+      field(legacy, "output_readers")
+    } else if restricted {
       ["internal_restricted"]
     } else {
       ["*"]

@@ -91,7 +91,7 @@ async fn conversation(
   guard tools.length() <= 4096 else { fail("BUDGET_EXCEEDED") }
   if !(pinned is Null) {
     let matches = tools.filter(t => text(t, "name") == text(pinned, "name"))
-    guard matches.length() == 1 && canonical(matches[0]) == canonical(pinned) else {
+    guard matches.length() == 1 && pin_matches(matches[0], pinned) else {
       fail("SCHEMA_DRIFT")
     }
     let call : Json = {
@@ -259,4 +259,39 @@ async fn invoke_bound(target : Json, tool : Json, args : Json) -> Json {
   let params : Json = { "name": field(tool, "name"), "arguments": args }
   obj(params)["$pinned"] = tool
   upstream(target, "tools/call", params)
+}
+
+///|
+fn normal_schema(tool : Json) -> Json raise {
+  let schema = if field(tool, "inputSchema") is Null {
+    parse_json("{\"type\":\"object\"}")
+  } else {
+    parse_json(field(tool, "inputSchema").stringify())
+  }
+  ignore(obj(schema).get_or_init("properties", () => Json::empty_object()))
+  schema
+}
+
+///|
+fn pin_matches(fresh : Json, pinned : Json) -> Bool raise {
+  if field(pinned, "$legacy_risk") is String(risk) {
+    let (inferred, restricted) = infer_risk(text(fresh, "name"), fresh)
+    let ifc = field(pinned, "$legacy_ifc")
+    let readers : Json = if restricted {
+      ["internal_restricted"]
+    } else {
+      ["*"]
+    }
+    return inferred == risk &&
+      text(fresh, "description") == text(pinned, "description") &&
+      canonical(normal_schema(fresh)) == canonical(normal_schema(pinned)) &&
+      (
+        ifc is Null ||
+        (
+          field(ifc, "output_readers") == readers &&
+          text(ifc, "egress_principal") == "EXTERNAL_UNVERIFIED"
+        )
+      )
+  }
+  canonical(fresh) == canonical(pinned)
 }

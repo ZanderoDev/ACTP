@@ -15,6 +15,14 @@ async fn update(
   )
   defer lock.close()
   lock.lock(Exclusive)
+  if table == "bindings" {
+    if !@fs.exists(home + "/bindings.json") {
+      return catalog_update(home, change)
+    }
+    guard owned_mode(c_path(home + "/registry.db")) == -1 else {
+      fail("AMBIGUOUS_REGISTRY")
+    }
+  }
   let path = home + "/" + table + ".json"
   let state = obj(read_state(home, table))
   let value = change(state)
@@ -34,6 +42,13 @@ async fn update(
 ///|
 async fn read_state(home : String, table : String) -> Json {
   let path = home + "/" + table + ".json"
+  if table == "bindings" && owned_mode(c_path(home + "/registry.db")) != -1 {
+    guard !@fs.exists(path) else { fail("AMBIGUOUS_REGISTRY") }
+    let db = database(home + "/registry.db", false)
+    defer db.close()
+    db.exec("BEGIN")
+    return Json::object(db.catalog())
+  }
   if @fs.exists(path) {
     guard @fs.kind(path, follow_symlink=false) == Regular &&
       @fs.file_size(path) <= 16777216L else {
@@ -52,9 +67,42 @@ async fn read_state(home : String, table : String) -> Json {
 
 ///|
 fn tool_alias(raw : String) -> String raise {
-  let safe = raw.replace_all(old="-", new="_").replace_all(old=".", new="_")
-  guard name_ok(safe) && safe.length() <= 128 else { fail("INVALID_TOOL") }
-  safe
+  guard raw.length() > 0 &&
+    raw.length() <= 64 &&
+    raw
+    .to_array()
+    .iter()
+    .all(c => {
+      c.is_ascii_alphabetic() ||
+      c.is_ascii_digit() ||
+      ['_', '-', '.'].contains(c)
+    }) else {
+    fail("INVALID_TOOL")
+  }
+  let reserved = raw.length() >= 26 &&
+    raw[raw.length() - 26:].has_prefix("__mcp_") &&
+    raw[raw.length() - 20:]
+    .to_array()
+    .iter()
+    .all(c => c.is_ascii_digit() || (c >= 'a' && c <= 'f'))
+  if name_ok(raw) &&
+    !reserved &&
+    ![
+      "False", "None", "True", "and", "as", "assert", "async", "await", "break",
+      "class", "continue", "def", "del", "elif", "else", "except", "finally", "for",
+      "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not",
+      "or", "pass", "raise", "return", "try", "while", "with", "yield",
+    ].contains(raw) {
+    return raw
+  }
+  let mut stem = raw.replace_all(old="-", new="_").replace_all(old=".", new="_")
+  if stem.to_array()[0].is_ascii_digit() {
+    stem = "_" + stem
+  }
+  if stem.has_prefix("__") || stem == "_" {
+    stem = "t" + stem
+  }
+  stem[:stem.length().min(38)].to_owned() + "__mcp_" + hash(raw)[:20].to_owned()
 }
 
 ///|
@@ -66,6 +114,9 @@ async fn bind(home : String, ns : String, target : Json) -> Json {
   )
   let seen : Map[String, Bool] = Map([])
   for t in tools {
+    guard !obj(t).contains("$legacy_risk") && !obj(t).contains("$legacy_ifc") else {
+      fail("INVALID_TOOL")
+    }
     let k = tool_alias(str(field(t, "name")))
     guard !seen.contains(k) && field(t, "inputSchema") is Object(_) else {
       fail("INVALID_TOOL")
