@@ -341,6 +341,7 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
       ctx.extract(v.data, domain)
     }
     Call(op, args, kw) => {
+      let op = b.resolve_name(op)
       let a = ctx.eval(Seq(args), pc)
       let m = ctx.eval(Dict(kw), pc)
       label = label.join(a.label).join(m.label)

@@ -279,3 +279,32 @@ fn definitions() -> Json {
     },
   ]
 }
+
+///|
+/// Resolve pre-migration spellings only when there is one catalog target.
+/// Include hidden tools in collision checks so ACL filtering cannot redirect a call.
+fn Broker::resolve_name(b : Broker, op : String) -> String raise {
+  if b.tools.contains(op) {
+    return op
+  }
+  guard op.split_once(".") is Some((ns, spelling)) &&
+    field(field(b.snapshot, ns.to_owned()), "tools") is Array(tools) else {
+    return op
+  }
+  let mut result = ""
+  for t in tools {
+    let raw = str(field(t, "name"))
+    if raw.replace_all(old="-", new="_").replace_all(old=".", new="_") ==
+      spelling.to_owned() {
+      if result != "" {
+        return op
+      }
+      result = ns.to_owned() + "." + tool_alias(raw)
+    }
+  }
+  if result == "" {
+    op
+  } else {
+    result
+  }
+}

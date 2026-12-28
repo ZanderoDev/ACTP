@@ -113,3 +113,17 @@ async test "registry rejects links including dangling journal paths" {
     @fs.remove(path)
   }
 }
+
+///|
+test "legacy aliases cannot redirect an ambiguous call" {
+  let b = Broker::new()
+  b.snapshot = { "local": { "tools": [{ "name": "actp.find" }] } }
+  assert_eq(
+    b.resolve_name("local.actp_find"),
+    "local." + tool_alias("actp.find"),
+  )
+  b.snapshot = {
+    "local": { "tools": [{ "name": "actp.find" }, { "name": "actp-find" }] },
+  }
+  assert_eq(b.resolve_name("local.actp_find"), "local.actp_find")
+}

@@ -55,6 +55,7 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
         visit(Dict(kw), d + 1)
       }
       Call(op, a, kw) => {
+        let op = b.resolve_name(op)
         match (op, a) {
           ("cap", [_]) | ("get", [_, _]) | ("branch", [_, _, _]) if kw.is_empty() =>
             ()
