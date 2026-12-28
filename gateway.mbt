@@ -54,12 +54,28 @@ async fn Gateway::dispatch(
   let params = field(req, "params")
   let args = field(params, "arguments")
   match text(req, "method") {
-    "initialize" =>
-      {
-        "protocolVersion": "2025-06-18",
+    "initialize" | "server/discover" => {
+      let versions = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
+      let requested = text(params, "protocolVersion")
+      let modern = text(req, "method") == "server/discover"
+      let version = if modern {
+        versions[0]
+      } else if versions.contains(requested) {
+        requested
+      } else {
+        versions[1]
+      }
+      let reply : Json = {
+        "protocolVersion": js(version),
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": "actp-gateway", "version": "0.1.0" },
       }
+      if modern {
+        obj(reply)["supportedVersions"] = @json.to_json(versions)
+        obj(reply)["mode"] = js(mode)
+      }
+      reply
+    }
     "ping" => Json::empty_object()
     "tools/list" => {
       if mode == "native" {
@@ -99,21 +115,7 @@ async fn Gateway::dispatch(
         )
       }
       match name {
-        "actp.find" => {
-          let k = if field(args, "k") is Null {
-            5
-          } else {
-            integer(field(args, "k"))
-          }
-          mcp_result(
-            b.find(
-              text(args, "query", fallback="*"),
-              detail=text(args, "detail", fallback="compact"),
-              k~,
-              ns_filter=text(args, "namespace"),
-            ),
-          )
-        }
+        "actp.find" => mcp_result(b.discover(args))
         "actp.run" =>
           mcp_result(
             b.run(str(field(args, "plan")), approval=text(args, "approval_id")),
@@ -210,6 +212,9 @@ async fn respond(conn : @http.ServerConnection, code : Int32, v : Json) -> Unit 
 async fn Gateway::serve(g : Gateway, port : String) -> Unit {
   let server = @http.Server(@socket.Addr::parse("127.0.0.1:" + port))
   defer server.close()
+  @stdio.stderr.text.write_string(
+    "Listening on http://" + server.local_addr().to_string() + "\n",
+  )
   server.run_forever(
     async fn(req, conn) {
       let origin = @http.CaseInsensitiveString("Origin")

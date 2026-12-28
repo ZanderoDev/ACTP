@@ -2,7 +2,7 @@ name: ACTP candidate qualification
 on:
   workflow_dispatch:
   push:
-    branches: [beta]
+    branches: [actp-MoonBit]
 permissions:
   contents: read
 jobs:

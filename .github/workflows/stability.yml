@@ -1,76 +1,39 @@
-name: ACTP stability
-on: [push, pull_request, workflow_dispatch, workflow_call]
+name: ACTP MoonBit
+on:
+  push:
+    branches: [actp-MoonBit]
+  pull_request:
+    branches: [actp-MoonBit]
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
-  regression:
+  native:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ['3.10', '3.11', '3.12', '3.13']
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m pip install ".[hermes]"
-      - run: python -m pip check
-      - run: actp --version
-      - run: python benchmarks/test_core_16.py
-      - run: python -m unittest discover -s tests
-  installed-wheel:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip wheel --no-deps --wheel-dir dist .
-      - run: |
-          python -m venv "$RUNNER_TEMP/actp"
-          source "$RUNNER_TEMP/actp/bin/activate"
-          python -m pip install --no-index dist/*.whl
-          python -m pip check
-          sha256sum dist/*.whl
-          python -I verification/stability_gate.py
-          python -I verification/soak.py --seconds 10
-      - run: |
-          python -m venv "$RUNNER_TEMP/sdk"
-          source "$RUNNER_TEMP/sdk/bin/activate"
-          python -m pip install mcp==1.30.0
-          python -m pip check
-          python -I verification/sdk_matrix.py --actp "$RUNNER_TEMP/actp/bin/actp"
-  windows-stdio:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tests -p test_beta_completion.py -k stdio
-  conformance:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: ZanderoDev/ACTP-RS
-          ref: 35c3fa3bc6f6c4816c1f6df1b1278da3ca5bcd64
-          path: companion
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install z3-solver==5.5.0.0
-      - run: python verification/prove.py
-      - run: cargo test --locked --manifest-path companion/Cargo.toml
-      - run: ./conformance/run.sh companion
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o "$RUNNER_TEMP/install.sh"
+          bash "$RUNNER_TEMP/install.sh"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Check and test
+        run: |
+          moon version --all
+          moon check
+          moon test
+          moon build --release
+      - name: Qualify local transports
+        run: |
+          base="$PWD/_build/native/release/build/cmd"
+          "$base/qualify/qualify.exe" "$base/actp/actp.exe"
+      - name: Compile documentation client
+        working-directory: site
+        run: |
+          moon check
+          moon build --release
+          cp _build/js/release/build/actp_site.js ../docs/app.js

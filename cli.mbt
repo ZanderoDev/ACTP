@@ -100,13 +100,14 @@ async fn command(opts : Options) -> Json {
     ["unbind", name] =>
       update(home, "bindings", m => {
         guard m.contains(name) else { fail("UNKNOWN_NAMESPACE") }
+        record_changes(m, name, [])
         m.remove(name)
         { "ok": true }
       })
     ["sync"] => {
       let results = []
       for name, entry in obj(read_state(home, "bindings")) {
-        if ns == "" || name == ns {
+        if !name.has_prefix("$") && (ns == "" || name == ns) {
           results.push(bind(home, name, field(entry, "target")))
         }
       }

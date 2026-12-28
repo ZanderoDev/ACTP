@@ -55,6 +55,8 @@ priv struct Tool {
 
 ///|
 struct Broker {
+  mut snapshot : Json
+  mut policy : Json
   key : Bytes?
   strict_types : Bool
   max_rows : Int32
@@ -94,6 +96,8 @@ pub fn Broker::new(
   disk_limit~ : Int32 = 67108864,
 ) -> Broker {
   {
+    snapshot: Json::empty_object(),
+    policy: Json::empty_object(),
     key: @env.rand(32),
     strict_types,
     max_rows,
@@ -510,7 +514,7 @@ async fn Broker::execute(b : Broker, plan : String, approval : String) -> Json {
       }
     }
     let size = @utf8.encode(v.data.stringify()).length()
-    if v.label.level == 2 || size > 32000 {
+    if v.label.level == 2 || estimate_tokens(v.data) > 8000 {
       m["mode"] = "ref"
       m["fp"] = {
         "cap": Json::string(id),

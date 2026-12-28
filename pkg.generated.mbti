@@ -8,6 +8,10 @@ import {
 // Values
 pub async fn cli(Array[String]) -> Unit
 
+pub fn estimate_bpe_approx(@json.Json) -> Int32
+
+pub fn estimate_tokens(@json.Json) -> Int32
+
 // Errors
 
 // Types and methods
@@ -18,6 +22,12 @@ pub fn Broker::issue_approval(Self, String, @json.Json) -> String raise
 pub fn Broker::new(caller? : String, strict_types? : Bool, max_rows? : Int32, max_sites? : Int32, fuse? : Bool, ram_limit? : Int32, disk_limit? : Int32) -> Self
 pub fn Broker::register(Self, String, async (@json.Json) -> @json.Json, compensate? : async (@json.Json, @json.Json) -> Unit, guards? : Array[@json.Json], schema? : @json.Json, summary? : String, risk? : Int32, integrity? : Int32, readers? : Array[String], egress? : String) -> Unit raise
 pub async fn Broker::run(Self, String, approval? : String, rollback_on_error? : Bool) -> @json.Json
+
+type Vault
+pub async fn Vault::call(Self, String, async (String, @json.Json) -> @json.Json, @json.Json) -> @json.Json
+pub fn Vault::new() -> Self
+pub fn Vault::scrub(Self, @json.Json) -> @json.Json raise
+pub fn Vault::store(Self, String, String) -> Unit raise
 
 // Type aliases
 

@@ -1,0 +1,12 @@
+import {
+  "zanderodev/actp",
+  "moonbitlang/core/async",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/encoding/hex",
+}
+
+pkgtype(kind: "executable")

@@ -75,7 +75,12 @@ async fn token_create(
       "scopes": @json.to_json(scopes),
       "digest": js(hash(token)),
     }
-    { "token_id": js(id), "token": js(token) }
+    {
+      "token_id": js(id),
+      "bearer_token": js(token),
+      "principal": js(principal),
+      "harness": js(harness),
+    }
   })
 }
 

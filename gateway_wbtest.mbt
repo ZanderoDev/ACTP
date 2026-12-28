@@ -64,7 +64,7 @@ async test "token scopes and revocation" {
   let home = ".test-" + random_id()
   defer @fs.remove(home, recursive=true, allow_missing=true)
   let v = token_create(home, "tester", "cli", ["mcp:native"])
-  let auth = "Bearer " + text(v, "token")
+  let auth = "Bearer " + text(v, "bearer_token")
   assert_eq(authenticate(home, auth, "native"), "tester")
   assert_true(
     (Some(authenticate(home, auth, "compat")) catch { _ => None }) is None,
@@ -299,4 +299,58 @@ async test "streamable HTTP session and split SSE events" {
       assert_eq(text(arr(field(result, "tools"))[0], "name"), "demo")
     })
   })
+}
+
+///|
+async test "binding delta, scope filtering and removal" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  let tools : Array[Json] = [
+    { "name": "one", "inputSchema": { "type": "object" } },
+    { "name": "two", "inputSchema": { "type": "object" } },
+  ]
+  ignore(
+    update(home, "bindings", m => {
+      record_changes(m, "test", tools)
+      m["test"] = {
+        "target": "https://example.invalid",
+        "tools": Json::array(tools),
+      }
+      true
+    }),
+  )
+  ignore(
+    update(home, "policy", m => {
+      m["test.two"] = { "principals": ["admin"] }
+      true
+    }),
+  )
+  let b = load_broker(home, "user", false)
+  assert_eq(arr(field(b.discover({ "since_rev": 0 }), "added")).length(), 1)
+  assert_eq(integer(field(b.discover({ "query": "*" }), "registry_rev")), 1)
+  ignore(command(parse_options(["--home", home, "unbind", "test"])))
+  let current = load_broker(home, "user", false)
+  assert_true(
+    arr(field(current.discover({ "since_rev": 1 }), "removed")) ==
+    [js("test.one")],
+  )
+}
+
+///|
+async test "protocol negotiation" {
+  let g : Gateway = { home: ".", sessions: Map([]), }
+  for version in ["2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"] {
+    let info = g.dispatch(
+      request(1, "initialize", { "protocolVersion": js(version) }),
+      "user",
+      "native",
+    )
+    assert_eq(text(info, "protocolVersion"), version)
+  }
+  let modern = g.dispatch(
+    request(1, "server/discover", Json::empty_object()),
+    "user",
+    "compat",
+  )
+  assert_eq(text(modern, "mode"), "compat")
 }

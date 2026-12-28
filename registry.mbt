@@ -67,6 +67,7 @@ async fn bind(home : String, ns : String, target : Json) -> Json {
     seen[k] = true
   }
   update(home, "bindings", m => {
+    record_changes(m, ns, tools)
     m[ns] = { "target": target, "tools": Json::array(tools) }
     {
       "ok": true,
@@ -114,18 +115,27 @@ fn demo(caller : String) -> Broker raise {
 async fn load_broker(home : String, caller : String, examples : Bool) -> Broker {
   let bindings = obj(read_state(home, "bindings"))
   let policy = read_state(home, "policy")
-  let b = if examples && bindings.is_empty() {
+  let b = if examples && bindings.keys().all(k => k.has_prefix("$")) {
     demo(caller)
   } else {
     Broker::new(caller~)
   }
   b.home = home
+  b.snapshot = Json::object(bindings)
+  ignore(obj(policy))
+  b.policy = policy
   b.revision = hash(Json::object(bindings).stringify() + policy.stringify())
   for ns, entry in bindings {
+    if ns.has_prefix("$") {
+      continue
+    }
     let target = field(entry, "target")
     for t in arr(field(entry, "tools")) {
       let raw = str(field(t, "name"))
       let name = ns + "." + tool_alias(raw)
+      if !b.visible(name) {
+        continue
+      }
       let rule = field(policy, name)
       if field(rule, "principals") is Array(allowed) &&
         !allowed.contains(js(caller)) {
@@ -185,6 +195,9 @@ fn definitions() -> Json {
         "type": "object",
         "properties": {
           "query": { "type": "string" },
+          "since_rev": { "type": "integer" },
+          "offset": { "type": "integer" },
+          "limit": { "type": "integer" },
           "k": { "type": "integer" },
           "namespace": { "type": "string" },
           "detail": { "type": "string" },
