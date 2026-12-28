@@ -20,20 +20,20 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_completion.py:160 Interop.test_stdio_pipe | transport.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_completion.py:173 Interop.test_stdio_timeout | transport.mbt | Open |
 | test_beta_completion.py:181 Interop.test_http_expired_session | transport.mbt | Open |
-| test_beta_contracts.py:55 GatewayContracts.test_compat_schema_before_dispatch | registration.mbt, schema.mbt | Open |
-| test_beta_contracts.py:61 GatewayContracts.test_guard_both_modes | guards.mbt | Open |
+| test_beta_contracts.py:55 GatewayContracts.test_compat_schema_before_dispatch | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
+| test_beta_contracts.py:61 GatewayContracts.test_guard_both_modes | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
 | test_beta_contracts.py:68 GatewayContracts.test_delta_and_approval | auth.mbt, recovery.mbt | Open |
 | test_beta_contracts.py:85 GatewayContracts.test_unknown_result_terminal | auth.mbt, recovery.mbt | Open |
-| test_beta_contracts.py:94 GatewayContracts.test_native_find_then_approve | broker.mbt | Open |
+| test_beta_contracts.py:94 GatewayContracts.test_native_find_then_approve | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
 | test_beta_contracts.py:104 GatewayContracts.test_registry_revisions | registry.mbt | Open |
 | test_beta_contracts.py:120 GatewayContracts.test_rpc_error_isolation | gateway.mbt | Open |
 | test_beta_contracts.py:136 GatewayContracts.test_policy_validation | gateway.mbt | Verified · conformance/http_boundary.py and redact gateway logs before output |
-| test_beta_contracts.py:142 GatewayContracts.test_skill_paths | skillforge.mbt | Open |
+| test_beta_contracts.py:142 GatewayContracts.test_skill_paths | cli.mbt | Verified · conformance/stdio_boundary.py and gateway URLs, TTL bounds, namespaces and union skill fields |
 | test_beta_contracts.py:156 GatewayContracts.test_key_separation | broker.mbt | Open |
 | test_beta_contracts.py:166 CoreContracts.test_per_parameter | broker.mbt | Open |
-| test_beta_contracts.py:179 CoreContracts.test_guard_vm | guards.mbt | Open |
-| test_beta_contracts.py:189 CoreContracts.test_nested_membership_is_order_independent | broker.mbt | Open |
-| test_beta_contracts.py:205 CoreContracts.test_invalid_tool_schema_at_construction | registration.mbt, schema.mbt | Open |
+| test_beta_contracts.py:179 CoreContracts.test_guard_vm | guards.mbt | Verified · nested guard comparison order and membership domains |
+| test_beta_contracts.py:189 CoreContracts.test_nested_membership_is_order_independent | guards.mbt | Verified · nested guard comparison order and membership domains |
+| test_beta_contracts.py:205 CoreContracts.test_invalid_tool_schema_at_construction | broker, verify.mbt | Verified · reject invalid tool schemas at construction and preserve strict predicates |
 | test_beta_contracts.py:214 CoreContracts.test_schema_contracts | registration.mbt, schema.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
 | test_beta_contracts.py:222 CoreContracts.test_budget_and_literals | verify.mbt | Open |
 | test_beta_contracts.py:231 CoreContracts.test_rollback_and_argument_identity | broker.mbt | Open |
@@ -62,11 +62,11 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:205 Invariants.test_enum | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:209 Invariants.test_nested_enum | broker.mbt | Open |
 | test_beta_invariants.py:213 Invariants.test_merge | merge.mbt | Verified · merge clients twice preserving sibling servers and comments |
-| test_beta_invariants.py:228 Invariants.test_urls | broker.mbt | Open |
+| test_beta_invariants.py:228 Invariants.test_urls | installers, policies.mbt | Verified · gateway URLs, TTL bounds, namespaces and union skill fields |
 | test_beta_invariants.py:233 Invariants.test_expiry | broker.mbt | Open |
 | test_beta_invariants.py:240 Invariants.test_tombstones | registry.mbt | Open |
 | test_beta_invariants.py:246 Invariants.test_depth | broker.mbt | Open |
-| test_beta_invariants.py:252 Invariants.test_ttl | broker.mbt | Open |
+| test_beta_invariants.py:252 Invariants.test_ttl | installers, policies.mbt | Verified · gateway URLs, TTL bounds, namespaces and union skill fields |
 | test_beta_invariants.py:257 Invariants.test_ephemeral_tokens | auth.mbt | Open |
 | test_beta_invariants.py:265 Invariants.test_notification | gateway.mbt | Verified · RPC envelope, notifications and header agreement |
 | test_beta_invariants.py:272 Invariants.test_partial_union | verify.mbt | Verified · planner options, partial branch types and join budget |
@@ -74,11 +74,11 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:287 Invariants.test_redirect | transport.mbt | Open |
 | test_beta_invariants.py:293 Invariants.test_namespace | registry.mbt | Open |
 | test_beta_invariants.py:299 Invariants.test_skill_policy | skillforge.mbt | Open |
-| test_beta_invariants.py:305 Invariants.test_outputs | broker.mbt | Open |
-| test_beta_invariants.py:311 Invariants.test_bootstrap | broker.mbt | Open |
+| test_beta_invariants.py:305 Invariants.test_outputs | cli.mbt | Verified · conformance/stdio_boundary.py and gateway URLs, TTL bounds, namespaces and union skill fields |
+| test_beta_invariants.py:311 Invariants.test_bootstrap | cli.mbt | Verified · conformance/stdio_boundary.py and gateway URLs, TTL bounds, namespaces and union skill fields |
 | test_beta_invariants.py:318 Invariants.test_approval_reservation | auth.mbt, recovery.mbt | Open |
-| test_beta_invariants.py:346 Invariants.test_public_uds_parent | gateway.mbt | Open |
-| test_beta_invariants.py:356 Invariants.test_serve_host | gateway.mbt | Open |
+| test_beta_invariants.py:346 Invariants.test_public_uds_parent | unix.mbt | Verified · conformance/unix.sh |
+| test_beta_invariants.py:356 Invariants.test_serve_host | cli.mbt | Verified · conformance/stdio_boundary.py and gateway URLs, TTL bounds, namespaces and union skill fields |
 | test_beta_invariants.py:361 Invariants.test_direct_http | transport.mbt | Open |
 | test_beta_invariants.py:369 Invariants.test_legacy_approval_upgrade | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_invariants.py:387 Invariants.test_abandoned_reservation | auth.mbt, recovery.mbt | Open |
@@ -102,7 +102,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:558 Invariants.test_extract_type | extraction.mbt | Open |
 | test_beta_invariants.py:565 Invariants.test_nested_cli | cli.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_invariants.py:573 Invariants.test_error_message | broker.mbt | Open |
-| test_beta_invariants.py:580 Invariants.test_bad_session | broker.mbt | Open |
+| test_beta_invariants.py:580 Invariants.test_bad_session | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
 | test_beta_invariants.py:589 Invariants.test_stdio_cleanup | transport.mbt | Open |
 | test_beta_invariants.py:601 Invariants.test_keep_live_disk_entry | cas.mbt, persistent.mbt | Open |
 | test_beta_invariants.py:616 Invariants.test_state_fifo | broker.mbt | Open |
@@ -125,8 +125,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:732 Invariants.test_stdio_recover | transport.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_invariants.py:742 Invariants.test_help_without_state | cli.mbt | Verified · conformance/stdio_boundary.py |
 | test_beta_invariants.py:749 Invariants.test_revision | registry.mbt | Open |
-| test_beta_invariants.py:752 Invariants.test_empty_port | broker.mbt | Open |
-| test_beta_invariants.py:756 Invariants.test_sse_frames | transport.mbt | Open |
+| test_beta_invariants.py:752 Invariants.test_empty_port | installers, policies.mbt | Verified · gateway URLs, TTL bounds, namespaces and union skill fields |
+| test_beta_invariants.py:756 Invariants.test_sse_frames | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
 | test_beta_invariants.py:763 Invariants.test_stop_before_or_during_serve | broker.mbt | Open |
 | test_beta_invariants.py:776 Invariants.test_state_limits_and_failed_token_save | auth.mbt | Open |
 | test_beta_invariants.py:788 Invariants.test_untrusted_field_names | ranking.mbt | Verified · untrusted schema omits nonprintable and oversized field names |
@@ -141,7 +141,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_reliability.py:147 Reliability.test_execution_recovery | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_reliability.py:162 Reliability.test_read_only_doctor_and_uds | unix.mbt | Partial · conformance/unix.sh |
 | test_beta_reliability.py:176 Reliability.test_auth_and_installer | installers.mbt | Open |
-| test_beta_reliability.py:187 Reliability.test_sse_unicode | transport.mbt | Open |
+| test_beta_reliability.py:187 Reliability.test_sse_unicode | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
 | test_beta_reliability.py:196 Reliability.test_vault_error_chain | broker.mbt | Open |
 | test_beta_reliability.py:212 Reliability.test_expired_session | broker.mbt | Open |
 | test_beta_reliability.py:224 Reliability.test_regex | regex.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
@@ -156,7 +156,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_cli_i18n.py:190 TestCLIBilingual.test_bind_missing_target_localized_and_lang_flag_before_double_dash | i18n.mbt | Verified · conformance/cli_reference.py and native bilingual catalog parity and hygiene |
 | test_conformance.py:15 Conformance.test_reference | conformance_wbtest.mbt | Verified · reference vectors |
 | test_conformance.py:18 Conformance.test_planned | conformance_wbtest.mbt | Verified · reference vectors |
-| test_gateway_boundaries.py:48 Boundaries.test_guard_order | guards.mbt | Open |
+| test_gateway_boundaries.py:48 Boundaries.test_guard_order | guards.mbt | Verified · nested guard comparison order and membership domains |
 | test_gateway_boundaries.py:59 Boundaries.test_confidentiality | gateway.mbt | Open |
 | test_gateway_boundaries.py:70 Boundaries.test_untrusted_schema_view | ranking.mbt | Verified · untrusted schema projection preserves property names and validation |
 | test_gateway_boundaries.py:81 Boundaries.test_stale_approval | auth.mbt, recovery.mbt | Open |
@@ -166,7 +166,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_boundaries.py:128 Boundaries.test_persistent_doctor | gateway.mbt | Open |
 | test_gateway_boundaries.py:146 Boundaries.test_union | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_gateway_boundaries.py:153 Boundaries.test_blank_lines | gateway.mbt | Open |
-| test_gateway_boundaries.py:160 Boundaries.test_utf8 | gateway.mbt | Open |
+| test_gateway_boundaries.py:160 Boundaries.test_utf8 | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
 | test_gateway_boundaries.py:169 Boundaries.test_compat_reload | gateway.mbt | Open |
 | test_gateway_boundaries.py:182 Boundaries.test_optional_namespace | broker.mbt | Verified · template checks before writes and strict union slice bounds |
 | test_gateway_boundaries.py:186 Boundaries.test_template | broker.mbt | Verified · template checks before writes and strict union slice bounds |
@@ -189,7 +189,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_execution.py:102 ExecutionTests.test_extraction | extraction.mbt | Open |
 | test_gateway_execution.py:113 ExecutionTests.test_injected_extractor | extraction.mbt | Open |
 | test_gateway_execution.py:119 ExecutionTests.test_policy_typos | policies.mbt | Verified · policy scope names, unknown fields, typed settings and guard operands |
-| test_gateway_execution.py:127 ExecutionTests.test_live_policy | policies.mbt | Open |
+| test_gateway_execution.py:127 ExecutionTests.test_live_policy | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
 | test_gateway_execution.py:148 ExecutionTests.test_session_quota_isolation | gateway.mbt | Verified · per principal session quota and idle expiration |
 | test_gateway_execution.py:161 ExecutionTests.test_approval_retry_and_protocol | auth.mbt, recovery.mbt | Open |
 | test_gateway_execution.py:181 ExecutionTests.test_parallel_token_updates | auth.mbt | Open |
@@ -198,7 +198,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_integration.py:59 GatewayIntegration.test_adapter_pages_and_cycle | gateway.mbt | Open |
 | test_gateway_integration.py:66 GatewayIntegration.test_stdio_notification_and_cursor | gateway.mbt | Verified · conformance/stdio_boundary.py |
 | test_gateway_integration.py:85 GatewayIntegration.test_legacy_call_error_both_modes | gateway.mbt | Open |
-| test_gateway_integration.py:115 GatewayIntegration.test_sync_and_catalog | registry.mbt | Open |
+| test_gateway_integration.py:115 GatewayIntegration.test_sync_and_catalog | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
 | test_gateway_integration.py:129 GatewayIntegration.test_cli_sync_errors | registry.mbt | Verified · conformance/stdio_boundary.py |
 | test_gateway_vnext.py:197 TestACTPGatewayVNext.test_01_keyring_hkdf_and_permissions | gateway.mbt | Open |
 | test_gateway_vnext.py:224 TestACTPGatewayVNext.test_02_http_security_dual_era_and_auth | gateway.mbt | Verified · conformance/http_boundary.py and redact gateway logs before output |
@@ -207,7 +207,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_vnext.py:548 TestACTPGatewayVNext.test_05_persistent_cas_recovery_across_restart | auth.mbt, recovery.mbt | Open |
 | test_gateway_vnext.py:576 TestACTPGatewayVNext.test_06_stdio_mcp_server_and_uds | unix.mbt | Verified · conformance/unix.sh and stdio_boundary.py |
 | test_gateway_vnext.py:616 TestACTPGatewayVNext.test_07_skillforge_prompt_injection_installers_doctor_and_cli | installers.mbt | Open |
-| test_gateway_vnext.py:655 TestACTPGatewayVNext.test_08_cli_bind_argument_orders_and_invalid_scheme | registry.mbt | Open |
+| test_gateway_vnext.py:655 TestACTPGatewayVNext.test_08_cli_bind_argument_orders_and_invalid_scheme | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
 | test_group_count.py:15 GroupCount.test_collisions | pipes.mbt | Verified · group count collisions and compatible keys |
 | test_group_count.py:26 GroupCount.test_compatible_keys | pipes.mbt | Verified · group count collisions and compatible keys |
 | test_live_benchmark.py:9 LiveScoring.test_strict_payload | unmapped | Open |
@@ -259,8 +259,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:236 Lifecycle.test_native_two_approvals | auth.mbt, recovery.mbt | Open |
 | test_policy_lifecycle.py:252 Lifecycle.test_annotation_survives_override | broker.mbt | Open |
 | test_policy_lifecycle.py:260 Lifecycle.test_strict_json | broker.mbt | Open |
-| test_policy_lifecycle.py:272 Lifecycle.test_predicates | pipes.mbt | Open |
-| test_policy_lifecycle.py:280 Lifecycle.test_cli | cli.mbt | Open |
+| test_policy_lifecycle.py:272 Lifecycle.test_predicates | broker, verify.mbt | Verified · reject invalid tool schemas at construction and preserve strict predicates |
+| test_policy_lifecycle.py:280 Lifecycle.test_cli | cli.mbt | Verified · conformance/stdio_boundary.py and gateway URLs, TTL bounds, namespaces and union skill fields |
 | test_policy_lifecycle.py:296 Lifecycle.test_deep_values | broker.mbt | Open |
 | test_policy_lifecycle.py:310 Lifecycle.test_paths | broker.mbt | Open |
 | test_policy_lifecycle.py:331 Lifecycle.test_http_stream_open | transport.mbt | Open |
@@ -629,11 +629,11 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | src/schema.py:182 ValueGuard | schema.mbt, registration.mbt | Open |
 | src/schema.py:195 ValueGuard.__post_init__ | schema.mbt, registration.mbt | Open |
 | src/schema.py:208 _reject_float_value | schema.mbt, registration.mbt | Open |
-| src/schema.py:221 _strict_json_equal | schema.mbt, registration.mbt | Open |
-| src/schema.py:227 _compare_checked | schema.mbt, registration.mbt | Open |
+| src/schema.py:221 _strict_json_equal | guards.mbt | Verified · nested guard comparison order and membership domains |
+| src/schema.py:227 _compare_checked | guards.mbt | Verified · nested guard comparison order and membership domains |
 | src/schema.py:250 _enum_equal | schema.mbt, registration.mbt | Open |
 | src/schema.py:260 check_static_guards | guards.mbt | Open |
-| src/schema.py:268 _eval_value_guard_predicate | guards.mbt | Open |
+| src/schema.py:268 _eval_value_guard_predicate | guards.mbt | Verified · nested guard comparison order and membership domains |
 | src/schema.py:309 ToolSpec | schema.mbt, registration.mbt | Open |
 | src/schema.py:328 ToolSpec.__post_init__ | schema.mbt, registration.mbt | Open |
 | src/schema.py:335 ToolSpec.compute_hash | schema.mbt, registration.mbt | Open |

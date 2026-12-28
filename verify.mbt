@@ -7,7 +7,9 @@ fn verify_pred(p : Expr) -> Unit raise {
       verify_pred(y)
     }
     Bin("==" | "!=" | "<" | ">" | "<=" | ">=" | "in" | "not in", Var(_), y) =>
-      ignore(literal(y))
+      if !(y is Var(_)) {
+        ignore(literal(y))
+      }
     Call("regex", [Var(_), Lit(String(s))], kw) if kw.is_empty() =>
       ignore(regex(s, ""))
     Call("contains", [Var(_), Lit(String(_))], kw) if kw.is_empty() => ()

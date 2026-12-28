@@ -40,11 +40,11 @@ fn skill_text(ns : String, tools : Array[Json], rev : Int32) -> String {
     }
     let fp = text(tool, "schema_fingerprint", fallback=hash(canonical(schema)))
     body.push(
-      "| " +
+      "| `" +
       name +
-      " | " +
+      "` | `" +
       text(tool, "risk_level") +
-      " | " +
+      "` | " +
       required +
       " | " +
       fp[:fp.length().min(12)].to_owned() +
@@ -59,7 +59,14 @@ fn skill_text(ns : String, tools : Array[Json], rev : Int32) -> String {
           "- " +
           safe_identifier(key) +
           " (" +
-          safe_identifier(text(props[key], "type", fallback="any")) +
+          (match field(props[key], "type") {
+            Array(types) =>
+              types
+              .map(x => if x is String(s) { safe_identifier(s) } else { "any" })
+              .join(",")
+            String(t) => safe_identifier(t)
+            _ => "any"
+          }) +
           ")",
         )
       }
@@ -86,7 +93,7 @@ async fn check_output(path : String) -> Unit {
     }
     guard part != ".." else { fail("INVALID_PATH") }
     prefix += "/" + part.to_owned()
-    if @fs.exists(prefix) {
+    if owned_mode(c_path(prefix)) != -1 {
       let kind = @fs.kind(prefix, follow_symlink=false)
       guard kind == Directory || kind == Regular else { fail("INVALID_PATH") }
     }

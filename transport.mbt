@@ -123,13 +123,20 @@ async fn remote(url : String, operation : String, params : Json) -> Json {
           "2026-07-28"
         }
       }
+      let payload = request(id, op, data).stringify()
+      headers[@http.CaseInsensitiveString("Content-Length")] = @utf8.encode(
+          payload,
+        )
+        .length()
+        .to_string()
       let conn = @http.post_stream(url, headers~)
       defer conn.close()
-      conn.text.write_string(request(id, op, data).stringify())
+      conn.text.write_string(payload)
       let head = conn.end_request()
       guard head.code >= 200 && head.code < 300 else { fail("HTTP_ERROR") }
       let key = @http.CaseInsensitiveString("Mcp-Session-Id")
       if head.headers.get(key) is Some(value) {
+        validate_session_header(value)
         headers[key] = value
       }
       if id == 0 {
@@ -138,48 +145,27 @@ async fn remote(url : String, operation : String, params : Json) -> Json {
       let stream = head.headers
         .get(@http.CaseInsensitiveString("Content-Type"))
         .unwrap_or("")
+        .to_lower()
         .contains("text/event-stream")
-      let mut buf = Buffer()
-      let mut result = @json.null
-      let mut start = 0
+      let parser = SseReader::new(Some(id))
+      let bytes = Buffer()
       let mut total = 0
-      let parts = []
       while conn.read() is Some(chunk) {
         total += chunk.length()
         guard total <= 4194304 else { fail("BUDGET_EXCEEDED") }
-        if !stream {
-          buf.write_bytesview(chunk)
-          continue
-        }
-        for i, byte in chunk {
-          if byte == 10 {
-            buf.write_bytesview(chunk[start:i])
-            let line = @utf8.decode(buf.to_bytes())
-              .trim_end(chars="\r")
-              .to_owned()
-            buf = Buffer()
-            start = i + 1
-            if line.has_prefix("data:") {
-              parts.push(line[5:].trim().to_owned())
-            }
-            if line == "" && !parts.is_empty() {
-              let msg = parse_json(parts.join("\n"))
-              parts.clear()
-              if field(msg, "id") == @json.to_json(id) {
-                result = msg
-                break
-              }
-            }
+        if stream {
+          parser.feed(chunk)
+          if !(parser.result is Null) {
+            break
           }
+        } else {
+          bytes.write_bytesview(chunk)
         }
-        if !(result is Null) {
-          break
-        }
-        buf.write_bytesview(chunk[start:])
-        start = 0
       }
-      if !stream {
-        result = parse_json(@utf8.decode(buf.to_bytes()))
+      let result = if stream {
+        parser.finish()
+      } else {
+        rpc_json(bytes.to_bytes())
       }
       let value = rpc_value(result, id)
       if op == "initialize" {
@@ -231,10 +217,10 @@ async fn local_rpc(
           return @json.null
         }
         for _ in 0..<128 {
-          guard rx.text.read_line() is Some(line) && line.length() <= 4194304 else {
+          guard rx.read_until(b"\n") is Some(line) && line.length() <= 4194304 else {
             fail("UPSTREAM_CLOSED")
           }
-          let reply = parse_json(line)
+          let reply = rpc_json(line)
           if field(reply, "method") is String(peer_method) {
             if !(field(reply, "id") is Null) {
               let peer : Json = { "jsonrpc": "2.0", "id": field(reply, "id") }

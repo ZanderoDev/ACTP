@@ -1109,3 +1109,211 @@ test "redact gateway logs before output" {
       } : Json),
   )
 }
+
+///|
+test "SSE handles arbitrary chunk boundaries and validates session headers" {
+  let empty = SseReader::new(None)
+  empty.feed(b": ok\n\n")
+  assert_eq(empty.finish(), Json::empty_object())
+  for data in [b": ok\n\n", b"data: \xff\n\n"] {
+    let p = SseReader::new(Some(1))
+    assert_true(
+      try {
+        p.feed(data)
+        ignore(p.finish())
+        false
+      } catch {
+        Fault("UPSTREAM_PROTOCOL_ERROR") => true
+        _ => false
+      },
+    )
+  }
+  assert_true(
+    try {
+      ignore(rpc_json(b"\xff"))
+      false
+    } catch {
+      Fault("UPSTREAM_PROTOCOL_ERROR") => true
+      _ => false
+    },
+  )
+  let value = "a\u{2028}b\u{0085}c"
+  for sep in ["\r", "\n", "\r\n"] {
+    let p = SseReader::new(Some(1))
+    let payload = @utf8.encode(
+      "\u{feff}data: {\"id\":2,\"result\":{}}" +
+      sep +
+      sep +
+      "data: {\"id\":1," +
+      sep +
+      "data: \"result\":{\"message\":\"" +
+      value +
+      "\"}}" +
+      sep +
+      sep,
+    )
+    for i in 0..<payload.length() {
+      p.feed(payload[i:i + 1])
+    }
+    assert_eq(text(field(p.result, "result"), "message"), value)
+  }
+  let p = SseReader::new(Some(1))
+  p.feed(@utf8.encode("\u{feff}data: {\"id\":1,\"result\":{}}\n\n"))
+  assert_eq(integer(field(p.finish(), "id")), 1)
+  for s in ["", "not valid", "tab\t", String::make(513, 'a')] {
+    assert_true(
+      try {
+        validate_session_header(s)
+        false
+      } catch {
+        Fault("MCP_INVALID_HEADER") => true
+        _ => false
+      },
+    )
+  }
+  validate_session_header("demo123")
+}
+
+///|
+test "gateway URLs, TTL bounds, namespaces and union skill fields" {
+  for suffix in ["?", "#", ":"] {
+    let options = Map([])
+    options["--gateway-url"] = "http://localhost" + suffix
+    assert_true(
+      try {
+        ignore(gateway_url(options))
+        false
+      } catch {
+        _ => true
+      },
+    )
+  }
+  assert_true(
+    try {
+      ignore(
+        parse_policy("[gateway]\napproval_ttl_sec=" + String::make(350, '9')),
+      )
+      false
+    } catch {
+      _ => true
+    },
+  )
+  let md = skill_text(
+    "demo",
+    [
+      {
+        "tool_name": "demo.getInfo",
+        "risk_level": "HIGH_SINK",
+        "input_schema": null,
+      },
+      {
+        "tool_name": "demo.commit",
+        "input_schema": {
+          "properties": { "v": { "type": ["string", "null"] } },
+        },
+      },
+    ],
+    1,
+  )
+  assert_true(md.contains("string,null"))
+  assert_true(md.contains("`demo.getInfo` | `HIGH_SINK`"))
+}
+
+///|
+async test "nested guard comparison order and membership domains" {
+  let b = Broker::new()
+  defer b.close()
+  fn mismatch(op : String, x : Json, y : Json) -> Bool {
+    try {
+      ignore(guard_predicate(op, x, y))
+      false
+    } catch {
+      Fault("GUARD_TYPE_MISMATCH") => true
+      _ => false
+    }
+  }
+  for op in ["==", "!="] {
+    for
+      item in [
+        ({ "a": "s", "b": 0 } : Json),
+        { "b": 0, "a": "s" },
+        { "b": 0, "a": "s", "extra": 0 },
+      ] {
+      assert_true(mismatch(op, item, { "a": 1, "b": 1 }))
+    }
+    assert_true(mismatch(op, [0, true], [1, 2]))
+    for
+      (x, y) in [
+        (([1] : Json), ([true] : Json)),
+        ({ "k": [false] }, { "k": [0] }),
+      ] {
+      assert_true(mismatch(op, x, y))
+      assert_true(guard_predicate("in", x, [x, y]))
+      assert_true(guard_predicate("in", x, [y, x]))
+      assert_false(guard_predicate("in", x, [y]))
+    }
+  }
+  assert_true(mismatch("in", [1], parse_json("[[1],[2.0]]")))
+  assert_true(mismatch("==", [true], parse_json("[1.0]")))
+  let mut calls = 0
+  b.register(
+    "demo.record",
+    async fn(_) {
+      @async.pause()
+      calls += 1
+      1
+    },
+    risk=1,
+    guards=[{ "arg": "n", "op": "<=", "value": 1 }],
+  )
+  assert_true(field(b.run("return demo.record(n=2)"), "ok") is False)
+  assert_eq(calls, 0)
+}
+
+///|
+async test "reject invalid tool schemas at construction and preserve strict predicates" {
+  let b = Broker::new()
+  defer b.close()
+  for
+    schema in [
+      @json.null,
+      { "properties": { "x": null } },
+      { "required": null },
+      { "properties": { "x": { "maxLength": "invalid" } } },
+      { "properties": { "x": { "enum": 123 } } },
+    ] {
+    assert_true(
+      try {
+        b.register(
+          "demo.read",
+          async fn(_) {
+            @async.pause()
+            1
+          },
+          schema~,
+        )
+        false
+      } catch {
+        Fault("SCHEMA_VIOLATION") => true
+        _ => false
+      },
+    )
+  }
+  for
+    pred in [
+      "contains(x, 'None')", "regex(x, '^None$')", "v == w", "v in options",
+    ] {
+    assert_eq(
+      field(
+        b.run(
+          "return [{'v':[True],'w':[1],'options':[[1]]}] | filter(" +
+          pred +
+          ") | count()",
+        ),
+        "val",
+      ),
+      (0 : Json),
+    )
+  }
+  assert_true(field(b.run("return [] | filter(__x == 1)"), "ok") is False)
+}

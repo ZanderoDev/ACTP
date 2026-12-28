@@ -65,6 +65,7 @@ jobs:
           python -I conformance/cli_reference.py "$VIRTUAL_ENV/bin/actp" reference
           python -I conformance/http_boundary.py "$VIRTUAL_ENV/bin/actp"
           python -I conformance/stdio_boundary.py "$VIRTUAL_ENV/bin/actp"
+          python -I conformance/gateway_calls.py "$VIRTUAL_ENV/bin/actp"
           python -I reference/verification/wheel_e2e.py
           python -I reference/verification/soak.py --seconds 10
           python -I reference/verification/sdk_matrix.py --actp "$VIRTUAL_ENV/bin/actp"

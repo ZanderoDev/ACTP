@@ -151,3 +151,26 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         gw.stdin.close()
         assert gw.wait(timeout=5)==0
+
+    target=home/"ordinary"
+    target.write_text("unchanged")
+    folder=home/"skills/actp-demo"
+    folder.mkdir(parents=True)
+    (folder/"SKILL.md").symlink_to(target)
+    cli("skillforge","generate","--output",folder.parent,"--yes",status=1)
+    assert target.read_text()=="unchanged"
+    broken=home/"broken"
+    broken.symlink_to(home/"missing")
+    for action in ("generate","bootstrap"):
+        cli("skillforge",action,"--output",broken,status=1)
+        assert broken.is_symlink()
+    target=home/"new/ACTP.md"
+    cli("--no-color","skillforge","bootstrap","--output",target,"--gateway-url","http://localhost:3456")
+    assert "http://localhost:3456" in target.read_text()
+    cli("serve","--host","0.0.0.0",status=1)
+    cli("serve","--port","70000",status=1)
+    for args in [
+            ["bind","http://localhost","--name","demo","--","child"],
+            ["bind","file:///etc/passwd","--name","bad_scheme"],
+            ["bind","--name","bad_stdio","--","/nonexistent_actp_bin","--flag"]]:
+        assert cli(*args,status=1)["code"]=="BIND_FAILED"

@@ -188,7 +188,10 @@ pub fn Broker::register(
     integrity <= 2 else {
     fail("INVALID_TOOL")
   }
-  ignore(schema_nodes(schema))
+  guard schema is Object(_) else { fail("SCHEMA_VIOLATION") }
+  ignore(schema_nodes(schema)) catch {
+    _ => fail("SCHEMA_VIOLATION")
+  }
   b.tools[name] = {
     guards,
     compensate,

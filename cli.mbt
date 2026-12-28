@@ -78,6 +78,11 @@ async fn command(opts : Options) -> Json {
   let ns = f.get("--name").unwrap_or("")
   let mode = f.get("--mode").unwrap_or("native")
   guard ["native", "compat"].contains(mode) else { fail("INVALID_MODE") }
+  for key in ["--namespace", "--name"] {
+    if f.get(key) == Some("") {
+      fail("INVALID_NAMESPACE")
+    }
+  }
   let g : Gateway = {
     home,
     sessions: Map([]),
@@ -132,9 +137,15 @@ async fn command(opts : Options) -> Json {
       )
       @env.exit(2)
     }
-    ["bind", url] => bind(home, ns, js(url))
+    ["bind", url] if opts.command.is_empty() =>
+      bind(home, ns, js(url)) catch {
+        _ => fail("BIND_FAILED")
+      }
+    ["bind", _] => fail("BIND_FAILED")
     ["bind"] if !opts.command.is_empty() =>
-      bind(home, ns, @json.to_json(opts.command))
+      bind(home, ns, @json.to_json(opts.command)) catch {
+        _ => fail("BIND_FAILED")
+      }
     ["unbind", name] =>
       update(home, "bindings", m => {
         guard m.contains(name) else { fail("UNKNOWN_NAMESPACE") }
