@@ -78,6 +78,17 @@ async fn doctor(home : String, caller : String, init : Bool) -> Json {
     defer b.close()
     count = b.tools.length()
     let approvals = obj(read_state(home, "approvals"))
+    if owned_mode(c_path(home + "/registry.db")) != -1 {
+      let db = database(home + "/registry.db", false)
+      defer db.close()
+      guard db.query("PRAGMA integrity_check") == ["ok"] else {
+        fail("INVALID_REGISTRY")
+      }
+    }
+    let executing = approvals
+      .values()
+      .filter(v => text(v, "status") == "EXECUTING")
+      .count()
     let unknown = approvals
       .values()
       .filter(v => text(v, "status") == "UNKNOWN")
@@ -87,6 +98,8 @@ async fn doctor(home : String, caller : String, init : Bool) -> Json {
       true,
       "tools=" +
       count.to_string() +
+      ", executing=" +
+      executing.to_string() +
       ", unknown_executions=" +
       unknown.to_string(),
     )

@@ -4,7 +4,7 @@
 
 ACTP runs tool calls and data transformations in a single session. The experimental `actp-MoonBit` branch builds a native CLI and a MoonBit library. The CLI runs without Python, Rust, Node.js or Wine.
 
-The [Python reference](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) lives in an earlier revision. Review the compatibility limits before moving an existing gateway. A shared home reads Python registry entries, signed persistent capabilities, TOML policies and v1 tokens. Approval queues remain separate. See [per-test coverage](PARITY.md).
+The [Python reference](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) lives in an earlier revision. Review the compatibility limits before moving an existing gateway. A shared home reads Python registry entries, signed persistent capabilities, TOML policies and v1 tokens. New registry homes share SQLite approvals. Existing approvals.json homes keep their separate queue. See [per-test coverage](PARITY.md).
 
 ## Install on Debian 13
 
@@ -44,7 +44,7 @@ Choose `en` or `id`. The `--lang` flag takes priority over `ACTP_LANG` and the s
 
 ## Connect MCP tools
 
-ACTP stores new catalogs in `registry.db`, persistent capabilities in `cas.db`, and token records and approvals in locked JSON files under `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to choose a private directory. Native sessions are ephemeral by default. Set `cas_mode = "persistent"` under `[gateway]` in `policies.toml` to restore capabilities, registers and extraction budgets. Write caches are process-local.
+ACTP stores new catalogs in `registry.db`, persistent capabilities in `cas.db`, and token records in locked JSON files under `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to choose a private directory. Native sessions are ephemeral by default. Set `cas_mode = "persistent"` under `[gateway]` in `policies.toml` to restore capabilities, registers and extraction budgets. Write caches are process-local.
 
 Replace the example URL with your server. For a trusted local executable, use `actp-moonbit bind --name notes -- /absolute/path/to/notes-mcp` instead. Local servers run with your account permissions.
 
@@ -66,7 +66,7 @@ Use `http://127.0.0.1:1400/mcp` for `actp.find` and `actp.run`. The `/mcp/compat
 
 ## Policy and approvals
 
-New homes use AutoGate with `UNTRUSTED` output integrity. Unknown verbs and external egress default to `HIGH_SINK`. Use either `policies.toml` or the older MoonBit `policy.json` in a given home. Inspect requests using `actp-moonbit approvals list`. Use `actp-moonbit approve ID` or `actp-moonbit reject ID`. Retry an approved call with its `approval_id` and the same principal, session, tool, arguments and registry and policy revisions.
+New homes use AutoGate with `UNTRUSTED` output integrity. Unknown verbs and external egress default to `HIGH_SINK`. Use either `policies.toml` or the older MoonBit `policy.json` in a given home. Inspect requests using `actp-moonbit approvals list`. Use `actp-moonbit approve ID` or `actp-moonbit reject ID`. Retry an approved call with its `approval_id` and the same principal, session, tool, arguments, source identity, schema fingerprint and policy revision.
 
 Add this rule to `~/.actp-moonbit/policies.toml` after verifying that the tool only reads data.
 

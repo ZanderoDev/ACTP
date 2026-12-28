@@ -179,6 +179,7 @@ async fn command(opts : Options) -> Json {
           obj(v)["approval_id"] = js(id)
           obj(v)["status"] = js(status)
           obj(v).remove("digest")
+          obj(v).remove("reservation")
           records.push(v)
         }
       }

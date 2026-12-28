@@ -80,11 +80,11 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:346 Invariants.test_public_uds_parent | gateway.mbt | Open |
 | test_beta_invariants.py:356 Invariants.test_serve_host | gateway.mbt | Open |
 | test_beta_invariants.py:361 Invariants.test_direct_http | transport.mbt | Open |
-| test_beta_invariants.py:369 Invariants.test_legacy_approval_upgrade | auth.mbt, recovery.mbt | Open |
+| test_beta_invariants.py:369 Invariants.test_legacy_approval_upgrade | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_invariants.py:387 Invariants.test_abandoned_reservation | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:395 Invariants.test_metadata | broker.mbt | Open |
 | test_beta_invariants.py:410 Invariants.test_spill_expiry | cas.mbt, persistent.mbt | Open |
-| test_beta_invariants.py:424 Invariants.test_short_reservation | auth.mbt, recovery.mbt | Open |
+| test_beta_invariants.py:424 Invariants.test_short_reservation | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_invariants.py:434 Invariants.test_busy_approval | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:443 Invariants.test_http_close | transport.mbt | Open |
 | test_beta_invariants.py:464 Invariants.test_cas_ttl | cas.mbt, persistent.mbt | Open |
@@ -137,8 +137,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_reliability.py:97 Reliability.test_disconnected_read | broker.mbt | Open |
 | test_beta_reliability.py:104 Reliability.test_policy_and_session | policies.mbt | Open |
 | test_beta_reliability.py:118 Reliability.test_policy_types_and_toml | policies.mbt | Open |
-| test_beta_reliability.py:130 Reliability.test_dead_owner | broker.mbt | Open |
-| test_beta_reliability.py:147 Reliability.test_execution_recovery | auth.mbt, recovery.mbt | Open |
+| test_beta_reliability.py:130 Reliability.test_dead_owner | queue.mbt | Verified · conformance/sqlite_interop.py |
+| test_beta_reliability.py:147 Reliability.test_execution_recovery | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_reliability.py:162 Reliability.test_read_only_doctor_and_uds | unix.mbt | Partial · conformance/unix.sh |
 | test_beta_reliability.py:176 Reliability.test_auth_and_installer | installers.mbt | Open |
 | test_beta_reliability.py:187 Reliability.test_sse_unicode | transport.mbt | Open |

@@ -125,3 +125,14 @@ moonbit_bytes_t actp_column(sqlite3_stmt *s) {
     if(n) memcpy(out,v,n);
     return out;
 }
+
+#include <signal.h>
+moonbit_bytes_t actp_hostname(void) {
+    char name[256]={0};
+    if(gethostname(name,sizeof(name)-1)) return moonbit_make_bytes(0,0);
+    int n=strlen(name);
+    moonbit_bytes_t bytes=moonbit_make_bytes_raw(n);
+    memcpy(bytes,name,n);
+    return bytes;
+}
+int actp_process_exists(int pid) {return kill(pid,0)==0 || errno!=ESRCH;}

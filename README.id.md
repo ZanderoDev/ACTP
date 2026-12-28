@@ -4,7 +4,7 @@
 
 ACTP menjalankan pemanggilan tool dan pengolahan data dalam satu sesi. Branch eksperimental `actp-MoonBit` menghasilkan CLI native dan pustaka MoonBit. CLI berjalan tanpa Python, Rust, Node.js, atau Wine.
 
-[Implementasi Python](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) tersedia di revisi lama. Periksa batas kompatibilitas sebelum memindahkan gateway yang sudah berjalan. Direktori bersama mendukung katalog Python, kapabilitas persisten bertanda tangan, kebijakan TOML dan token v1. Antrean persetujuan masih terpisah. Lihat [matriks pengujian](PARITY.md).
+[Implementasi Python](https://github.com/ZanderoDev/ACTP/tree/5e0e02b18a87cf407dfc44e5a68cfbe238f279a4) tersedia di revisi lama. Periksa batas kompatibilitas sebelum memindahkan gateway yang sudah berjalan. Direktori bersama mendukung katalog Python, kapabilitas persisten bertanda tangan, kebijakan TOML dan token v1. Katalog baru memakai antrean persetujuan SQLite. Direktori dengan approvals.json tetap memakai antrean lama. Lihat [matriks pengujian](PARITY.md).
 
 ## Instalasi di Debian 13
 
@@ -44,7 +44,7 @@ Pilih `en` atau `id`. Opsi `--lang` mendapat prioritas tertinggi, diikuti variab
 
 ## Hubungkan tool MCP
 
-ACTP menyimpan katalog baru di `registry.db`, kapabilitas persisten di `cas.db`, serta catatan token dan persetujuan dalam berkas JSON dengan penguncian di `~/.actp-moonbit`. Gunakan `--home DIR` atau `ACTP_HOME` untuk memilih direktori privat. Sesi native bersifat sementara secara bawaan. Atur `cas_mode = "persistent"` pada bagian `[gateway]` di `policies.toml` untuk memulihkan kapabilitas, register, dan anggaran ekstraksi. Cache operasi tulis berlaku selama proses berjalan.
+ACTP menyimpan katalog baru di `registry.db`, kapabilitas persisten di `cas.db`, serta catatan token dalam berkas JSON dengan penguncian di `~/.actp-moonbit`. Gunakan `--home DIR` atau `ACTP_HOME` untuk memilih direktori privat. Sesi native bersifat sementara secara bawaan. Atur `cas_mode = "persistent"` pada bagian `[gateway]` di `policies.toml` untuk memulihkan kapabilitas, register, dan anggaran ekstraksi. Cache operasi tulis berlaku selama proses berjalan.
 
 Ganti URL contoh dengan alamat server Anda. Untuk program lokal tepercaya, gunakan `actp-moonbit bind --name notes -- /lokasi/absolut/notes-mcp`. Server lokal berjalan dengan hak akses akun Anda.
 

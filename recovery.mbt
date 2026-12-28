@@ -14,6 +14,10 @@ async fn execution_lock(home : String, digest : String) -> @fs.File {
 
 ///|
 async fn recover_approvals(home : String) -> Unit {
+  if use_queue(home) {
+    ignore(update(home, "approvals", _ => true))
+    return
+  }
   for id, entry in obj(read_state(home, "approvals")) {
     if text(entry, "status") != "EXECUTING" {
       continue

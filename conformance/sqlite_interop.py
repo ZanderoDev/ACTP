@@ -58,3 +58,59 @@ with tempfile.TemporaryDirectory() as directory:
     registry = GatewayRegistry(home)
     assert registry.current_revision() == 2 and registry.list_tools() == []
     registry.close()
+
+    # Cross-runtime decisions and journal owner liveness.
+    registry = GatewayRegistry(home)
+    fields = dict(principal_id="p", session_id="s", source_id="source",
+                  tool_name="demo.commit", canonical_args={},
+                  schema_fingerprint="f", policy_revision="r")
+    aid = registry.create_approval(**fields)
+    assert cli("approve", aid)["ok"]
+    assert registry.get_approval(aid)["status"] == "APPROVED"
+    _, jid = registry.claim_approved_for_execution(**fields)
+    assert cli("approvals", "list")["approvals"][0]["status"] == "EXECUTING"
+    assert "executing=1" in str(cli("doctor"))
+    registry._conn.execute("UPDATE execution_journal SET owner_pid=NULL, started_at=0 WHERE journal_id=?", (jid,))
+    assert cli("approvals", "list")["approvals"][0]["status"] == "UNKNOWN"
+    assert registry.get_approval(aid)["status"] == "UNKNOWN"
+    assert "unknown_executions=1" in str(cli("doctor"))
+    registry.close()
+
+    script = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from src.gateway.registry import GatewayRegistry
+reg = GatewayRegistry(Path(sys.argv[2]))
+fields = dict(principal_id="p",session_id="s",source_id="src",tool_name="demo.commit",
+              canonical_args={},schema_fingerprint="fp",policy_revision="rev")
+aid = reg.create_approval(**fields)
+reg.approve(aid)
+assert reg.claim_approved_for_execution(**fields)
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-I", "-c", script, str(Path(sys.argv[2]).resolve()), str(home)], check=True)
+    assert len(cli("approvals", "list", "--status", "UNKNOWN")["approvals"]) == 2
+
+    import sqlite3
+    registry = GatewayRegistry(home)
+    fields.update(mode="native", ttl_sec=30, tool_name="demo.publish")
+    aid = registry.create_approval(**fields)
+    assert registry.approve(aid)[0]
+    assert registry.reserve_native(aid)
+    registry._conn.execute("UPDATE approvals SET reserved_at=reserved_at-40, expires_at=expires_at-40 WHERE approval_id=?", (aid,))
+    assert len(cli("approvals","list","--status","APPROVED")["approvals"]) == 1
+    registry._conn.execute("UPDATE approvals SET reserved_at=reserved_at-90 WHERE approval_id=?", (aid,))
+    assert len(cli("approvals","list","--status","UNKNOWN")["approvals"]) == 3
+    fields.update(tool_name="demo.send")
+    legacy = registry.create_approval(**fields)
+    assert registry.approve(legacy)[0]
+    registry.close()
+    with sqlite3.connect(home/"registry.db") as sql:
+        names = [row[1] for row in sql.execute("PRAGMA table_info(approvals)")
+                 if row[1] not in ("mode","reservation","reserved_at")]
+        sql.execute("CREATE TABLE old_queue AS SELECT "+",".join(names)+" FROM approvals")
+        sql.execute("DROP TABLE approvals")
+        sql.execute("ALTER TABLE old_queue RENAME TO approvals")
+    sql.close()
+    assert cli("approvals","list","--status","REJECTED")["approvals"][0]["approval_id"] == legacy

@@ -21,9 +21,33 @@ async fn Broker::claim(
   compat : Bool,
 ) -> String {
   let mode = if compat { "compat" } else { "native" }
-  let digest = hash(
-    canonical(@json.to_json((mode, b.caller, b.scope, b.revision, name, args))),
+  let sid = session_id(
+    b.caller,
+    if b.scope == "" {
+      "default"
+    } else {
+      b.scope
+    },
   )
+  let source = text(
+    field(b.snapshot, name.split(".").next().unwrap_or("").to_owned()),
+    "source_id",
+  )
+  let fp = if b.tools.get(name) is Some(tool) {
+    hash(canonical(normal_schema({ "inputSchema": tool.schema })))
+  } else {
+    ""
+  }
+  let rev = hash(ascii_json(canonical(field(b.policy, "$toml"))))[:16].to_owned()
+  let digest = if use_queue(b.home) {
+    approval_key(mode, b.caller, sid, source, name, fp, rev, args)
+  } else {
+    hash(
+      canonical(
+        @json.to_json((mode, b.caller, b.scope, b.revision, name, args)),
+      ),
+    )
+  }
   let ttl = field(
     field(field(b.policy, "$toml"), "gateway"),
     "approval_ttl_sec",
@@ -43,6 +67,10 @@ async fn Broker::claim(
         continue
       }
       let state = text(v, "status")
+      if field(v, "reservation") is String(nonce) &&
+        (key != id || nonce != b.reservation) {
+        fail("APPROVAL_IN_PROGRESS")
+      }
       if state == "EXECUTING" {
         fail("APPROVAL_IN_PROGRESS")
       }
@@ -67,6 +95,12 @@ async fn Broker::claim(
     }
     if approved != "" && (compat || id != "") {
       obj(m[approved])["status"] = "EXECUTING"
+      if b.reservation != "" {
+        guard text(m[approved], "reservation") == b.reservation else {
+          fail("INVALID_APPROVAL")
+        }
+        obj(m[approved])["reservation"] = @json.null
+      }
       obj(m[approved])["started_at_ms"] = Json::number(now.to_double())
       return { "id": js(approved), "claimed": true }
     }
@@ -79,6 +113,10 @@ async fn Broker::claim(
     let key = "apr_" + random_id()
     m[key] = {
       "mode": js(mode),
+      "source_id": js(source),
+      "session_id": js(sid),
+      "schema_fingerprint": js(fp),
+      "policy_revision": js(rev),
       "status": "PENDING",
       "tool": js(name),
       "args": args,

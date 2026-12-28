@@ -74,6 +74,7 @@ struct Broker {
   mut home : String
   mut scope : String
   mut revision : String
+  mut reservation : String
   mut requested : String
   caller : String
   tools : Map[String, Tool]
@@ -125,6 +126,7 @@ pub fn Broker::new(
     home: "",
     scope: "",
     revision: "",
+    reservation: "",
     requested: "",
     caller,
     tools: Map([]),
@@ -539,6 +541,23 @@ pub async fn Broker::run(
     b.busy = false
   }
   b.expire()
+  if approval != "" && b.home != "" && use_queue(b.home) {
+    b.reserve(approval) catch {
+      Fault("INVALID_APPROVAL") =>
+        return {
+          "ok": false,
+          "code": "INVALID_APPROVAL",
+          "stage": "preflight",
+          "side_effects": 0,
+        }
+      e => raise e
+    }
+  }
+  defer @async.protect_from_cancel(async fn() {
+    b.release_reservation(approval) catch {
+      _ => ()
+    }
+  })
   let response : Json = @async.with_timeout(
     30000,
     async fn() { b.execute(plan, approval) },

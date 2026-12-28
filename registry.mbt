@@ -15,6 +15,9 @@ async fn update(
   )
   defer lock.close()
   lock.lock(Exclusive)
+  if table == "approvals" && use_queue(home) {
+    return queue_update(home, change)
+  }
   if table == "bindings" {
     if !@fs.exists(home + "/bindings.json") {
       return catalog_update(home, change)
@@ -42,6 +45,11 @@ async fn update(
 ///|
 async fn read_state(home : String, table : String) -> Json {
   let path = home + "/" + table + ".json"
+  if table == "approvals" && use_queue(home) {
+    let db = database(home + "/registry.db", false)
+    defer db.close()
+    return Json::object(db.queue())
+  }
   if table == "bindings" && owned_mode(c_path(home + "/registry.db")) != -1 {
     guard !@fs.exists(path) else { fail("AMBIGUOUS_REGISTRY") }
     let db = database(home + "/registry.db", false)
