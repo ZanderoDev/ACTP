@@ -47,6 +47,19 @@ fn record_changes(
 
 ///|
 fn Broker::discover(b : Broker, args : Json) -> Json raise {
+  let params = obj(args)
+  guard (!params.contains("query") || field(args, "query") is String(_)) &&
+    (
+      !params.contains("namespace") ||
+      field(args, "namespace") is Null ||
+      (field(args, "namespace") is String(s) && !s.trim().is_empty())
+    ) &&
+    (
+      !params.contains("detail") ||
+      ["catalog", "compact", "full"].contains(text(args, "detail"))
+    ) else {
+    fail("INVALID_PARAMS")
+  }
   let ns = text(args, "namespace")
   let m = obj(b.snapshot)
   let rev = revision(m)
@@ -56,6 +69,7 @@ fn Broker::discover(b : Broker, args : Json) -> Json raise {
     } else {
       integer(field(args, "k"))
     }
+    guard k > 0 && k <= 100 else { fail("INVALID_PARAMS") }
     let result = b.find(
       text(args, "query", fallback="*"),
       detail=text(args, "detail", fallback="compact"),
@@ -77,6 +91,7 @@ fn Broker::discover(b : Broker, args : Json) -> Json raise {
     integer(field(args, "offset"))
   }
   guard since >= 0 &&
+    since <= 1000000000 &&
     limit >= 1 &&
     limit <= 200 &&
     offset >= 0 &&

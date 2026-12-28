@@ -55,6 +55,8 @@ priv struct Tool {
 
 ///|
 struct Broker {
+  extractor : (async (Json, Json) -> Json)?
+  scorer : ((String, Array[String]) -> Map[String, Double])?
   mut snapshot : Json
   mut policy : Json
   mut key : Bytes?
@@ -93,6 +95,8 @@ struct Broker {
 ///|
 pub fn Broker::new(
   caller~ : String = "internal_ops",
+  extractor? : async (Json, Json) -> Json,
+  scorer? : (String, Array[String]) -> Map[String, Double],
   strict_types~ : Bool = false,
   max_rows~ : Int32 = 250000,
   max_sites~ : Int32 = 128,
@@ -101,6 +105,8 @@ pub fn Broker::new(
   disk_limit~ : Int32 = 67108864,
 ) -> Broker {
   {
+    extractor,
+    scorer,
     snapshot: Json::empty_object(),
     policy: Json::empty_object(),
     key: @env.rand(32),
@@ -160,6 +166,7 @@ pub fn Broker::register(
     integrity <= 2 else {
     fail("INVALID_TOOL")
   }
+  ignore(schema_nodes(schema))
   b.tools[name] = {
     guards,
     compensate,
@@ -217,57 +224,6 @@ fn render(fmt : String, m : Map[String, Json]) -> String raise {
   out = buf.to_string()
   guard out.length() <= 65536 else { fail("BUDGET_EXCEEDED") }
   out
-}
-
-///|
-fn Execution::extract(ctx : Execution, v : Json, schema : Json) -> Json raise {
-  let text = display(v).to_lower()
-  let out = Map([])
-  let mut cost = 0.0
-  for k, d in obj(schema) {
-    guard k.trim().length() > 0 else { fail("UNSAFE_Q_SCHEMA") }
-    match d {
-      Array(options) if options.length() > 0 && options.length() <= 64 => {
-        cost += @math.log2(options.length().max(2).to_double())
-        out[k] = options[0]
-        for x in options {
-          if text.contains(display(x).to_lower()) {
-            out[k] = x
-            break
-          }
-        }
-      }
-      String("bool") => {
-        cost += 1
-        let yes = ["error", "crash", "true"].iter().any(x => text.contains(x)) &&
-          !text.contains("no error") &&
-          !text.contains("error: false") &&
-          !text.contains("errors: none") &&
-          !text.contains("errors: false")
-        out[k] = @json.to_json(yes)
-      }
-      String("int") => {
-        cost += 12
-        let mut n = 0
-        let mut found = false
-        for c in text {
-          if c.is_ascii_digit() {
-            found = true
-            n = (n * 10 + c.to_int() - 48).min(4095)
-          } else if found {
-            break
-          }
-        }
-        out[k] = @json.to_json(n)
-      }
-      _ => fail("UNSAFE_Q_SCHEMA")
-    }
-  }
-  guard cost <= 24 && cost + ctx.bits <= 36 else { fail("UNSAFE_Q_SCHEMA") }
-  guard ctx.broker.bits + cost <= 128 else { fail("Q_ENTROPY_BUDGET_EXCEEDED") }
-  ctx.bits += cost
-  ctx.broker.bits += cost
-  Json::object(out)
 }
 
 ///|

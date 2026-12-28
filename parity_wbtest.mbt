@@ -214,3 +214,149 @@ test "hybrid discovery expands synonyms and exposes only structural schema metad
   assert_true(!full.stringify().contains("hidden"))
   assert_eq(text(full, "control_plane_taint"), "UNTRUSTED")
 }
+
+///|
+async test "finite Q output and preflight before execution" {
+  let mut called = 0
+  let b = Broker::new(extractor=async fn(_, _) {
+    @async.pause()
+    called += 1
+    { "n": 4096 }
+  })
+  let plan = "return q_extract('raw',schema={'n':'int'})"
+  assert_eq(text(b.run(plan), "code"), "Q_EXTRACT_VIOLATION")
+  assert_eq(called, 1)
+  assert_eq(
+    text(
+      b.run(
+        "a=q_extract('s',schema={'n':'int','m':'int'});return q_extract('s',schema={'n':'int','m':'int'})",
+      ),
+      "code",
+    ),
+    "Q_ENTROPY_BUDGET_EXCEEDED",
+  )
+  assert_eq(called, 1)
+  assert_eq(bounded_number("-5 3.14 v10 +3 62"), 62)
+  assert_true(!mentioned("notready", "ready"))
+}
+
+///|
+test "Thompson NFA handles alternatives, lazy repeats, nullable loops and boundaries" {
+  assert_true(regex("^(?:foo|bar){2,3}?$", "barfoo"))
+  assert_false(regex("^(?:foo|bar){2,3}?$", "bar"))
+  assert_true(regex("^(a?)*b$", "aaab"))
+  assert_true(regex("\\A[\\dA-Z]{2}\\x21\\Z", "5A!"))
+  assert_true(regex("\\Bcat\\B", "scattered"))
+  assert_false(regex("(a|aa)+b", "aaaaaaaaaaaaaaaaaaaa"))
+  for pattern in ["(a{64}){64}", "(?=a)", "(a)\\1", "[a", "a{4,2}"] {
+    assert_true((Some(regex(pattern, "")) catch { _ => None }) is None)
+  }
+}
+
+///|
+async test "SkillForge preview, explicit apply and idempotent regeneration" {
+  let home = ".test-" + random_id()
+  defer @fs.remove(home, recursive=true, allow_missing=true)
+  ignore(
+    update(home, "bindings", m => {
+      m["notes"] = {
+        "target": ["fixture"],
+        "tools": [
+          {
+            "name": "get",
+            "description": "hidden",
+            "inputSchema": {
+              "type": "object",
+              "required": ["id"],
+              "properties": { "id": { "type": "integer" } },
+            },
+          },
+        ],
+      }
+      true
+    }),
+  )
+  let b = load_broker(home, "user", false)
+  for status in ["approval_required", "created", "unchanged"] {
+    let result = generate_skills(
+      b,
+      home,
+      "notes",
+      status != "approval_required",
+    )
+    let row = arr(field(result, "skills"))[0]
+    assert_eq(text(row, "status"), status)
+    assert_false(text(row, "diff").contains("hidden"))
+    assert_eq(@fs.exists(text(row, "path")), status != "approval_required")
+  }
+}
+
+///|
+async test "modern stateless HTTP pagination verifies pinned definition before call" {
+  let tool : Json = { "name": "save", "inputSchema": { "type": "object" } }
+  let mut calls = 0
+  async fn send(_id : Int32, op : String, data : Json) -> Json {
+    @async.pause()
+    assert_eq(
+      text(field(data, "_meta"), "io.modelcontextprotocol/protocolVersion"),
+      "2026-07-28",
+    )
+    if op == "tools/list" {
+      if text(data, "cursor") == "" {
+        return { "tools": [], "nextCursor": "page2" }
+      }
+      return { "tools": [tool] }
+    }
+    assert_eq(op, "tools/call")
+    calls += 1
+    { "content": [] }
+  }
+  ignore(
+    conversation(
+      send,
+      "tools/call",
+      { "$pinned": tool, "arguments": {} },
+      stateless=true,
+    ),
+  )
+  let drift : Json = {
+    "$pinned": { "name": "save", "inputSchema": { "type": "string" } },
+    "arguments": {},
+  }
+  assert_true(
+    (Some(conversation(send, "tools/call", drift, stateless=true)) catch {
+      _ => None
+    })
+    is None,
+  )
+  assert_eq(calls, 1)
+}
+
+///|
+test "registration validates nested constraints, dialects and reference targets" {
+  let examples : Array[Json] = [
+    { "properties": { "x": { "unevaluatedItems": true } } },
+    { "$schema": "unknown" },
+    { "$ref": "#/missing" },
+    { "type": "string" },
+    { "required": ["x", "x"] },
+  ]
+  for bad in examples {
+    assert_true((Some(schema_nodes(bad)) catch { _ => None }) is None)
+  }
+  let schema : Json = {
+    "properties": {
+      "x": { "$ref": "#/properties/y/anyOf/0" },
+      "y": { "anyOf": [{ "type": "integer" }] },
+    },
+  }
+  validate(schema, { "x": 4 }, 0)
+  assert_false(
+    try {
+      validate(schema, parse_json("{\"x\":4.0}"), 0)
+      true
+    } catch {
+      _ => false
+    },
+  )
+}

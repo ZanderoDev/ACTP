@@ -1,6 +1,8 @@
 ///|
 fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
-  let mut budget = 50000
+  let mut budget = 100000
+  let nodes = schema_nodes(root)
+  let legacy = text(root, "$schema").contains("2019-09")
   let old = text(root, "$schema").contains("draft-07")
   fn check(schema : Json, v : Json, d : Int32) -> Unit raise {
     budget -= 1
@@ -21,19 +23,10 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
       }
     }
 
-    guard d <= 32 else { fail("BUDGET_EXCEEDED") }
+    guard d <= 128 else { fail("BUDGET_EXCEEDED") }
     let s = obj(schema)
     if s.get("$ref") is Some(String(path)) {
-      guard path.has_prefix("#/") else { fail("UNSUPPORTED_SCHEMA") }
-      let mut node = root
-      for part in path[2:].split("/") {
-        let k = part
-          .to_owned()
-          .replace_all(old="~1", new="/")
-          .replace_all(old="~0", new="~")
-        guard obj(node).get(k) is Some(next) else { fail("UNSUPPORTED_SCHEMA") }
-        node = next
-      }
+      guard nodes.get(path) is Some(node) else { fail("SCHEMA_VIOLATION") }
       check(node, v, d + 1)
       if old {
         return
@@ -63,20 +56,6 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
         fail("SCHEMA_VIOLATION")
       }
     }
-    for key in s.keys() {
-      guard [
-        "type", "properties", "required", "additionalProperties", "enum", "const",
-        "items", "anyOf", "oneOf", "allOf", "minimum", "maximum", "minLength", "maxLength",
-        "$defs", "definitions", "$ref", "not", "if", "then", "else", "pattern", "multipleOf",
-        "exclusiveMinimum", "exclusiveMaximum", "prefixItems", "uniqueItems", "contains",
-        "minContains", "maxContains", "additionalItems", "minProperties", "maxProperties",
-        "dependentSchemas", "dependencies", "dependentRequired", "propertyNames",
-        "patternProperties", "description", "title", "default", "$schema", "examples",
-        "minItems", "maxItems",
-      ].contains(key) else {
-        fail("UNSUPPORTED_SCHEMA")
-      }
-    }
     if s.get("type") is Some(t) {
       let types = if t is Array(a) { a } else { [t] }
       guard types
@@ -85,7 +64,10 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
           match x {
             String("number") => v is Number(_, ..)
             String("integer") =>
-              v is Number(n, ..) && n.is_finite() && n.trunc() == n
+              v is Number(n, ..) &&
+              n.is_finite() &&
+              n.trunc() == n &&
+              !v.stringify().contains_any(chars=".eE")
             String("boolean") => v is True || v is False
             String("object") => v is Object(_)
             String("array") => v is Array(_)
@@ -168,12 +150,12 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
       }
     }
     if v is Array(a) {
-      let prefix = if old && s.get("items") is Some(Array(parts)) {
+      let prefix = if (old || legacy) && s.get("items") is Some(Array(parts)) {
         parts
       } else {
         arr(s.get("prefixItems").unwrap_or(Json::array([])))
       }
-      let tail = if old && s.get("items") is Some(Array(_)) {
+      let tail = if (old || legacy) && s.get("items") is Some(Array(_)) {
         "additionalItems"
       } else {
         "items"

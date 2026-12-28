@@ -23,7 +23,7 @@ Gunakan direktori terpisah. Jika Anda sudah mengunduh branch ini, mulai dari `cd
 ```sh
 git clone --depth 1 --single-branch --branch actp-MoonBit https://github.com/ZanderoDev/ACTP.git ACTP-MoonBit
 cd ACTP-MoonBit
-moon check && moon test && moon build --release && install -Dm755 _build/native/release/build/cmd/actp/actp.exe "$HOME/.local/bin/actp-moonbit"
+moon update && moon check && moon test && moon build --release && install -Dm755 _build/native/release/build/cmd/actp/actp.exe "$HOME/.local/bin/actp-moonbit"
 actp-moonbit --version
 ```
 
@@ -44,7 +44,7 @@ Pilih `en` atau `id`. Opsi `--lang` mendapat prioritas tertinggi, diikuti variab
 
 ## Hubungkan tool MCP
 
-ACTP menyimpan koneksi, catatan token, dan persetujuan dalam berkas JSON dengan penguncian di `~/.actp-moonbit`. Gunakan `--home DIR` atau `ACTP_HOME` untuk memilih direktori privat. Handle sesi, kunci kapabilitas, dan cache operasi tulis hilang ketika proses berakhir.
+ACTP menyimpan koneksi, catatan token, dan persetujuan dalam berkas JSON dengan penguncian di `~/.actp-moonbit`. Gunakan `--home DIR` atau `ACTP_HOME` untuk memilih direktori privat. Sesi native bersifat sementara secara bawaan. Atur `cas_mode = "persistent"` pada bagian `[gateway]` di `policies.toml` untuk memulihkan kapabilitas, register, dan anggaran ekstraksi. Cache operasi tulis berlaku selama proses berjalan.
 
 Ganti URL contoh dengan alamat server Anda. Untuk program lokal tepercaya, gunakan `actp-moonbit bind --name notes -- /lokasi/absolut/notes-mcp`. Server lokal berjalan dengan hak akses akun Anda.
 
@@ -66,7 +66,7 @@ Gunakan `http://127.0.0.1:1400/mcp` untuk `actp.find` dan `actp.run`. Endpoint `
 
 ## Kebijakan dan persetujuan
 
-Secara bawaan, tool yang terhubung memiliki risiko `HIGH_SINK` dan integritas `UNTRUSTED`. Periksa permintaan dengan `actp-moonbit approvals list`. Gunakan `actp-moonbit approve ID` atau `actp-moonbit reject ID`. Untuk mengulang permintaan yang disetujui, sertakan `approval_id` dengan identitas, sesi, tool, argumen, serta revisi registry dan kebijakan yang sama.
+Direktori baru menggunakan AutoGate dengan integritas keluaran `UNTRUSTED`. Operasi yang tidak dikenali dan pengiriman eksternal mendapat risiko `HIGH_SINK`. Pilih salah satu berkas kebijakan untuk setiap direktori, yaitu `policies.toml` atau `policy.json` lama dari MoonBit. Periksa permintaan dengan `actp-moonbit approvals list`. Gunakan `actp-moonbit approve ID` atau `actp-moonbit reject ID`. Untuk mengulang permintaan yang disetujui, sertakan `approval_id` dengan identitas, sesi, tool, argumen, serta revisi registry dan kebijakan yang sama.
 
 Contoh `~/.actp-moonbit/policy.json` untuk tool yang sudah Anda pastikan hanya membaca data. Gabungkan entri ini dengan aturan yang sudah ada.
 

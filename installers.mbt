@@ -86,20 +86,7 @@ async fn install_client(
     !path.split("/").any(x => x == "..") else {
     fail("INVALID_PATH")
   }
-  let base = flags
-    .get("--gateway-url")
-    .unwrap_or("http://127.0.0.1:1400")
-    .trim_end(chars="/")
-    .to_owned()
-  guard base.split_once("://") is Some((scheme, body)) &&
-    (scheme == "http" || scheme == "https") &&
-    !body.is_empty() &&
-    !body.has_prefix("/") &&
-    !body.has_suffix(":") &&
-    !base.contains_any(chars="@?#\\\"<>\u{0060}") &&
-    base.to_array().iter().all(c => c > ' ' && c < '\u{007f}') else {
-    fail("INVALID_GATEWAY_URL")
-  }
+  let base = gateway_url(flags)
   let url = base + (if mode == "native" { "/mcp" } else { "/mcp/compat" })
   let principal = flags.get("--principal").unwrap_or("harness_" + client)
   let apply = flags.contains("--apply")
@@ -173,4 +160,23 @@ async fn install_client(
     "target_path": js(path),
     "config_preview": js(preview),
   }
+}
+
+///|
+fn gateway_url(flags : Map[String, String]) -> String raise {
+  let base = flags
+    .get("--gateway-url")
+    .unwrap_or("http://127.0.0.1:1400")
+    .trim_end(chars="/")
+    .to_owned()
+  guard base.split_once("://") is Some((scheme, body)) &&
+    (scheme == "http" || scheme == "https") &&
+    !body.is_empty() &&
+    !body.has_prefix("/") &&
+    !body.has_suffix(":") &&
+    !base.contains_any(chars="@?#\\\"<>\u{0060}") &&
+    base.to_array().iter().all(c => c > ' ' && c < '\u{007f}') else {
+    fail("INVALID_GATEWAY_URL")
+  }
+  base
 }

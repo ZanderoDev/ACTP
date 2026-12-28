@@ -60,6 +60,11 @@ fn rank_tools(
   })
   let n = names.length().max(1).to_double()
   let avg = (total.to_double() / n).max(1.0)
+  let semantic = if b.scorer is Some(score) {
+    score(query, names.copy())
+  } else {
+    Map([])
+  }
   let search = triples(query)
   let scores : Map[String, Double] = Map([])
   for doc in docs {
@@ -82,6 +87,7 @@ fn rank_tools(
     score += 1.5 *
       overlap.to_double() /
       (grams.length() + search.length() - overlap).to_double()
+    score += 6.0 * semantic.get(name).unwrap_or(0.0)
     if score > 0.15 {
       scores[name] = score
     }

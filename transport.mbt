@@ -35,40 +35,73 @@ async fn conversation(
   send : async (Int32, String, Json) -> Json,
   operation : String,
   params : Json,
+  stateless~ : Bool = false,
 ) -> Json {
-  let init = send(1, "initialize", {
-    "protocolVersion": "2025-06-18",
-    "capabilities": Json::empty_object(),
-    "clientInfo": { "name": "actp", "version": "0.1.0" },
-  })
-  guard field(init, "protocolVersion") is String(_) else {
-    fail("INITIALIZE_FAILED")
+  let meta : Json = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": {
+      "name": "actp-gateway",
+      "version": "0.1.0",
+    },
+    "io.modelcontextprotocol/clientCapabilities": Json::empty_object(),
   }
-  ignore(send(0, "notifications/initialized", Json::empty_object()))
+  let probe = if stateless {
+    send(1, "tools/list", { "_meta": meta }) catch {
+      Fault("HTTP_ERROR") | Fault("UPSTREAM_ERROR") => @json.null
+      e => raise e
+    }
+  } else {
+    @json.null
+  }
+  let modern = field(probe, "tools") is Array(_)
+  let first = if modern {
+    probe
+  } else {
+    let init = send(1, "initialize", {
+      "protocolVersion": "2025-11-25",
+      "capabilities": Json::empty_object(),
+      "clientInfo": { "name": "actp", "version": "0.1.0" },
+    })
+    guard ["2025-11-25", "2025-06-18", "2025-03-26", "2026-07-28"].contains(
+      text(init, "protocolVersion"),
+    ) else {
+      fail("INITIALIZE_FAILED")
+    }
+    ignore(send(0, "notifications/initialized", Json::empty_object()))
+    send(2, "tools/list", Json::empty_object())
+  }
   let pinned = field(params, "$pinned")
-  if operation != "tools/list" && pinned is Null {
-    return send(2, operation, params)
-  }
-  let first = send(2, "tools/list", Json::empty_object())
   let tools = arr(field(first, "tools")).copy()
   let mut cursor = text(first, "nextCursor")
-  let mut i = 3
+  let mut i = if modern { 2 } else { 3 }
+  let seen = Map([])
   while cursor != "" {
     guard i < 67 && tools.length() < 4096 else { fail("BUDGET_EXCEEDED") }
-    let page = send(i, "tools/list", { "cursor": js(cursor) })
+    guard !seen.contains(cursor) else { fail("UPSTREAM_ERROR") }
+    seen[cursor] = true
+    let request_params : Json = { "cursor": js(cursor) }
+    if modern {
+      obj(request_params)["_meta"] = meta
+    }
+    let page = send(i, "tools/list", request_params)
     tools.append(arr(field(page, "tools")))
     cursor = text(page, "nextCursor")
     i += 1
   }
+  guard tools.length() <= 4096 else { fail("BUDGET_EXCEEDED") }
   if !(pinned is Null) {
     let matches = tools.filter(t => text(t, "name") == text(pinned, "name"))
     guard matches.length() == 1 && canonical(matches[0]) == canonical(pinned) else {
       fail("SCHEMA_DRIFT")
     }
-    return send(i, operation, {
+    let call : Json = {
       "name": field(pinned, "name"),
       "arguments": field(params, "arguments"),
-    })
+    }
+    if modern {
+      obj(call)["_meta"] = meta
+    }
+    return send(i, operation, call)
   }
   { "tools": Json::array(tools) }
 }
@@ -80,6 +113,15 @@ async fn remote(url : String, operation : String, params : Json) -> Json {
   conversation(
     async fn(id, op, data) {
       headers[@http.CaseInsensitiveString("Content-Type")] = "application/json"
+      if id == 1 {
+        headers.remove(@http.CaseInsensitiveString("Mcp-Session-Id"))
+        headers[@http.CaseInsensitiveString("MCP-Protocol-Version")] = if op ==
+          "initialize" {
+          "2025-11-25"
+        } else {
+          "2026-07-28"
+        }
+      }
       let conn = @http.post_stream(url, headers~)
       defer conn.close()
       conn.text.write_string(request(id, op, data).stringify())
@@ -139,7 +181,7 @@ async fn remote(url : String, operation : String, params : Json) -> Json {
         result = parse_json(@utf8.decode(buf.to_bytes()))
       }
       let value = rpc_value(result, id)
-      if id == 1 {
+      if op == "initialize" {
         headers[@http.CaseInsensitiveString("MCP-Protocol-Version")] = str(
           field(value, "protocolVersion"),
         )
@@ -148,6 +190,7 @@ async fn remote(url : String, operation : String, params : Json) -> Json {
     },
     operation,
     params,
+    stateless=true,
   )
 }
 
@@ -214,8 +257,6 @@ async fn upstream(target : Json, operation : String, params : Json) -> Json {
 ///|
 async fn invoke_bound(target : Json, tool : Json, args : Json) -> Json {
   let params : Json = { "name": field(tool, "name"), "arguments": args }
-  if target is Array(_) {
-    obj(params)["$pinned"] = tool
-  }
+  obj(params)["$pinned"] = tool
   upstream(target, "tools/call", params)
 }

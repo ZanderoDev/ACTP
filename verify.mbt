@@ -18,6 +18,7 @@ fn verify_pred(p : Expr) -> Unit raise {
 ///|
 fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
   let mut sites = 0
+  let mut bits = 0.0
   let names : Map[String, Bool] = Map([])
   fn visit(x : Expr, d : Int32) -> Unit raise {
     guard d < 64 else { fail("BUDGET_EXCEEDED") }
@@ -58,8 +59,12 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
           ("cap", [_]) | ("get", [_, _]) | ("branch", [_, _, _]) if kw.is_empty() =>
             ()
           ("template", [_]) => ()
-          ("q_extract", [_]) if kw.length() == 1 && kw.contains("schema") =>
-            ignore(obj(literal(kw["schema"])))
+          ("q_extract", [_]) if kw.length() == 1 && kw.contains("schema") => {
+            bits += entropy(literal(kw["schema"]))
+            guard bits <= 36 && b.bits + bits <= 128 else {
+              fail("Q_ENTROPY_BUDGET_EXCEEDED")
+            }
+          }
           (_, []) if b.tools.contains(op) => {
             sites += 1
             guard sites <= b.max_sites else { fail("BUDGET_EXCEEDED") }

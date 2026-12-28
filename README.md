@@ -23,7 +23,7 @@ Clone into a separate directory. If you already checked out this branch, start w
 ```sh
 git clone --depth 1 --single-branch --branch actp-MoonBit https://github.com/ZanderoDev/ACTP.git ACTP-MoonBit
 cd ACTP-MoonBit
-moon check && moon test && moon build --release && install -Dm755 _build/native/release/build/cmd/actp/actp.exe "$HOME/.local/bin/actp-moonbit"
+moon update && moon check && moon test && moon build --release && install -Dm755 _build/native/release/build/cmd/actp/actp.exe "$HOME/.local/bin/actp-moonbit"
 actp-moonbit --version
 ```
 
@@ -44,7 +44,7 @@ Choose `en` or `id`. The `--lang` flag takes priority over `ACTP_LANG` and the s
 
 ## Connect MCP tools
 
-ACTP stores bindings, token records and approvals in locked JSON files under `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to choose a private directory. Session handles, capability keys and cached writes expire when the process ends.
+ACTP stores bindings, token records and approvals in locked JSON files under `~/.actp-moonbit`. Use `--home DIR` or `ACTP_HOME` to choose a private directory. Native sessions are ephemeral by default. Set `cas_mode = "persistent"` under `[gateway]` in `policies.toml` to restore capabilities, registers and extraction budgets. Write caches are process-local.
 
 Replace the example URL with your server. For a trusted local executable, use `actp-moonbit bind --name notes -- /absolute/path/to/notes-mcp` instead. Local servers run with your account permissions.
 
@@ -66,7 +66,7 @@ Use `http://127.0.0.1:1400/mcp` for `actp.find` and `actp.run`. The `/mcp/compat
 
 ## Policy and approvals
 
-Bound tools default to `HIGH_SINK` and `UNTRUSTED`. Inspect requests using `actp-moonbit approvals list`. Use `actp-moonbit approve ID` or `actp-moonbit reject ID`. Retry an approved call with its `approval_id` and the same principal, session, tool, arguments and registry and policy revisions.
+New homes use AutoGate with `UNTRUSTED` output integrity. Unknown verbs and external egress default to `HIGH_SINK`. Use either `policies.toml` or the older MoonBit `policy.json` in a given home. Inspect requests using `actp-moonbit approvals list`. Use `actp-moonbit approve ID` or `actp-moonbit reject ID`. Retry an approved call with its `approval_id` and the same principal, session, tool, arguments and registry and policy revisions.
 
 Example `~/.actp-moonbit/policy.json` for a tool you have verified is read-only. Merge the entry with any existing rules.
 

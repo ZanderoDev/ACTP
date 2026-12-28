@@ -259,6 +259,16 @@ async test "streamable HTTP session and split SSE events" {
   @async.with_timeout(5000, async fn() {
     @async.with_task_group(async fn(group) {
       group.spawn_bg(async fn() {
+        {
+          let probe = server.accept()
+          defer probe.close()
+          ignore(probe.read_request())
+          assert_eq(
+            text(parse_json(probe.text.read_all()), "method"),
+            "tools/list",
+          )
+          respond(probe, 400, { "error": "initialize first" })
+        }
         for id in [1, 0, 2] {
           let conn = server.accept()
           defer conn.close()

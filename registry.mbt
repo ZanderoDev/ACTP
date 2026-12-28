@@ -60,6 +60,7 @@ async fn bind(home : String, ns : String, target : Json) -> Json {
     guard !seen.contains(k) && field(t, "inputSchema") is Object(_) else {
       fail("INVALID_TOOL")
     }
+    ignore(schema_nodes(field(t, "inputSchema")))
     seen[k] = true
   }
   update(home, "bindings", m => {

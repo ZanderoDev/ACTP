@@ -19,101 +19,318 @@ fn escaped(c : Char) -> Char raise {
 }
 
 ///|
-fn class_char(p : Array[Char], i : Int32) -> (Char, Int32) raise {
-  guard i < p.length() else { fail("UNSAFE_REGEX") }
-  if p[i] != '\\' {
-    return (p[i], i + 1)
-  }
-  guard i + 1 < p.length() else { fail("UNSAFE_REGEX") }
-  (escaped(p[i + 1]), i + 2)
+priv enum Pattern {
+  Consume((Char) -> Bool)
+  Assert(Char)
+  Sequence(Array[Pattern])
+  Choice(Array[Pattern])
+  Repeat(Pattern, Int32, Int32)
 }
 
-// Each frontier contains matching end positions. Repetition propagates
-// forward once, so ambiguous repetitions never trigger backtracking.
+///|
+priv struct RegexParser {
+  chars : Array[Char]
+  mut pos : Int32
+}
+
+///|
+fn RegexParser::peek(p : RegexParser) -> Char? {
+  p.chars.get(p.pos)
+}
+
+///|
+fn RegexParser::take(p : RegexParser) -> Char raise {
+  guard p.peek() is Some(c) else { fail("INVALID_REGEX") }
+  p.pos += 1
+  c
+}
+
+///|
+fn RegexParser::accept(p : RegexParser, c : Char) -> Bool {
+  if p.peek() != Some(c) {
+    return false
+  }
+  p.pos += 1
+  true
+}
+
+///|
+fn RegexParser::scalar(p : RegexParser) -> Char raise {
+  if !p.accept('\\') {
+    return p.take()
+  }
+  let code = p.take()
+  let width = match code {
+    'x' => 2
+    'u' => 4
+    'U' => 8
+    _ => return escaped(code)
+  }
+  let mut n = 0
+  for _ in 0..<width {
+    let c = p.take().to_ascii_lowercase()
+    guard c.is_ascii_hexdigit() else { fail("INVALID_REGEX") }
+    n = n * 16 + c.to_int() - (if c.is_ascii_digit() { 48 } else { 87 })
+    guard n <= 0x10ffff else { fail("INVALID_REGEX") }
+  }
+  guard n.to_char() is Some(ch) else { fail("INVALID_REGEX") }
+  ch
+}
+
+///|
+fn shorthand(kind : Char, c : Char) -> Bool {
+  let yes = match kind.to_ascii_lowercase() {
+    'd' => c.is_ascii_digit()
+    'w' => word(c)
+    _ => c.is_whitespace()
+  }
+  yes != kind.is_ascii_uppercase()
+}
+
+///|
+fn RegexParser::atom(p : RegexParser, depth : Int32) -> Pattern raise {
+  let c = p.take()
+  match c {
+    '(' => {
+      guard depth < 16 else { fail("UNSAFE_REGEX") }
+      if p.accept('?') {
+        guard p.accept(':') else { fail("UNSAFE_REGEX") }
+      }
+      let group = p.alternatives(depth + 1)
+      guard p.accept(')') else { fail("INVALID_REGEX") }
+      group
+    }
+    '[' => {
+      let neg = p.accept('^')
+      let ranges = []
+      let classes = []
+      while p.peek() != Some(']') || (ranges.is_empty() && classes.is_empty()) {
+        if p.peek() == Some('\\') &&
+          p.chars.get(p.pos + 1) is Some(kind) &&
+          "dswDSW".contains_char(kind) {
+          p.pos += 2
+          classes.push(kind)
+          continue
+        }
+        let lo = p.scalar()
+        let hi = if p.chars.get(p.pos + 1) != Some(']') && p.accept('-') {
+          p.scalar()
+        } else {
+          lo
+        }
+        guard lo <= hi else { fail("INVALID_REGEX") }
+        ranges.push((lo, hi))
+      }
+      p.pos += 1
+      Consume(ch => {
+        (
+          ranges.iter().any(r => ch >= r.0 && ch <= r.1) ||
+          classes.iter().any(k => shorthand(k, ch))
+        ) !=
+        neg
+      })
+    }
+    '^' | '$' => Assert(c)
+    '.' => Consume(ch => ch != '\n')
+    '\\' if p.peek() is Some(code) && "bBAZ".contains_char(code) =>
+      Assert(p.take())
+    '\\' if p.peek() is Some(code) && "dswDSW".contains_char(code) => {
+      p.pos += 1
+      Consume(ch => shorthand(code, ch))
+    }
+    '*' | '+' | '?' => fail("INVALID_REGEX")
+    _ => {
+      p.pos -= 1
+      let literal = p.scalar()
+      Consume(ch => ch == literal)
+    }
+  }
+}
+
+///|
+fn RegexParser::count(p : RegexParser) -> Int32 raise {
+  let mut n = 0
+  while p.peek() is Some(c) && c.is_ascii_digit() {
+    p.pos += 1
+    n = n * 10 + c.to_int() - 48
+    guard n <= 64 else { fail("UNSAFE_REGEX") }
+  }
+  n
+}
+
+///|
+fn RegexParser::alternatives(p : RegexParser, depth : Int32) -> Pattern raise {
+  let options = []
+  while true {
+    let seq = []
+    while p.peek() is Some(c) && c != ')' && c != '|' {
+      let atom = p.atom(depth)
+      let (lo, hi) = if p.accept('*') {
+        (0, -1)
+      } else if p.accept('+') {
+        (1, -1)
+      } else if p.accept('?') {
+        (0, 1)
+      } else if p.accept('{') {
+        let start = p.pos
+        let min = p.count()
+        let max = if p.accept(',') {
+          if p.peek() == Some('}') && p.pos > start + 1 {
+            -1
+          } else {
+            p.count()
+          }
+        } else {
+          min
+        }
+        guard p.pos > start && p.accept('}') && (max < 0 || max >= min) else {
+          fail("INVALID_REGEX")
+        }
+        (min, max)
+      } else {
+        seq.push(atom)
+        continue
+      }
+      guard !(atom is Assert(_)) else { fail("INVALID_REGEX") }
+      ignore(p.accept('?'))
+      seq.push(Repeat(atom, lo, hi))
+    }
+    options.push(Sequence(seq))
+    if !p.accept('|') {
+      break
+    }
+  }
+  if options.length() == 1 {
+    options[0]
+  } else {
+    Choice(options)
+  }
+}
+
+///|
+priv enum Transition {
+  Epsilon
+  Anchor(Char)
+  Read((Char) -> Bool)
+}
+
+///|
+priv struct Nfa {
+  edges : Array[Array[(Transition, Int32)]]
+  mut epsilon : Int32
+}
+
+///|
+fn Nfa::state(n : Nfa) -> Int32 raise {
+  guard n.edges.length() < 512 else { fail("UNSAFE_REGEX") }
+  n.edges.push([])
+  n.edges.length() - 1
+}
+
+///|
+fn Nfa::link(n : Nfa, a : Int32, b : Int32) -> Unit raise {
+  guard n.epsilon < 1024 else { fail("UNSAFE_REGEX") }
+  n.epsilon += 1
+  n.edges[a].push((Epsilon, b))
+}
+
+///|
+fn Nfa::compile(n : Nfa, expr : Pattern) -> (Int32, Int32) raise {
+  match expr {
+    Sequence(items) if !items.is_empty() => {
+      let (start, first) = n.compile(items[0])
+      let mut last = first
+      for item in items[1:] {
+        let (a, b) = n.compile(item)
+        n.link(last, a)
+        last = b
+      }
+      return (start, last)
+    }
+    _ => ()
+  }
+  let start = n.state()
+  let end = n.state()
+  match expr {
+    Consume(test_char) => n.edges[start].push((Read(test_char), end))
+    Assert(c) => n.edges[start].push((Anchor(c), end))
+    Sequence(_) => n.link(start, end)
+    Choice(items) =>
+      for item in items {
+        let (a, b) = n.compile(item)
+        n.link(start, a)
+        n.link(b, end)
+      }
+    Repeat(item, min, max) => {
+      let mut cursor = start
+      let count = if max < 0 { min.max(1) } else { max }
+      for i in 0..<count {
+        let (a, b) = n.compile(item)
+        n.link(cursor, a)
+        if i >= min {
+          n.link(cursor, b)
+        }
+        if max < 0 && i == count - 1 {
+          n.link(b, a)
+        }
+        cursor = b
+      }
+      n.link(cursor, end)
+    }
+  }
+  (start, end)
+}
+
+// Visit each state at most once per input position, even for nullable loops.
 
 ///|
 fn regex(pattern : String, text : String) -> Bool raise {
-  guard pattern.length() <= 256 && text.length() <= 65536 else {
-    fail("BUDGET_EXCEEDED")
-  }
-  let p = pattern.to_array()
-  let s = text.to_array()
-  let n = s.length()
-  let mut front = Array::make(n + 1, true)
-  let mut i = 0
-  while i < p.length() {
-    let c = p[i]
-    i += 1
-    if c == '^' || c == '$' || (c == '\\' && p.get(i) == Some('b')) {
-      if c == '\\' {
-        i += 1
+  guard pattern.length() <= 128 else { fail("UNSAFE_REGEX") }
+  guard text.length() <= 65536 else { fail("BUDGET_EXCEEDED") }
+  let parser : RegexParser = { chars: pattern.to_array(), pos: 0, }
+  let expr = parser.alternatives(0)
+  guard parser.peek() is None else { fail("INVALID_REGEX") }
+  let n : Nfa = { edges: [], epsilon: 0, }
+  let (start, end) = n.compile(expr)
+  let seen = Array::make(n.edges.length(), -1)
+  let input = text.to_array()
+  let mut front = []
+  for i in 0..<=input.length() {
+    front.push(start)
+    let next = []
+    let boundary = (i > 0 && word(input[i - 1])) !=
+      (i < input.length() && word(input[i]))
+    while front.pop() is Some(state) {
+      if state == end {
+        return true
       }
-      for j in 0..<=n {
-        let yes = match c {
-          '^' => j == 0
-          '$' => j == n
-          _ => (j > 0 && word(s[j - 1])) != (j < n && word(s[j]))
+      if seen[state] == i {
+        continue
+      }
+      seen[state] = i
+      for edge in n.edges[state] {
+        let (kind, to) = edge
+        match kind {
+          Epsilon => front.push(to)
+          Anchor(c) => {
+            let ok = match c {
+              '^' | 'A' => i == 0
+              '$' | 'Z' => i == input.length()
+              'b' => boundary
+              _ => !boundary
+            }
+            if ok {
+              front.push(to)
+            }
+          }
+          Read(matches) =>
+            if i < input.length() && matches(input[i]) {
+              next.push(to)
+            }
         }
-        front[j] = front[j] && yes
-      }
-      continue
-    }
-    let ranges : Array[(Char, Char)] = []
-    let mut neg = false
-    let mut kind = ' '
-    if c == '[' {
-      neg = p.get(i) == Some('^')
-      if neg {
-        i += 1
-      }
-      while i < p.length() && p[i] != ']' {
-        let (lo, next) = class_char(p, i)
-        i = next
-        if p.get(i) == Some('-') && p.get(i + 1) != Some(']') {
-          let (hi, end) = class_char(p, i + 1)
-          guard lo <= hi else { fail("UNSAFE_REGEX") }
-          i = end
-          ranges.push((lo, hi))
-        } else {
-          ranges.push((lo, lo))
-        }
-      }
-      guard i < p.length() && !ranges.is_empty() else { fail("UNSAFE_REGEX") }
-      i += 1
-    } else if c == '.' {
-      kind = '.'
-    } else if c == '\\' && i < p.length() && "dswDSW".contains_char(p[i]) {
-      kind = p[i]
-      neg = "DSW".contains_char(kind)
-      i += 1
-    } else {
-      guard !"()*+?|{}".contains_char(c) else { fail("UNSAFE_REGEX") }
-      let (v, next) = class_char(p, i - 1)
-      i = next
-      ranges.push((v, v))
-    }
-    let q = p.get(i).unwrap_or(' ')
-    if "*+?".contains_char(q) {
-      i += 1
-    }
-    let next = if q == '*' || q == '?' {
-      front.copy()
-    } else {
-      Array::make(n + 1, false)
-    }
-    for j, ch in s {
-      let yes = match kind {
-        '.' => ch != '\n'
-        'd' | 'D' => ch.is_ascii_digit()
-        's' | 'S' => ch.is_whitespace()
-        'w' | 'W' => word(ch)
-        _ => ranges.iter().any(r => r.0 <= ch && ch <= r.1)
-      }
-      if yes != neg && (front[j] || ((q == '*' || q == '+') && next[j])) {
-        next[j + 1] = true
       }
     }
     front = next
   }
-  front.contains(true)
+  false
 }
