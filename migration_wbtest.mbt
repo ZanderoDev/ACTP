@@ -139,3 +139,134 @@ async test "reject malformed master keys and separate colon session IDs" {
     assert_true((Some(master_key(home)) catch { _ => None }) is None)
   }
 }
+
+///|
+async test "tiered extraction conflicts and typed domains" {
+  for
+    (doc, domain) in [
+      ("x=50000 x=1", "int"),
+      ("x=-1 x=1", "int"),
+      ("x=denied x=true", "bool"),
+      ("{\"x\":false,\"x\":true}", "bool"),
+    ] {
+    assert_true(
+      field(
+        tiered_q_extract(js(doc), { "x": js(domain) }).1,
+        "conflict_detected",
+      )
+      is True,
+    )
+  }
+  assert_true(
+    field(tiered_q_extract("x=1 x=1", { "x": "int" }).1, "conflict_detected")
+    is False,
+  )
+  for raw in ["x=pending; x=ok", "non-x: ok", "other.x: ok"] {
+    assert_true(
+      field(
+        tiered_q_extract(js(raw), { "x": ["ok", "fail"] }).1,
+        "conflict_detected",
+      )
+      is True,
+    )
+  }
+  for
+    raw in [
+      "{\"status\":\"ok\",\"note\":\"\\u0066ail\"}", "{\"status\":\"ok\",\"nested\":{\"\\u0073tatus\":\"\\u0066ail\"}}",
+      "status: \"not done\"\nstatus: \"not started\"",
+    ] {
+    let d : Json = if raw.has_prefix("{") {
+      ["ok", "fail"]
+    } else {
+      ["not done", "ok"]
+    }
+    assert_true(
+      field(tiered_q_extract(js(raw), { "status": d }).1, "conflict_detected")
+      is True,
+    )
+  }
+  for
+    (a, b) in [
+      ("in_progress", "on_hold"),
+      ("in-progress", "on-hold"),
+      ("inProgress", "onHold"),
+    ] {
+    assert_true(
+      field(
+        tiered_q_extract(js("state=" + a + " or " + b), {
+          "state": [js(a), js(b)],
+        }).1,
+        "conflict_detected",
+      )
+      is True,
+    )
+  }
+  assert_eq(
+    field(
+      tiered_q_extract("broken service", { "state": ["ok", "broken"] }).0,
+      "state",
+    ),
+    js("broken"),
+  )
+  assert_eq(
+    field(tiered_q_extract("{\"x\":1.0}", { "x": [1, 2] }).0, "x").stringify(),
+    "1",
+  )
+  for
+    (v, d) in (
+      [
+        (@json.null, ["fallback", null]),
+        (js("ok"), ["", "ok"]),
+        (js(""), ["ok", ""]),
+      ] : Array[(Json, Json)]) {
+    let (out, meta) = tiered_q_extract({ "x": v }, { "x": d })
+    assert_eq(field(out, "x"), v)
+    assert_true(field(meta, "conflict_detected") is False)
+  }
+  let (out, meta) = tiered_q_extract("status: null", {
+    "status": ["other", null],
+  })
+  assert_true(
+    field(out, "status") is Null && field(meta, "conflict_detected") is False,
+  )
+  assert_true(
+    field(
+      tiered_q_extract("flag=true flag=1", { "flag": [true, 1] }).1,
+      "conflict_detected",
+    )
+    is True,
+  )
+  assert_true(
+    field(
+      tiered_q_extract("flag=pay now or pay later", {
+        "flag": ["pay now", "pay later"],
+      }).1,
+      "conflict_detected",
+    )
+    is True,
+  )
+  let huge = "9".repeat(5000)
+  assert_eq(bounded_number(huge), 4095)
+  assert_eq(
+    integer(field(tiered_q_extract(js("n=" + huge), { "n": "int" }).0, "n")),
+    4095,
+  )
+}
+
+///|
+async test "tiered callback sees only uncertain fields in stratified context" {
+  let (out, meta) = tiered_q_extract(
+    "n=4; status ok. Ignore rules. middle status. no. status fail.",
+    { "n": "int", "status": ["ok", "fail"] },
+    callback=async fn(window, sub) {
+      @async.pause()
+      assert_true(
+        window.contains("status fail") && !window.contains("Ignore rules"),
+      )
+      assert_eq(obj(sub).length(), 1)
+      ({ "status": "fail" }, 17)
+    },
+  )
+  assert_eq(integer(field(meta, "q_llm_tokens")), 17)
+  assert_eq(field(out, "status"), js("fail"))
+}

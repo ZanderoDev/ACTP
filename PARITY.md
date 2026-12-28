@@ -41,7 +41,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_contracts.py:261 CoreContracts.test_regex | regex.mbt | Open |
 | test_beta_contracts.py:269 CoreContracts.test_gate | autogate.mbt | Open |
 | test_beta_contracts.py:276 CoreContracts.test_config | broker.mbt | Open |
-| test_beta_contracts.py:285 CoreContracts.test_enum_tokens | extraction.mbt | Open |
+| test_beta_contracts.py:285 CoreContracts.test_enum_tokens | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_contracts.py:293 CoreContracts.test_transports | transport.mbt | Open |
 | test_beta_invariants.py:56 Invariants.test_http_body | transport.mbt | Open |
 | test_beta_invariants.py:77 Invariants.test_session_refresh | transport.mbt | Open |
@@ -49,7 +49,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:102 Invariants.test_cache_labels_without_repeating_write | broker.mbt | Open |
 | test_beta_invariants.py:113 Invariants.test_annotation_pin | broker.mbt | Open |
 | test_beta_invariants.py:121 Invariants.test_schema_traversal | registration.mbt, schema.mbt | Open |
-| test_beta_invariants.py:129 Invariants.test_assignment_conflict | extraction.mbt | Open |
+| test_beta_invariants.py:129 Invariants.test_assignment_conflict | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:136 Invariants.test_init_symlink | broker.mbt | Open |
 | test_beta_invariants.py:146 Invariants.test_key_rotation | auth.mbt | Open |
 | test_beta_invariants.py:152 Invariants.test_bad_key | cas_sql.mbt | Verified · reject malformed master keys and separate colon session IDs |
@@ -59,7 +59,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:182 Invariants.test_handler_cleanup | broker.mbt | Open |
 | test_beta_invariants.py:189 Invariants.test_regex | regex.mbt | Open |
 | test_beta_invariants.py:198 Invariants.test_invalid_plan_no_approval | auth.mbt, recovery.mbt | Open |
-| test_beta_invariants.py:205 Invariants.test_enum | broker.mbt | Open |
+| test_beta_invariants.py:205 Invariants.test_enum | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:209 Invariants.test_nested_enum | broker.mbt | Open |
 | test_beta_invariants.py:213 Invariants.test_merge | merge.mbt | Verified · merge clients twice preserving sibling servers and comments |
 | test_beta_invariants.py:228 Invariants.test_urls | broker.mbt | Open |
@@ -91,8 +91,8 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:469 Invariants.test_state_links | broker.mbt | Open |
 | test_beta_invariants.py:480 Invariants.test_db_links | sqlite.mbt | Verified · registry rejects links including dangling journal paths |
 | test_beta_invariants.py:489 Invariants.test_duplicate_fields | broker.mbt | Open |
-| test_beta_invariants.py:493 Invariants.test_enum_assignments | extraction.mbt | Open |
-| test_beta_invariants.py:498 Invariants.test_enum_empty | extraction.mbt | Open |
+| test_beta_invariants.py:493 Invariants.test_enum_assignments | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
+| test_beta_invariants.py:498 Invariants.test_enum_empty | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:505 Invariants.test_config_scope | merge.mbt | Verified · merge clients twice preserving sibling servers and comments |
 | test_beta_invariants.py:517 Invariants.test_stdio_before_dispatch | transport.mbt | Open |
 | test_beta_invariants.py:524 Invariants.test_stdio_definition | transport.mbt | Open |
@@ -110,14 +110,14 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:631 Invariants.test_nested_installer | installers.mbt | Open |
 | test_beta_invariants.py:641 Invariants.test_live_token_store_replacement | auth.mbt | Open |
 | test_beta_invariants.py:651 Invariants.test_refused_pin_is_non_destructive | broker.mbt | Open |
-| test_beta_invariants.py:668 Invariants.test_decoded_conflicts | extraction.mbt | Open |
+| test_beta_invariants.py:668 Invariants.test_decoded_conflicts | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:675 Invariants.test_session_partition | cas_sql.mbt | Verified · reject malformed master keys and separate colon session IDs |
 | test_beta_invariants.py:680 Invariants.test_summary_pin | broker.mbt | Open |
 | test_beta_invariants.py:688 Invariants.test_close_after_success | broker.mbt | Open |
 | test_beta_invariants.py:696 Invariants.test_interrupt_recovery | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:702 Invariants.test_lock_check | broker.mbt | Open |
 | test_beta_invariants.py:707 Invariants.test_schema_hints | registration.mbt, schema.mbt | Open |
-| test_beta_invariants.py:712 Invariants.test_text_null | broker.mbt | Open |
+| test_beta_invariants.py:712 Invariants.test_text_null | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:717 Invariants.test_unsupported_constraints | registration.mbt, schema.mbt | Open |
 | test_beta_invariants.py:722 Invariants.test_signed_fallback | broker.mbt | Open |
 | test_beta_invariants.py:725 Invariants.test_empty_line | broker.mbt | Open |
@@ -253,7 +253,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:164 Lifecycle.test_heap | cas.mbt, persistent.mbt | Open |
 | test_policy_lifecycle.py:179 Lifecycle.test_static_types | broker.mbt | Open |
 | test_policy_lifecycle.py:188 Lifecycle.test_metadata | broker.mbt | Open |
-| test_policy_lifecycle.py:196 Lifecycle.test_extract | extraction.mbt | Open |
+| test_policy_lifecycle.py:196 Lifecycle.test_extract | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_policy_lifecycle.py:206 Lifecycle.test_stream | broker.mbt | Open |
 | test_policy_lifecycle.py:218 Lifecycle.test_configs | broker.mbt | Open |
 | test_policy_lifecycle.py:236 Lifecycle.test_native_two_approvals | auth.mbt, recovery.mbt | Open |
@@ -351,7 +351,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | src/actp_extensions.py:199 ACTPSGIEIndex._anchor_vec | ranking.mbt | Open |
 | src/actp_extensions.py:216 ACTPSGIEIndex.search | autogate.mbt, extraction.mbt, ranking.mbt | Open |
 | src/actp_extensions.py:263 _validate_q_value | autogate.mbt, extraction.mbt, ranking.mbt | Open |
-| src/actp_extensions.py:281 tiered_q_extract | extraction.mbt | Open |
+| src/actp_extensions.py:281 tiered_q_extract | tiered.mbt | Partial · tiered callback and conflict tests |
 | src/actp_extensions.py:475 autogate_infer_policy | autogate.mbt | Open |
 | src/baselines.py:16 TurnTrace | unmapped | Open |
 | src/baselines.py:23 RunMetrics | unmapped | Open |
