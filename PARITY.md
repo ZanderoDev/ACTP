@@ -139,7 +139,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_reliability.py:118 Reliability.test_policy_types_and_toml | policies.mbt | Open |
 | test_beta_reliability.py:130 Reliability.test_dead_owner | broker.mbt | Open |
 | test_beta_reliability.py:147 Reliability.test_execution_recovery | auth.mbt, recovery.mbt | Open |
-| test_beta_reliability.py:162 Reliability.test_read_only_doctor_and_uds | gateway.mbt | Open |
+| test_beta_reliability.py:162 Reliability.test_read_only_doctor_and_uds | unix.mbt | Partial · conformance/unix.sh |
 | test_beta_reliability.py:176 Reliability.test_auth_and_installer | installers.mbt | Open |
 | test_beta_reliability.py:187 Reliability.test_sse_unicode | transport.mbt | Open |
 | test_beta_reliability.py:196 Reliability.test_vault_error_chain | broker.mbt | Open |
@@ -205,7 +205,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_vnext.py:355 TestACTPGatewayVNext.test_03_universal_binding_http_stdio_delta_and_dual_endpoints | registry.mbt | Open |
 | test_gateway_vnext.py:519 TestACTPGatewayVNext.test_04_approval_unknown_state_on_transport_drop | auth.mbt, recovery.mbt | Open |
 | test_gateway_vnext.py:548 TestACTPGatewayVNext.test_05_persistent_cas_recovery_across_restart | auth.mbt, recovery.mbt | Open |
-| test_gateway_vnext.py:576 TestACTPGatewayVNext.test_06_stdio_mcp_server_and_uds | gateway.mbt | Open |
+| test_gateway_vnext.py:576 TestACTPGatewayVNext.test_06_stdio_mcp_server_and_uds | unix.mbt | Partial · conformance/unix.sh |
 | test_gateway_vnext.py:616 TestACTPGatewayVNext.test_07_skillforge_prompt_injection_installers_doctor_and_cli | installers.mbt | Open |
 | test_gateway_vnext.py:655 TestACTPGatewayVNext.test_08_cli_bind_argument_orders_and_invalid_scheme | registry.mbt | Open |
 | test_group_count.py:15 GroupCount.test_collisions | pipes.mbt | Open |

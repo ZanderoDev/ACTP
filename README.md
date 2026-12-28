@@ -104,3 +104,5 @@ git archive --format=zip --prefix=ACTP-MoonBit/ -o ACTP-MoonBit.zip HEAD -- \
 To rebuild the browser bundle from the MoonBit sources in `site/`, run `(cd site && moon build --release)` and copy `site/_build/js/release/build/actp_site.js` to `docs/app.js`.
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+On Linux, use `actp-moonbit serve --uds "$HOME/.actp-moonbit/gateway.sock"` with an existing private directory (0700). The socket path must be unused. HTTP bearer authentication still applies.

@@ -1,4 +1,7 @@
 import {
+  "moonbitlang/core/async/raw_fd",
+  "moonbitlang/core/async/types",
+  "moonbitlang/core/string",
   "moonbit-community/toml",
   "moonbitlang/core/crypto/hmac",
   "moonbitlang/core/crypto/subtle",
@@ -20,5 +23,4 @@ pkgtype(kind: "library")
 
 options(
   "native-stub": [ "native.c" ],
-  link: { "native": { "cc-link-flags": "-licuuc -lsqlite3 -lyaml" } },
 )

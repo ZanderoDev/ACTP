@@ -1,10 +1,7 @@
 import {
+  "moonbitlang/core/async/signal",
   "zanderodev/actp" @protocol,
   "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")
-
-options(
-  link: { "native": { "cc-link-flags": "-licuuc -lsqlite3 -lyaml" } },
-)

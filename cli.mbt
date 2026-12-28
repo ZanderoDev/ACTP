@@ -38,6 +38,7 @@ fn parse_options(argv : Array[String]) -> Options raise {
       | "--output"
       | "--gateway-url"
       | "--host"
+      | "--uds"
       | "--approval-id" => {
         guard argv.get(i) is Some(value) else { fail("MISSING_ARGUMENT") }
         opts.flags[key] = value
@@ -89,6 +90,8 @@ async fn command(opts : Options) -> Json {
     ["serve"] => {
       if f.contains("--stdio") {
         g.stdio(f.get("--principal").unwrap_or("stdio_local"), mode)
+      } else if f.get("--uds") is Some(path) {
+        g.unix_serve(path)
       } else {
         let gateway = field(field(read_policy(home), "$toml"), "gateway")
         let host = match

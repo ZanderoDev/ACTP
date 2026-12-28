@@ -30,6 +30,8 @@ jobs:
           moon check
           moon test
           moon build --release
+      - name: Qualify Unix socket
+        run: bash conformance/unix.sh "$PWD/_build/native/release/build/cmd/actp/actp.exe"
       - name: Qualify local transports
         run: |
           base="$PWD/_build/native/release/build/cmd"
