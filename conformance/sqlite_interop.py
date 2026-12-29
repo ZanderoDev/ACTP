@@ -18,9 +18,9 @@ def cli(*args, data=""):
         [sys.argv[1], "--home", str(home), *args], input=data, text=True))
 
 
-def run(plan):
+def run(plan, scope="default"):
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-               "params": {"name": "actp.run", "arguments": {"plan": plan}}}
+               "params": {"name": "actp.run", "arguments": {"plan": plan, "session_handle": scope}}}
     reply = cli("serve", "--stdio", "--principal", "alice", data=json.dumps(request)+"\n")
     return reply["result"]["structuredContent"]
 
@@ -54,6 +54,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert heap.read_value(result["cap"]) == "from MoonBit"
     heap.close()
     db.close()
+    saved = run("return {'secret_items':[1,2,3]}", "s_persist")
+    recover = "return cap('" + saved["cap"] + "')"
+    assert run(recover, "s_persist")["val"] == {"secret_items": [1, 2, 3]}
+    assert not run(recover)["ok"]
     cli("unbind", "demo")
     registry = GatewayRegistry(home)
     assert registry.current_revision() == 2 and registry.list_tools() == []

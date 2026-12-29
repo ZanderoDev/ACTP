@@ -73,7 +73,7 @@ fn validate(root : Json, data : Json, depth : Int32) -> Unit raise {
             String("number") => v is Number(_, ..)
             String("integer") =>
               v is Number(n, ..) &&
-              n.is_finite() &&
+              valid_number(v) &&
               n.trunc() == n &&
               !v.stringify().contains_any(chars=".eE")
             String("boolean") => v is True || v is False
@@ -252,7 +252,7 @@ fn validate_tree(v : Json, d : Int32) -> Unit raise {
       for x in a {
         validate_tree(x, d + 1)
       }
-    Number(n, ..) if !n.is_finite() => fail("SCHEMA_VIOLATION")
+    Number(_, ..) if !valid_number(v) => fail("SCHEMA_VIOLATION")
     _ => ()
   }
 }
@@ -281,4 +281,12 @@ fn multiple(value : Json, divisor : Json) -> Bool raise {
   let left = @string.parse_bigint(a + "0".repeat((x - y).max(0)))
   let right = @string.parse_bigint(b + "0".repeat((y - x).max(0)))
   left % right == 0N
+}
+
+///|
+/// Integer tokens retain their original digits even above Double.MAX_VALUE.
+fn valid_number(v : Json) -> Bool {
+  guard v is Number(n, repr~) else { return false }
+  n.is_finite() ||
+  (!n.is_nan() && repr is Some(raw) && !raw.contains_any(chars=".eE"))
 }

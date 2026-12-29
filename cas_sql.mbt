@@ -81,6 +81,7 @@ async fn Broker::open_cas(b : Broker, name : String) -> Unit {
   defer db.close()
   db.exec("BEGIN IMMEDIATE")
   db.init_cas()
+  b.prune_cas(db)
   for
     row in db.query(
       "SELECT json_array(regs,bits) FROM moon_sessions WHERE name=?",
@@ -189,6 +190,7 @@ async fn Broker::write_cas(b : Broker) -> Unit {
     rows.push((id, raw, kind, meta, v.label, (ts - b.ttl.to_double()) / 1000))
   }
   db.exec("BEGIN IMMEDIATE")
+  b.prune_cas(db)
   for (id, raw, kind, meta, label, ts) in rows {
     let cid = id[6:38].to_owned()
     db.exec(
@@ -196,7 +198,7 @@ async fn Broker::write_cas(b : Broker) -> Unit {
       params=[b.sid, cid, raw],
     )
     db.exec(
-      "INSERT OR REPLACE INTO cas_meta(handle,session_id,cid,data_type,size_bytes,integrity,readers_json,provenance,source,created_at,metadata_json) VALUES(?,?,?,?,?,?,?,?,'moonbit',?,?)",
+      "INSERT INTO cas_meta(handle,session_id,cid,data_type,size_bytes,integrity,readers_json,provenance,source,created_at,metadata_json) VALUES(?,?,?,?,?,?,?,?,'moonbit',?,?) ON CONFLICT(handle) DO NOTHING",
       params=[
         id,
         b.sid,
@@ -211,9 +213,33 @@ async fn Broker::write_cas(b : Broker) -> Unit {
       ],
     )
   }
+  guard db.query(
+      "SELECT coalesce(sum(size_bytes),0) FROM cas_meta WHERE session_id=?",
+      params=[b.sid],
+    )
+    is [used] &&
+    integer(parse_json(used)) <= b.disk_limit else {
+    fail("DISK_BUDGET_EXCEEDED")
+  }
   db.exec(
     "INSERT OR REPLACE INTO moon_sessions(name,regs,bits) VALUES(?,?,?)",
     params=[b.store_name, @json.to_json(b.regs).stringify(), b.bits.to_string()],
   )
   db.exec("COMMIT")
+}
+
+///|
+fn Broker::prune_cas(b : Broker, db : Db) -> Unit raise {
+  if b.ttl == 0UL {
+    return
+  }
+  let cutoff = ((@env.now().to_double() - b.ttl.to_double()) / 1000).to_string()
+  db.exec(
+    "DELETE FROM cas_objects WHERE session_id=? AND cid IN (SELECT cid FROM cas_meta WHERE session_id=? AND created_at<=?)",
+    params=[b.sid, b.sid, cutoff],
+  )
+  db.exec("DELETE FROM cas_meta WHERE session_id=? AND created_at<=?", params=[
+    b.sid,
+    cutoff,
+  ])
 }

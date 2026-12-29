@@ -89,6 +89,7 @@ struct Broker {
   mut requested : String
   caller : String
   tools : Map[String, Tool]
+  pins : Map[String, Int32]
   heap : Map[String, Payload]
   mut closed : Bool
   mut spill : @fs.File?
@@ -149,6 +150,7 @@ pub fn Broker::new(
     requested: "",
     caller,
     tools: Map([]),
+    pins: Map([]),
     heap: Map([]),
     closed: false,
     spill: None,

@@ -28,6 +28,13 @@ async fn Broker::file(b : Broker) -> @fs.File {
   if b.spill is Some(f) {
     return f
   }
+  let f = anonymous_spill()
+  b.spill = Some(f)
+  f
+}
+
+///|
+async fn anonymous_spill() -> @fs.File {
   let path = @env.get_env_var("TMPDIR").unwrap_or("/tmp") +
     "/actp-" +
     random_id()
@@ -39,29 +46,76 @@ async fn Broker::file(b : Broker) -> @fs.File {
   )
   errdefer f.close()
   @fs.remove(path)
-  b.spill = Some(f)
   f
 }
 
 ///|
-async fn Broker::save(b : Broker, v : Value) -> String {
+async fn Broker::spill_value(b : Broker, id : String, v : Value) -> Unit {
+  let bytes = @utf8.encode(v.data.stringify())
+  let size = bytes.length()
+  guard size <= b.disk_limit - b.disk_bytes else { fail("BUDGET_EXCEEDED") }
+  let offset = b.disk_bytes.to_int64()
+  b.file().at(offset).write(bytes)
+  b.disk_bytes += size
+  b.heap[id] = Disk(offset, size, v.label)
+}
+
+///|
+async fn Broker::spill_entry(b : Broker, id : String) -> Unit {
+  b.expire()
+  if !b.pins.contains(id) && b.heap.get(id) is Some(Ram(v)) {
+    b.spill_value(id, v)
+    b.bytes -= @utf8.encode(v.data.stringify()).length()
+  }
+}
+
+///|
+async fn Broker::save(b : Broker, v : Value, pin~ : Bool = false) -> String {
   let raw = v.data.stringify()
   let id = b.handle(raw, v.label)
-  if b.heap.contains(id) {
+  let size = @utf8.encode(raw).length()
+  if pin && size > b.ram_limit {
+    fail("RAM_BUDGET_EXCEEDED")
+  }
+  if pin ||
+    size > b.ram_limit - b.bytes ||
+    b.expires.contains(id) ||
+    b.heap.length() >= 4096 {
+    b.expire()
+  }
+  if b.heap.get(id) is Some(entry) {
+    if pin {
+      guard entry is Ram(_) else { fail("RAM_BUDGET_EXCEEDED") }
+      b.pins[id] = size
+    }
+    b.heap.remove(id)
+    b.heap[id] = entry
     return id
   }
-  let bytes = @utf8.encode(raw)
-  let size = bytes.length()
   guard b.heap.length() < 4096 else { fail("BUDGET_EXCEEDED") }
-  if size <= b.ram_limit - b.bytes {
+  let fits = size <= b.ram_limit - b.pins.values().fold(init=0, (n, v) => n + v)
+  if pin && !fits {
+    fail("RAM_BUDGET_EXCEEDED")
+  }
+  if b.sid != "" && size > b.disk_limit - b.disk_bytes - b.bytes {
+    fail("DISK_BUDGET_EXCEEDED")
+  }
+  if fits {
+    if size > b.ram_limit - b.bytes {
+      for old in b.heap.keys().collect() {
+        if size <= b.ram_limit - b.bytes {
+          break
+        }
+        b.spill_entry(old)
+      }
+    }
     b.bytes += size
     b.heap[id] = Ram(v)
+    if pin {
+      b.pins[id] = size
+    }
   } else {
-    guard size <= b.disk_limit - b.disk_bytes else { fail("BUDGET_EXCEEDED") }
-    let offset = b.disk_bytes.to_int64()
-    b.file().at(offset).write(bytes)
-    b.disk_bytes += size
-    b.heap[id] = Disk(offset, size, v.label)
+    b.spill_value(id, v)
   }
   if b.ttl > 0UL {
     b.expires[id] = Json::number((@env.now() + b.ttl).to_double())
@@ -87,6 +141,7 @@ async fn Broker::resolve(b : Broker, key : String) -> Value {
   }
   if b.expires.get(id) is Some(expiry) &&
     cmp(expiry, Json::number(@env.now().to_double())) <= 0 {
+    b.expire()
     fail("INVALID_HANDLE")
   }
   let v = match b.heap.get(id) {
@@ -114,6 +169,7 @@ pub fn Broker::close(b : Broker) -> Unit {
   }
   b.release_execution()
   b.expires.clear()
+  b.pins.clear()
   b.heap.clear()
   b.cache.clear()
   b.regs.clear()
@@ -125,6 +181,7 @@ pub fn Broker::close(b : Broker) -> Unit {
 ///|
 async fn Broker::expire(b : Broker) -> Unit {
   let now = Json::number(@env.now().to_double())
+  let mut compact = false
   for id in b.expires.keys().collect() {
     if cmp(b.expires[id], now) <= 0 {
       if b.sid != "" {
@@ -144,8 +201,32 @@ async fn Broker::expire(b : Broker) -> Unit {
       if b.heap.get(id) is Some(Ram(v)) {
         b.bytes -= @utf8.encode(v.data.stringify()).length()
       }
+      if b.heap.get(id) is Some(Disk(_, _, _)) {
+        compact = true
+      }
+      b.pins.remove(id)
       b.heap.remove(id)
       b.expires.remove(id)
     }
+  }
+  if compact && b.spill is Some(old) {
+    // Publish offsets only after every live record has been copied.
+    let next = anonymous_spill()
+    errdefer next.close()
+    let records = []
+    let mut used = 0
+    for id, entry in b.heap {
+      if entry is Disk(offset, size, label) {
+        next.at(used.to_int64()).write(old.at(offset).read_exactly(size))
+        records.push((id, Disk(used.to_int64(), size, label)))
+        used += size
+      }
+    }
+    for (id, entry) in records {
+      b.heap[id] = entry
+    }
+    b.disk_bytes = used
+    b.spill = Some(next)
+    old.close()
   }
 }

@@ -226,7 +226,7 @@ async fn Gateway::rpc_response(
   header_method : String?,
   header_name : String?,
 ) -> (Int32, Json) {
-  let req = parse_json(raw) catch {
+  let req = request_json(raw) catch {
     _ => return (400, rpc_error(@json.null, -32700, "Parse error"))
   }
   if mode != "native" && mode != "compat" {
@@ -605,11 +605,19 @@ fn loopback_origin(value : String) -> Bool {
 }
 
 ///|
+fn request_json(raw : String) -> Json raise {
+  let v = parse_json(raw)
+  check_request_depth(v, 0)
+  v
+}
+
+///|
 fn check_request_depth(v : Json, depth : Int32) -> Unit raise {
   if depth > 512 {
     fail("INVALID_JSON")
   }
   match v {
+    Number(_, ..) if !valid_number(v) => fail("INVALID_JSON")
     Array(a) =>
       for e in a {
         check_request_depth(e, depth + 1)

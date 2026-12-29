@@ -128,7 +128,7 @@ fn schema_nodes(root : Json) -> Map[String, Json] raise {
         | "exclusiveMaximum"
         | "multipleOf" => {
           guard x is Number(n, ..) &&
-            n.is_finite() &&
+            valid_number(x) &&
             (key != "multipleOf" || n > 0) else {
             fail("SCHEMA_VIOLATION")
           }

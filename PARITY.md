@@ -37,7 +37,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_contracts.py:214 CoreContracts.test_schema_contracts | registration.mbt, schema.mbt | Verified · schema annotations, unsupported assertions, recursion and decimal multiples |
 | test_beta_contracts.py:222 CoreContracts.test_budget_and_literals | verify.mbt, pipes.mbt | Verified · strict pipeline literals, Unicode line budgets and plan limits |
 | test_beta_contracts.py:231 CoreContracts.test_rollback_and_argument_identity | broker.mbt | Open |
-| test_beta_contracts.py:246 CoreContracts.test_cas | cas.mbt, persistent.mbt | Open |
+| test_beta_contracts.py:246 CoreContracts.test_cas | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | test_beta_contracts.py:261 CoreContracts.test_regex | regex.mbt | Verified · portable regex syntax, Unicode decimals and anchors |
 | test_beta_contracts.py:269 CoreContracts.test_gate | policies.mbt, autogate.mbt | Verified · policy arrays, metadata inference and live risk overrides |
 | test_beta_contracts.py:276 CoreContracts.test_config | broker.mbt | Open |
@@ -83,7 +83,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:369 Invariants.test_legacy_approval_upgrade | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_invariants.py:387 Invariants.test_abandoned_reservation | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:395 Invariants.test_metadata | policies.mbt, autogate.mbt | Verified · policy arrays, metadata inference and live risk overrides |
-| test_beta_invariants.py:410 Invariants.test_spill_expiry | cas.mbt, persistent.mbt | Open |
+| test_beta_invariants.py:410 Invariants.test_spill_expiry | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | test_beta_invariants.py:424 Invariants.test_short_reservation | queue.mbt | Verified · conformance/sqlite_interop.py |
 | test_beta_invariants.py:434 Invariants.test_busy_approval | auth.mbt, recovery.mbt | Open |
 | test_beta_invariants.py:443 Invariants.test_http_close | gateway.mbt | Verified · conformance/http_boundary.py |
@@ -104,12 +104,12 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_beta_invariants.py:573 Invariants.test_error_message | broker.mbt | Open |
 | test_beta_invariants.py:580 Invariants.test_bad_session | events.mbt | Verified · SSE handles arbitrary chunk boundaries and validates session headers |
 | test_beta_invariants.py:589 Invariants.test_stdio_cleanup | transport.mbt | Open |
-| test_beta_invariants.py:601 Invariants.test_keep_live_disk_entry | cas.mbt, persistent.mbt | Open |
+| test_beta_invariants.py:601 Invariants.test_keep_live_disk_entry | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | test_beta_invariants.py:616 Invariants.test_state_fifo | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_beta_invariants.py:625 Invariants.test_transaction_rollback | broker.mbt | Open |
 | test_beta_invariants.py:631 Invariants.test_nested_installer | doctor.mbt, registry.mbt | Verified · conformance/state_boundary.py and no implicit scopes and malformed token rejection |
 | test_beta_invariants.py:641 Invariants.test_live_token_store_replacement | auth.mbt | Verified · conformance/http_boundary.py |
-| test_beta_invariants.py:651 Invariants.test_refused_pin_is_non_destructive | broker.mbt | Open |
+| test_beta_invariants.py:651 Invariants.test_refused_pin_is_non_destructive | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | test_beta_invariants.py:668 Invariants.test_decoded_conflicts | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
 | test_beta_invariants.py:675 Invariants.test_session_partition | cas_sql.mbt | Verified · reject malformed master keys and separate colon session IDs |
 | test_beta_invariants.py:680 Invariants.test_summary_pin | broker.mbt | Open |
@@ -204,7 +204,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_gateway_vnext.py:224 TestACTPGatewayVNext.test_02_http_security_dual_era_and_auth | gateway.mbt | Verified · conformance/http_boundary.py and redact gateway logs before output |
 | test_gateway_vnext.py:355 TestACTPGatewayVNext.test_03_universal_binding_http_stdio_delta_and_dual_endpoints | gateway.mbt, transport.mbt | Verified · conformance/bridge_reference.py runs original assertions |
 | test_gateway_vnext.py:519 TestACTPGatewayVNext.test_04_approval_unknown_state_on_transport_drop | auth.mbt, recovery.mbt | Open |
-| test_gateway_vnext.py:548 TestACTPGatewayVNext.test_05_persistent_cas_recovery_across_restart | auth.mbt, recovery.mbt | Open |
+| test_gateway_vnext.py:548 TestACTPGatewayVNext.test_05_persistent_cas_recovery_across_restart | cas_sql.mbt | Verified · conformance/sqlite_interop.py s_persist |
 | test_gateway_vnext.py:576 TestACTPGatewayVNext.test_06_stdio_mcp_server_and_uds | unix.mbt | Verified · conformance/unix.sh and stdio_boundary.py |
 | test_gateway_vnext.py:616 TestACTPGatewayVNext.test_07_skillforge_prompt_injection_installers_doctor_and_cli | installers.mbt | Open |
 | test_gateway_vnext.py:655 TestACTPGatewayVNext.test_08_cli_bind_argument_orders_and_invalid_scheme | gateway.mbt | Verified · conformance/gateway_calls.py and stdio_boundary.py |
@@ -238,7 +238,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:44 Lifecycle.test_source_generation | broker.mbt | Open |
 | test_policy_lifecycle.py:50 Lifecycle.test_key_rotation | keyring.mbt | Verified · rotate private keys and retain historical HKDF domains |
 | test_policy_lifecycle.py:55 Lifecycle.test_guard_config | policies.mbt | Verified · policy scope names, unknown fields, typed settings and guard operands |
-| test_policy_lifecycle.py:60 Lifecycle.test_schema | registration.mbt, schema.mbt | Open |
+| test_policy_lifecycle.py:60 Lifecycle.test_schema | schema.mbt | Verified · schema preserves huge integers but rejects float overflow and migration_wbtest.mbt |
 | test_policy_lifecycle.py:67 Lifecycle.test_inputs | broker.mbt | Open |
 | test_policy_lifecycle.py:81 Lifecycle.test_regex | regex.mbt | Open |
 | test_policy_lifecycle.py:86 Lifecycle.test_template | broker.mbt | Verified · template checks before writes and strict union slice bounds |
@@ -250,7 +250,7 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | test_policy_lifecycle.py:136 Lifecycle.test_token_mode | auth.mbt | Verified · conformance/http_boundary.py |
 | test_policy_lifecycle.py:146 Lifecycle.test_rollback_terminal | broker.mbt | Verified · write cache keeps current labels, rejects unavailable results and compensates terminal errors |
 | test_policy_lifecycle.py:154 Lifecycle.test_dynamic_preflight | verify.mbt | Verified · parameter guards and dynamic approvals block before writes |
-| test_policy_lifecycle.py:164 Lifecycle.test_heap | cas.mbt, persistent.mbt | Open |
+| test_policy_lifecycle.py:164 Lifecycle.test_heap | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | test_policy_lifecycle.py:179 Lifecycle.test_static_types | verify.mbt, pipes.mbt | Verified · strict pipeline literals, Unicode line budgets and plan limits |
 | test_policy_lifecycle.py:188 Lifecycle.test_metadata | ranking.mbt | Verified · untrusted schema projection preserves property names and validation |
 | test_policy_lifecycle.py:196 Lifecycle.test_extract | tiered.mbt | Verified · tiered extraction conflicts and typed domains |
@@ -360,31 +360,31 @@ Pinned source `5e0e02b18a87cf407dfc44e5a68cfbe238f279a4`. Locations are review c
 | src/baselines.py:157 make_run_metrics | unmapped | Open |
 | src/cas.py:20 CASEntry | cas.mbt, persistent.mbt | Open |
 | src/cas.py:35 SQLiteCASBackend | cas.mbt, persistent.mbt | Open |
-| src/cas.py:38 SQLiteCASBackend.__init__ | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
-| src/cas.py:60 SQLiteCASBackend.put_bytes | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
-| src/cas.py:66 SQLiteCASBackend.put_meta | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:38 SQLiteCASBackend.__init__ | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
+| src/cas.py:60 SQLiteCASBackend.put_bytes | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
+| src/cas.py:66 SQLiteCASBackend.put_meta | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | src/cas.py:80 SQLiteCASBackend.load_session_meta | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
-| src/cas.py:97 SQLiteCASBackend.get_bytes | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
-| src/cas.py:104 SQLiteCASBackend.delete_entry | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
-| src/cas.py:110 SQLiteCASBackend.close | cas_sql.mbt | Partial · conformance/sqlite_interop.py |
+| src/cas.py:97 SQLiteCASBackend.get_bytes | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
+| src/cas.py:104 SQLiteCASBackend.delete_entry | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
+| src/cas.py:110 SQLiteCASBackend.close | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | src/cas.py:115 CASHeap | cas.mbt, persistent.mbt | Open |
 | src/cas.py:118 CASHeap.__init__ | cas.mbt, persistent.mbt | Open |
-| src/cas.py:150 CASHeap.close | cas.mbt, persistent.mbt | Open |
-| src/cas.py:155 CASHeap._expire_all | cas.mbt, persistent.mbt | Open |
+| src/cas.py:150 CASHeap.close | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
+| src/cas.py:155 CASHeap._expire_all | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | src/cas.py:160 CASHeap.handles | cas.mbt, persistent.mbt | Open |
 | src/cas.py:165 CASHeap._serialize | cas.mbt, persistent.mbt | Open |
-| src/cas.py:171 CASHeap._sign_cid | cas.mbt, persistent.mbt | Open |
+| src/cas.py:171 CASHeap._sign_cid | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | src/cas.py:175 CASHeap._verify_handle | cas.mbt, persistent.mbt | Open |
 | src/cas.py:184 CASHeap._detect_type | cas.mbt, persistent.mbt | Open |
 | src/cas.py:195 CASHeap._build_metadata | cas.mbt, persistent.mbt | Open |
 | src/cas.py:206 CASHeap.put | cas.mbt, persistent.mbt | Open |
 | src/cas.py:293 CASHeap._ensure_ram_budget | verify.mbt | Open |
-| src/cas.py:303 CASHeap._spill_to_disk | cas.mbt, persistent.mbt | Open |
+| src/cas.py:303 CASHeap._spill_to_disk | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | src/cas.py:329 CASHeap._ensure_disk_budget | verify.mbt | Open |
-| src/cas.py:341 CASHeap._expire | cas.mbt, persistent.mbt | Open |
-| src/cas.py:346 CASHeap._remove | cas.mbt, persistent.mbt | Open |
+| src/cas.py:341 CASHeap._expire | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
+| src/cas.py:346 CASHeap._remove | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | src/cas.py:358 CASHeap.get_entry | cas.mbt, persistent.mbt | Open |
-| src/cas.py:367 CASHeap.read_value | cas.mbt, persistent.mbt | Open |
+| src/cas.py:367 CASHeap.read_value | cas.mbt, cas_sql.mbt | Verified · lifecycle_wbtest.mbt and conformance/sqlite_interop.py |
 | src/cas.py:394 CASHeap.fingerprint | cas.mbt, persistent.mbt | Open |
 | src/cli.py:196 _normalize_language | i18n.mbt | Open |
 | src/cli.py:203 _cli_config_path | cli.mbt | Open |
