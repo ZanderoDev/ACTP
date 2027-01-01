@@ -263,7 +263,7 @@ async fn upstream(target : Json, operation : String, params : Json) -> Json {
 }
 
 ///|
-async fn invoke_bound(target : Json, tool : Json, args : Json) -> Json {
+pub async fn invoke_bound(target : Json, tool : Json, args : Json) -> Json {
   let params : Json = { "name": field(tool, "name"), "arguments": args }
   obj(params)["$pinned"] = tool
   upstream(target, "tools/call", params)

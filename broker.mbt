@@ -55,6 +55,9 @@ priv struct Tool {
   param_limits : Map[String, Int32]
   schema : Json
   summary : String
+  return_type : String
+  untrusted_metadata : Bool
+  execution_source : String
   risk : Int32
   output : Label
   egress : String
@@ -116,6 +119,11 @@ struct Broker {
   cache : Map[String, (UInt64, Value)]
   pending : Map[String, Bool]
   approvals : Map[String, (String, UInt64, String)]
+  mut plans : Int32
+  mut rejects : Int32
+  mut q_calls : Int32
+  mut q_in : Int32
+  mut q_out : Int32
   mut bits : Double
   mut bytes : Int32
   mut cache_hits : Int32
@@ -206,6 +214,11 @@ pub fn Broker::new(
     cache: Map([]),
     pending: Map([]),
     approvals: Map([]),
+    plans: 0,
+    rejects: 0,
+    q_calls: 0,
+    q_in: 0,
+    q_out: 0,
     bits: 0.0,
     bytes: 0,
     cache_hits: 0,
@@ -227,6 +240,9 @@ pub fn Broker::register(
   param_limits~ : Map[String, Int32] = Map([]),
   schema~ : Json = Json::empty_object(),
   summary~ : String = "",
+  return_type~ : String = "obj",
+  untrusted_metadata~ : Bool = false,
+  execution_source~ : String = "",
   risk~ : Int32 = 0,
   integrity~ : Int32 = 2,
   readers~ : Array[String] = ["*"],
@@ -248,7 +264,11 @@ pub fn Broker::register(
   guard risk >= 0 && risk <= 2 && integrity >= 0 && integrity <= 2 else {
     fail("INVALID_TOOL")
   }
-  guard schema is Object(_) else { fail("SCHEMA_VIOLATION") }
+  guard schema is Object(props) else { fail("SCHEMA_VIOLATION") }
+  let schema = parse_json(Json::object(props).stringify())
+  if !obj(schema).contains("properties") {
+    obj(schema)["properties"] = Json::empty_object()
+  }
   ignore(schema_nodes(schema)) catch {
     _ => fail("SCHEMA_VIOLATION")
   }
@@ -258,6 +278,9 @@ pub fn Broker::register(
     compensate,
     schema,
     summary,
+    return_type,
+    untrusted_metadata,
+    execution_source,
     risk,
     output: { provenance: "tool:" + name, level: integrity, readers, },
     egress,
@@ -465,7 +488,10 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
         level: v.label.level.min(1),
         readers: v.label.readers,
       })
-      ctx.extract(v.data, domain)
+      let value = ctx.extract(v.data, domain)
+      b.q_in += estimate_tokens(v.data) + estimate_tokens(domain) + 60
+      b.q_out += estimate_tokens(value)
+      value
     }
     Call("get", [target, Lit(String(k))], kw) if kw.is_empty() => {
       let v = ctx.eval(target, pc)
@@ -534,6 +560,7 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
                   b.sid,
                   ctx.idempotency_scope,
                   identity,
+                  tool.execution_source,
                   text(source, "source_id"),
                   label.level,
                   label.readers,
@@ -676,11 +703,24 @@ pub fn Broker::issue_approval(
   b : Broker,
   name : String,
   args : Json,
+  ttl_sec~ : Double = 300.0,
 ) -> String raise {
-  let token = "apr_" + random_id()
+  guard ttl_sec.is_finite() else { fail("INVALID_PARAMS") }
+  guard b.key is Some(key) else { fail("RANDOM_UNAVAILABLE") }
+  let payload = ascii_json(cas_json({ "tool": js(name), "args": args }))
+  let digest = @hex.encode(@hmac.sum(Sha256, key~, @utf8.encode(payload)))
+  let token = "appr_" +
+    random_id()[:16].to_owned() +
+    "_" +
+    digest[:16].to_owned()
+  for id in b.approvals.keys().collect() {
+    if b.approvals[id].1 < @env.now() {
+      b.approvals.remove(id)
+    }
+  }
   b.approvals[token] = (
     hash(canonical(@json.to_json((name, args)))),
-    @env.now() + 300000UL,
+    @env.now() + milliseconds(ttl_sec).to_uint64(),
     name,
   )
   token
@@ -794,6 +834,7 @@ pub async fn Broker::run(
   }
   b.journal.clear()
   b.cache_hits = 0
+  b.plans += 1
   b.busy = true
   b.requested = ""
   b.detail = ""
@@ -856,6 +897,9 @@ pub async fn Broker::run(
     }
     Fault(code) => b.failure(code)
     _ => b.failure("COMPILE_ERROR")
+  }
+  if b.stage == "preflight" && field(response, "ok") is False {
+    b.rejects += 1
   }
   if rollback_on_error && field(response, "ok") is False {
     b.rollback(response)

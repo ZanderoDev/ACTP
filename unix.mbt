@@ -157,7 +157,7 @@ async fn Gateway::unix_request(g : Gateway, s : @raw_fd.RawFdStream) -> Unit {
 }
 
 ///|
-async fn Gateway::unix_serve(g : Gateway, raw : String) -> Unit {
+pub async fn Gateway::unix_serve(g : Gateway, raw : String) -> Unit {
   let path = if raw.has_prefix("~/") {
     @env.get_env_var("HOME").unwrap_or(".") + raw[1:].to_owned()
   } else {

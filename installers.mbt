@@ -1,5 +1,5 @@
 ///|
-fn client_config(
+pub fn client_config(
   client : String,
   url : String,
   token : String,
@@ -54,7 +54,7 @@ fn client_config(
 }
 
 ///|
-async fn install_client(
+pub async fn install_client(
   home : String,
   client : String,
   mode : String,

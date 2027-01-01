@@ -113,7 +113,7 @@ async fn write_output(path : String, body : String) -> Unit {
 }
 
 ///|
-fn Broker::inventory(b : Broker, prefix : String) -> Json raise {
+pub fn Broker::inventory(b : Broker, prefix : String) -> Json raise {
   let sources : Array[Json] = []
   let tools : Array[Json] = []
   let rev = revision(obj(b.snapshot))
@@ -157,7 +157,7 @@ fn Broker::inventory(b : Broker, prefix : String) -> Json raise {
 }
 
 ///|
-async fn generate_skills(
+pub async fn generate_skills(
   b : Broker,
   dir : String,
   ns : String,

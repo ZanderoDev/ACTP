@@ -131,7 +131,7 @@ fn tool_alias(raw : String) -> String raise {
 }
 
 ///|
-async fn bind(home : String, ns : String, target : Json) -> Json {
+pub async fn bind(home : String, ns : String, target : Json) -> Json {
   guard valid_namespace(ns) else { fail("INVALID_NAMESPACE") }
   ignore(read_policy(home))
   let tools = arr(
@@ -228,7 +228,11 @@ fn demo(caller : String) -> Broker raise {
 }
 
 ///|
-async fn load_broker(home : String, caller : String, examples : Bool) -> Broker {
+pub async fn load_broker(
+  home : String,
+  caller : String,
+  examples : Bool,
+) -> Broker {
   let bindings = obj(read_state(home, "bindings"))
   let policy = read_policy(home)
   let b = if examples && bindings.keys().all(k => k.has_prefix("$")) {

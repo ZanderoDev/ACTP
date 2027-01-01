@@ -1,5 +1,5 @@
 ///|
-async fn doctor(home : String, caller : String, init : Bool) -> Json {
+pub async fn doctor(home : String, caller : String, init : Bool) -> Json {
   let checks : Array[Json] = []
   let mut ok = true
   fn report(name : String, passed : Bool, detail : String) -> Unit {

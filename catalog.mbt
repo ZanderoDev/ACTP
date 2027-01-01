@@ -301,7 +301,7 @@ fn catalog_tools(entry : Json) -> Array[String] raise {
 // Removing a pre-migration source must also work when its old name is no longer accepted.
 
 ///|
-async fn remove_catalog_source(home : String, name : String) -> Json {
+pub async fn remove_catalog_source(home : String, name : String) -> Json {
   guard owned_mode(c_path(home + "/bindings.json")) == -1 else {
     fail("AMBIGUOUS_REGISTRY")
   }

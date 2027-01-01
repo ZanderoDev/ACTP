@@ -71,7 +71,7 @@ async fn command(opts : Options) -> Json {
     .get("--home")
     .unwrap_or(
       @env.get_env_var("ACTP_HOME").unwrap_or(
-        @env.get_env_var("HOME").unwrap_or(".") + "/.actp-moonbit",
+        @env.get_env_var("HOME").unwrap_or(".") + "/.actp",
       ),
     )
   let caller = f.get("--caller").unwrap_or("internal_ops")

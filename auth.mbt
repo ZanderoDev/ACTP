@@ -138,7 +138,7 @@ async fn Broker::claim(
 }
 
 ///|
-async fn decision(home : String, id : String, status : String) -> Json {
+pub async fn decision(home : String, id : String, status : String) -> Json {
   update(home, "approvals", m => {
     guard m.get(id) is Some(v) &&
       text(v, "status") == "PENDING" &&
@@ -151,7 +151,7 @@ async fn decision(home : String, id : String, status : String) -> Json {
 }
 
 ///|
-async fn token_create(
+pub async fn token_create(
   home : String,
   principal : String,
   harness : String,
@@ -186,7 +186,11 @@ async fn token_create(
 }
 
 ///|
-async fn authenticate(home : String, header : String, mode : String) -> String {
+pub async fn authenticate(
+  home : String,
+  header : String,
+  mode : String,
+) -> String {
   guard header.trim().split_once(" ") is Some((scheme, raw)) &&
     scheme.to_owned().to_lower() == "bearer" &&
     !raw.trim().is_empty() else {

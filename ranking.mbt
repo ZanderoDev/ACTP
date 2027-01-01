@@ -216,7 +216,9 @@ fn signature(name : String, t : Tool, external : Bool) -> String {
   name +
   "(" +
   parts.join(",") +
-  ")->obj !" +
+  ")->" +
+  t.return_type +
+  " !" +
   ["R", "W", "H"][t.risk] +
   (if external { " [UNTRUSTED]" } else { "" })
 }
@@ -229,7 +231,8 @@ pub fn Broker::find(
   k~ : Int32 = 5,
   ns_filter~ : String = "",
 ) -> Json raise {
-  guard ["catalog", "compact", "full"].contains(detail) && k <= 100 else {
+  guard ["catalog", "compact", "full"].contains(detail) &&
+    (b.home == "" || k <= 100) else {
     fail("INVALID_PARAMS")
   }
   let names = b.tools
@@ -250,7 +253,12 @@ pub fn Broker::find(
       if sample.length() < limit {
         sample.push(js(name))
       }
-      if field(b.snapshot, ns) is Object(_) {
+      if field(b.snapshot, ns) is Object(_) ||
+        b.tools[name].untrusted_metadata ||
+        (
+          b.tools[name].egress == "EXTERNAL_UNVERIFIED" &&
+          b.tools[name].output.level == 2
+        ) {
         row["untrusted"] = true
         tainted = true
       }
@@ -268,7 +276,8 @@ pub fn Broker::find(
           name.split(".").next().unwrap_or("").to_owned(),
         )
         is Object(_) ||
-        t.egress == "EXTERNAL_UNVERIFIED"
+        t.untrusted_metadata ||
+        (t.egress == "EXTERNAL_UNVERIFIED" && t.output.level == 2)
       tainted = tainted || external
       if detail == "full" {
         let summary = t.summary
@@ -290,7 +299,17 @@ pub fn Broker::find(
           } else {
             t.schema
           },
-          "hash": js(hash(canonical(t.schema))),
+          "hash": js(
+            hash(
+              ascii_json(
+                cas_json({
+                  "name": js(name),
+                  "summary": js(t.summary),
+                  "input_schema": t.schema,
+                }),
+              ),
+            )[:16].to_owned(),
+          ),
           "risk": js(["READ_ONLY", "LOW_WRITE", "HIGH_SINK"][t.risk]),
           "egress": js(t.egress),
           "integrity": js(["TRUSTED", "ENDORSED", "UNTRUSTED"][t.output.level]),

@@ -137,6 +137,7 @@ async fn Execution::extract(ctx : Execution, v : Json, schema : Json) -> Json {
     ctx.broker.bits + cost <= ctx.broker.max_q_entropy_per_session else {
     fail("Q_ENTROPY_BUDGET_EXCEEDED")
   }
+  ctx.broker.q_calls += 1
   ctx.bits += cost
   ctx.broker.bits += cost
   if ctx.broker.extractor is Some(callback) {

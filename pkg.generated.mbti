@@ -6,29 +6,61 @@ import {
 }
 
 // Values
+pub async fn authenticate(String, String, String) -> String
+
+pub fn autogate_infer_policy(@json.Json, trusted_namespaces? : Array[String], default_readers? : Array[String]) -> @json.Json raise
+
+pub async fn bind(String, String, @json.Json) -> @json.Json
+
 pub fn canonicalize_text(String) -> String
 
 pub async fn cli(Array[String]) -> Unit
 
+pub fn client_config(String, String, String, String) -> String raise
+
 pub fn code_mode_kernel() -> @json.Json
+
+pub fn compile_plan(String) -> CompiledPlan raise
 
 pub fn compute_effective_cost(Array[TurnTrace], alpha? : Double, beta? : Double) -> Double
 
+pub async fn decision(String, String, String) -> @json.Json
+
 pub async fn derive_secret(String, String, String, String, purpose? : String, key_id? : String, length? : Int32) -> (String, Bytes)
+
+pub async fn discover_tools(@json.Json) -> Array[@json.Json]
+
+pub async fn doctor(String, String, Bool) -> @json.Json
 
 pub fn estimate_bpe_approx(@json.Json) -> Int32
 
 pub fn estimate_tokens(@json.Json) -> Int32
 
+pub async fn generate_skills(Broker, String, String, Bool) -> @json.Json
+
+pub async fn install_client(String, String, String, Map[String, String]) -> @json.Json
+
+pub async fn invoke_bound(@json.Json, @json.Json, @json.Json) -> @json.Json
+
 pub async fn key_ids(String) -> Array[String]
 
 pub fn linear_regex_search(String, String) -> Bool raise
 
+pub async fn load_broker(String, String, Bool) -> Broker
+
 pub fn make_run_metrics(String, String, String, Array[TurnTrace]) -> RunMetrics
+
+pub fn parse_policy(String) -> @json.Json raise
+
+pub async fn read_policy(String) -> @json.Json
 
 pub fn redact_sensitive(@json.Json) -> @json.Json
 
+pub async fn remove_catalog_source(String, String) -> @json.Json
+
 pub async fn rotate_key(String) -> String
+
+pub fn safe_template_render(String, Map[String, @json.Json]) -> String raise
 
 pub async fn sign_record(String, String, String, key_id? : String) -> (String, String)
 
@@ -36,7 +68,13 @@ pub fn simulate_append_only_conversation(Int32, Array[(Int32, Int32)], Int32, Bo
 
 pub async fn tiered_q_extract(@json.Json, @json.Json, callback? : async (String, @json.Json) -> (@json.Json, Int32)) -> (@json.Json, @json.Json)
 
+pub async fn token_create(String, String, String, Array[String]) -> @json.Json
+
 pub fn tool_search_kernel() -> @json.Json
+
+pub fn validate_object_against_schema(@json.Json, @json.Json) -> Unit raise
+
+pub fn validate_safe_regex(String) -> Unit raise
 
 pub async fn verify_record(String, String, String, String, String) -> Bool
 
@@ -52,17 +90,27 @@ type ACTPSGIEIndex
 pub fn ACTPSGIEIndex::search(Self, String, k? : Int32) -> Array[String]
 
 type Broker
+pub fn Broker::allocate_register(Self, String) -> String raise
 pub async fn Broker::attach_sqlite(Self, String) -> Unit
 pub fn Broker::close(Self) -> Unit
+pub fn Broker::discard_approval(Self, String) -> Unit
+pub async fn Broker::evaluate_value_guards(Self, Array[@json.Json], @json.Json, egress? : String) -> Unit
+pub async fn Broker::execute_plan(Self, CompiledPlan, approval? : String, idempotency_scope? : String, rollback_on_error? : Bool, allow_raw_untrusted_return? : Bool) -> @json.Json
 pub fn Broker::find(Self, String, detail? : String, k? : Int32, ns_filter? : String) -> @json.Json raise
-pub fn Broker::issue_approval(Self, String, @json.Json) -> String raise
+pub fn Broker::inventory(Self, String) -> @json.Json raise
+pub fn Broker::issue_approval(Self, String, @json.Json, ttl_sec? : Double) -> String raise
+pub fn Broker::metrics(Self) -> @json.Json
 pub fn Broker::new(caller? : String, extractor? : async (@json.Json, @json.Json) -> @json.Json, scorer? : (String, Array[String]) -> Map[String, Double], strict_types? : Bool, max_rows? : Int32, max_join_rows? : Int32, max_pipeline_rows? : Int32, inline_cap_tokens? : Int32, max_regex_scan_chars? : Int32, max_q_entropy_per_call? : Double, max_q_entropy_per_plan? : Double, max_q_entropy_per_session? : Double, plan_timeout_sec? : Double, handler_timeout_sec? : Double, session_id? : String, session_secret? : Bytes, max_registers? : Int32, strict_registers? : Bool, max_sites? : Int32, fuse? : Bool, ram_limit? : Int32, disk_limit? : Int32) -> Self
 pub async fn Broker::put(Self, @json.Json, Label, pin? : Bool) -> String
 pub async fn Broker::read(Self, String) -> Value
-pub fn Broker::register(Self, String, async (@json.Json) -> @json.Json, allow_overwrite? : Bool, compensate? : async (@json.Json, @json.Json) -> Unit, guards? : Array[@json.Json], param_limits? : Map[String, Int32], schema? : @json.Json, summary? : String, risk? : Int32, integrity? : Int32, readers? : Array[String], egress? : String) -> Unit raise
+pub fn Broker::register(Self, String, async (@json.Json) -> @json.Json, allow_overwrite? : Bool, compensate? : async (@json.Json, @json.Json) -> Unit, guards? : Array[@json.Json], param_limits? : Map[String, Int32], schema? : @json.Json, summary? : String, return_type? : String, untrusted_metadata? : Bool, execution_source? : String, risk? : Int32, integrity? : Int32, readers? : Array[String], egress? : String) -> Unit raise
+pub fn Broker::resolve_handle(Self, String) -> String raise
 pub async fn Broker::run(Self, String, approval? : String, rollback_on_error? : Bool, idempotency_scope? : String, allow_raw_untrusted_return? : Bool) -> @json.Json
 pub fn Broker::sgie_index(Self) -> ACTPSGIEIndex
 pub fn Broker::validate_options(Self) -> Unit raise
+
+type CompiledPlan
+pub fn CompiledPlan::length(Self) -> Int32
 
 type FuelBoundedAlgebraicVM
 pub async fn FuelBoundedAlgebraicVM::branch(Self, Value, async (Self) -> Value, async (Self) -> Value) -> Value
@@ -70,6 +118,25 @@ pub async fn FuelBoundedAlgebraicVM::call_tool(Self, String, Map[String, Value])
 pub async fn FuelBoundedAlgebraicVM::converge(Self, Value, async (Self, Value, Int32) -> Value, async (Self, Value) -> Value, max_fuel? : Int32) -> (Value, Int32, Bool)
 pub fn FuelBoundedAlgebraicVM::current_pc(Self) -> Label
 pub fn FuelBoundedAlgebraicVM::new(Broker) -> Self
+
+type Gateway
+pub fn Gateway::close(Self) -> Unit
+pub fn Gateway::new(String) -> Self
+pub async fn Gateway::refresh_policy(Self) -> Unit
+pub async fn Gateway::rpc(Self, String, String, String) -> @json.Json
+pub async fn Gateway::serve_http(Self, host? : String, port? : Int32, strict_protocol? : Bool) -> Unit
+pub async fn Gateway::stdio(Self, String, String) -> Unit
+pub async fn Gateway::unix_serve(Self, String) -> Unit
+
+type IndexedView
+pub fn IndexedView::filter_pred(Self, (@json.Json) -> Bool) -> Self
+pub fn IndexedView::first(Self) -> @json.Json
+pub fn IndexedView::length(Self) -> Int32
+pub fn IndexedView::materialize(Self) -> Array[@json.Json]
+pub fn IndexedView::new(String, Array[@json.Json]) -> Self
+pub fn IndexedView::slice_view(Self, Int32, end? : Int32) -> Self
+pub fn IndexedView::sort_by(Self, String, descending? : Bool) -> Self
+pub fn IndexedView::view_cid(Self, String) -> String
 
 pub struct Label {
   provenance : String

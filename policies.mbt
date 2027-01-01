@@ -87,7 +87,7 @@ fn valid_namespace(ns : String) -> Bool {
 }
 
 ///|
-fn parse_policy(source : String) -> Json raise {
+pub fn parse_policy(source : String) -> Json raise {
   let data = policy_value(@toml.parse(source))
   check_settings(data, ["gateway", "defaults", "tools", "namespaces"])
   check_settings(section(data, "gateway"), [
@@ -118,7 +118,7 @@ fn parse_policy(source : String) -> Json raise {
 }
 
 ///|
-async fn read_policy(home : String) -> Json {
+pub async fn read_policy(home : String) -> Json {
   let path = home + "/policies.toml"
   if owned_mode(c_path(path)) == -1 {
     if @fs.exists(home + "/policy.json") {

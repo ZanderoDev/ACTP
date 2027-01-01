@@ -1,5 +1,5 @@
 ///|
-priv struct Gateway {
+struct Gateway {
   home : String
   sessions : Map[String, Broker]
   mut loaded : Json?
@@ -207,7 +207,7 @@ fn rpc_error(id : Json, code : Int32, msg : String) -> Json {
 }
 
 ///|
-async fn Gateway::rpc(
+pub async fn Gateway::rpc(
   g : Gateway,
   raw : String,
   caller : String,
@@ -375,7 +375,11 @@ async fn Gateway::rpc_response(
 }
 
 ///|
-async fn Gateway::stdio(g : Gateway, caller : String, mode : String) -> Unit {
+pub async fn Gateway::stdio(
+  g : Gateway,
+  caller : String,
+  mode : String,
+) -> Unit {
   let demo_broker = if mode == "plan" {
     Some(load_broker(g.home, caller, true))
   } else {
@@ -640,7 +644,7 @@ fn wire_error(code : String) -> String {
 }
 
 ///|
-async fn Gateway::refresh_policy(g : Gateway) -> Unit {
+pub async fn Gateway::refresh_policy(g : Gateway) -> Unit {
   let present = @fs.exists(g.home + "/policies.toml") ||
     @fs.exists(g.home + "/policy.json")
   guard !g.config_seen || present else { fail("INVALID_POLICY") }

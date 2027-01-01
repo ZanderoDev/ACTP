@@ -181,3 +181,139 @@ fn python_display(v : Json, nested~ : Bool = false) -> String {
     _ => display(v)
   }
 }
+
+///|
+pub fn Broker::metrics(b : Broker) -> Json {
+  {
+    "plans_compiled": @json.to_json(b.plans),
+    "preflight_rejects": @json.to_json(b.rejects),
+    "q_extract_calls": @json.to_json(b.q_calls),
+    "q_extract_input_tokens": @json.to_json(b.q_in),
+    "q_extract_output_tokens": @json.to_json(b.q_out),
+    "q_extract_entropy_bits_used": Json::number(
+      b.bits,
+      repr=decimal_seconds(b.bits),
+    ),
+  }
+}
+
+///|
+pub fn Broker::discard_approval(b : Broker, id : String) -> Unit {
+  b.approvals.remove(id)
+}
+
+///|
+pub fn Broker::allocate_register(b : Broker, handle : String) -> String raise {
+  guard b.heap.contains(handle) else { fail("CAP_FORGERY_DETECTED") }
+  for i, h in b.regs {
+    if h == handle {
+      return "$" + i.to_string()
+    }
+  }
+  guard b.regs.length() < b.max_registers && b.regs.length() < 256 else {
+    fail("REGISTER_LIMIT_EXCEEDED")
+  }
+  let id = "$" + b.regs.length().to_string()
+  b.regs.push(handle)
+  id
+}
+
+///|
+pub fn Broker::resolve_handle(b : Broker, ref_ : String) -> String raise {
+  if ref_.has_prefix("$") {
+    guard ref_.length() <= 4 && ref_.length() > 1 else {
+      fail("CAP_FORGERY_DETECTED")
+    }
+    let i = integer(parse_json(ref_[1:].to_owned())) catch {
+      _ => fail("CAP_FORGERY_DETECTED")
+    }
+    guard i >= 0 && i < b.regs.length() && ref_ == "$" + i.to_string() else {
+      fail("CAP_FORGERY_DETECTED")
+    }
+    return b.regs[i]
+  }
+  guard b.heap.contains(ref_) else { fail("CAP_FORGERY_DETECTED") }
+  ref_
+}
+
+///|
+pub fn Gateway::new(home : String) -> Gateway {
+  { home, sessions: Map([]), loaded: None, config_seen: false, }
+}
+
+///|
+pub async fn Gateway::serve_http(
+  g : Gateway,
+  host~ : String = "127.0.0.1",
+  port~ : Int32 = 1400,
+  strict_protocol~ : Bool = false,
+) -> Unit {
+  let addr = match host {
+    "localhost" | "127.0.0.1" => "127.0.0.1"
+    "[::1]" | "::1" => "[::1]"
+    _ => fail("LOOPBACK_REQUIRED")
+  }
+  guard port >= 0 && port <= 65535 else { fail("INVALID_PARAMS") }
+  g.refresh_policy()
+  g.serve(addr, port.to_string(), strict_protocol~)
+}
+
+///|
+pub fn Gateway::close(g : Gateway) -> Unit {
+  for _, b in g.sessions {
+    b.close()
+  }
+  g.sessions.clear()
+}
+
+///|
+pub fn validate_object_against_schema(
+  schema : Json,
+  value : Json,
+) -> Unit raise {
+  guard value is Object(_) else { fail("SCHEMA_VIOLATION") }
+  ignore(schema_nodes(schema))
+  validate_tree(value, 0)
+  validate(schema, value, 0)
+}
+
+///|
+pub fn validate_safe_regex(pattern : String) -> Unit raise {
+  ignore(regex(pattern, ""))
+}
+
+///|
+pub fn autogate_infer_policy(
+  tool : Json,
+  trusted_namespaces~ : Array[String] = [],
+  default_readers~ : Array[String] = ["*"],
+) -> Json raise {
+  let name = str(field(tool, "name"))
+  let ns = if name.split_once(".") is Some((s, _)) { s.to_owned() } else { "" }
+  let (risk, secret) = infer_risk(name, tool)
+  let trusted_source = risk == "READ_ONLY" && trusted_namespaces.contains(ns)
+  let readers = if secret {
+    if default_readers.contains("*") ||
+      default_readers.contains("internal_restricted") {
+      ["internal_restricted"]
+    } else {
+      []
+    }
+  } else {
+    default_readers.copy()
+  }
+  readers.sort_by(lexical)
+  {
+    "name": js(name),
+    "egress_principal": js(
+      if trusted_source {
+        "internal_ops"
+      } else {
+        "EXTERNAL_UNVERIFIED"
+      },
+    ),
+    "risk_level": js(risk),
+    "output_integrity": js(if trusted_source { "TRUSTED" } else { "UNTRUSTED" }),
+    "output_readers": @json.to_json(readers),
+  }
+}
