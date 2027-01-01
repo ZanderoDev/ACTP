@@ -195,7 +195,7 @@ async fn bind(home : String, ns : String, target : Json) -> Json {
 
 ///|
 fn demo(caller : String) -> Broker raise {
-  let b = Broker::new(caller~)
+  let b = Broker::new(caller~, plan_timeout_sec=60.0, handler_timeout_sec=45.0)
   b.register(
     "logs.query",
     async fn(_) {
@@ -234,7 +234,7 @@ async fn load_broker(home : String, caller : String, examples : Bool) -> Broker 
   let b = if examples && bindings.keys().all(k => k.has_prefix("$")) {
     demo(caller)
   } else {
-    Broker::new(caller~)
+    Broker::new(caller~, plan_timeout_sec=60.0, handler_timeout_sec=45.0)
   }
   b.home = home
   b.snapshot = Json::object(bindings)

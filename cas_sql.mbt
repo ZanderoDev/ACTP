@@ -74,9 +74,9 @@ async fn Broker::open_cas(b : Broker, name : String) -> Unit {
   let (kid, master) = master_key(b.home)
   b.sid = session_id(b.caller, b.scope)
   b.key = Some(session_key(kid, master, b.caller, b.sid, b.policy))
-  let db = database(b.home + "/cas.db", true)
-  if owned_mode(c_path(b.home + "/cas.db")) != 0o100600 {
-    @fs.chmod(b.home + "/cas.db", 0o600)
+  let db = database(b.cas_path(), true)
+  if owned_mode(c_path(b.cas_path())) != 0o100600 {
+    @fs.chmod(b.cas_path(), 0o600)
   }
   defer db.close()
   db.exec("BEGIN IMMEDIATE")
@@ -103,8 +103,10 @@ async fn Broker::open_cas(b : Broker, name : String) -> Unit {
 
 ///|
 async fn Broker::read_cas(b : Broker, id : String) -> Value {
-  guard b.sid != "" && b.key is Some(secret) else { fail("INVALID_HANDLE") }
-  let db = database(b.home + "/cas.db", false)
+  guard b.persistent_cas() && b.key is Some(secret) else {
+    fail("INVALID_HANDLE")
+  }
+  let db = database(b.cas_path(), false)
   defer db.close()
   let sql =
     #|SELECT json_array(CAST(payload AS TEXT),integrity,readers_json,provenance,created_at)
@@ -115,7 +117,7 @@ async fn Broker::read_cas(b : Broker, id : String) -> Value {
   }
   let a = arr(parse_json(row))
   guard a[4] is Number(ts, ..) &&
-    ts * 1000 + b.ttl.to_double() > @env.now().to_double() else {
+    (b.ttl == 0UL || ts * 1000 + b.ttl.to_double() > @env.now().to_double()) else {
     fail("INVALID_HANDLE")
   }
   let raw = str(a[0])
@@ -176,16 +178,16 @@ fn cas_info(data : Json) -> (String, Json) raise {
 
 ///|
 async fn Broker::write_cas(b : Broker) -> Unit {
-  let db = database(b.home + "/cas.db", true)
-  if owned_mode(c_path(b.home + "/cas.db")) != 0o100600 {
-    @fs.chmod(b.home + "/cas.db", 0o600)
+  let db = database(b.cas_path(), true)
+  if owned_mode(c_path(b.cas_path())) != 0o100600 {
+    @fs.chmod(b.cas_path(), 0o600)
   }
   defer db.close()
   let rows = []
   for id, expiry in b.expires {
     guard expiry is Number(ts, ..) else { fail("INVALID_STATE") }
     let v = b.resolve(id)
-    let raw = v.data.stringify()
+    let raw = cas_json(v.data)
     let (kind, meta) = cas_info(v.data)
     rows.push((id, raw, kind, meta, v.label, (ts - b.ttl.to_double()) / 1000))
   }

@@ -40,7 +40,7 @@ async fn Broker::restore(b : Broker) -> Unit {
         readers: arr(field(entry, "readers")).map(str),
       }
       let value = field(entry, "data")
-      guard b.handle(value.stringify(), label) == id else {
+      guard b.handle(cas_json(value), label) == id else {
         fail("INVALID_STATE")
       }
       ignore(b.save({ data: value, label, }))

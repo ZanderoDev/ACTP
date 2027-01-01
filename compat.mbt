@@ -54,9 +54,9 @@ async fn Broker::compat(b : Broker, name : String, args : Json) -> Json {
     ""
   }
   let out = invoke_bound(field(entry, "target"), raw, args) catch {
-    Fault("SCHEMA_DRIFT") => {
+    Fault("SECURITY_RUG_PULL_DETECTED") => {
       b.finish(id, "FAILED")
-      fail("SCHEMA_DRIFT")
+      fail("SECURITY_RUG_PULL_DETECTED")
     }
     _ => {
       b.finish(id, "UNKNOWN")

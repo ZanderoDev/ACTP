@@ -474,7 +474,7 @@ async test "planner options, partial branch types and join budget" {
   assert_eq(text(b.run("return data.read() | count()"), "stage"), "runtime")
   assert_eq(text(b.run("return 1 | count()"), "stage"), "preflight")
   assert_eq(integer(field(b.run("return {'a':1}|count()"), "val")), 1)
-  let d = Broker::new(max_rows=1)
+  let d = Broker::new(max_pipeline_rows=1)
   defer d.close()
   assert_eq(text(d.run("return 1 | count()"), "stage"), "runtime")
   assert_eq(
@@ -1771,7 +1771,7 @@ async test "strict pipeline literals, Unicode line budgets and plan limits" {
   }
   for fuse in [true, false] {
     for limit in [4, 5] {
-      let budget = Broker::new(max_rows=limit, fuse~)
+      let budget = Broker::new(max_pipeline_rows=limit, fuse~)
       defer budget.close()
       for _ in 0..<2 {
         let res = budget.run("return [1,2,3] | filter(x > 1) | count()")

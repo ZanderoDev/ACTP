@@ -4,7 +4,7 @@ pub fn estimate_tokens(v : Json) -> Int32 {
   let mut n = 0
   let mut run = 0
   for c in text {
-    if word(c) || (c.to_int() >= 128 && !c.is_whitespace()) {
+    if c == '_' || [1, 2, 3, 4, 5, 9, 10, 11].contains(category(c)) {
       run += 1
     } else {
       n += (run + 3) / 4

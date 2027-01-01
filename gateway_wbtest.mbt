@@ -131,7 +131,7 @@ async test "preflight rejects invalid plans before effects" {
 async test "both planner paths enforce row budget" {
   for fuse in [true, false] {
     for limit in [4, 5] {
-      let b = Broker::new(max_rows=limit, fuse~)
+      let b = Broker::new(max_pipeline_rows=limit, fuse~)
       let v = b.run("return [1,2,3] | filter(x > 1) | count()")
       assert_eq(field(v, "ok") is True, limit == 5)
     }
@@ -252,7 +252,10 @@ async test "compensate successful writes in reverse order" {
     "a=task.write(id=1);b=task.write(id=2);return get({},'missing')",
     rollback_on_error=true,
   )
-  assert_true(field(result, "rolled_back") is True)
+  assert_eq(
+    field(result, "rolled_back").stringify(),
+    "[\"task.write\",\"task.write\"]",
+  )
   assert_true(log == [2, 1])
 }
 

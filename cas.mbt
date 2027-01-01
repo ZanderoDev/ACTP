@@ -51,7 +51,7 @@ async fn anonymous_spill() -> @fs.File {
 
 ///|
 async fn Broker::spill_value(b : Broker, id : String, v : Value) -> Unit {
-  let bytes = @utf8.encode(v.data.stringify())
+  let bytes = @utf8.encode(cas_json(v.data))
   let size = bytes.length()
   guard size <= b.disk_limit - b.disk_bytes else { fail("BUDGET_EXCEEDED") }
   let offset = b.disk_bytes.to_int64()
@@ -71,9 +71,19 @@ async fn Broker::spill_entry(b : Broker, id : String) -> Unit {
 
 ///|
 async fn Broker::save(b : Broker, v : Value, pin~ : Bool = false) -> String {
-  let raw = v.data.stringify()
+  let raw = cas_json(v.data)
   let id = b.handle(raw, v.label)
   let size = @utf8.encode(raw).length()
+  if size > b.disk_limit {
+    b.reject(
+      "OBJECT_TOO_LARGE",
+      "Payload (" +
+      size.to_string() +
+      " bytes) exceeds max CAS budget (" +
+      b.disk_limit.to_string() +
+      " bytes).",
+    )
+  }
   if pin && size > b.ram_limit {
     fail("RAM_BUDGET_EXCEEDED")
   }
@@ -97,7 +107,7 @@ async fn Broker::save(b : Broker, v : Value, pin~ : Bool = false) -> String {
   if pin && !fits {
     fail("RAM_BUDGET_EXCEEDED")
   }
-  if b.sid != "" && size > b.disk_limit - b.disk_bytes - b.bytes {
+  if b.persistent_cas() && size > b.disk_limit - b.disk_bytes - b.bytes {
     fail("DISK_BUDGET_EXCEEDED")
   }
   if fits {
@@ -117,7 +127,7 @@ async fn Broker::save(b : Broker, v : Value, pin~ : Bool = false) -> String {
   } else {
     b.spill_value(id, v)
   }
-  if b.ttl > 0UL {
+  if b.ttl > 0UL || b.backend != "" {
     b.expires[id] = Json::number((@env.now() + b.ttl).to_double())
   }
   id
@@ -139,7 +149,8 @@ async fn Broker::resolve(b : Broker, key : String) -> Value {
   } else {
     key
   }
-  if b.expires.get(id) is Some(expiry) &&
+  if (b.ttl > 0UL || b.backend == "") &&
+    b.expires.get(id) is Some(expiry) &&
     cmp(expiry, Json::number(@env.now().to_double())) <= 0 {
     b.expire()
     fail("INVALID_HANDLE")
@@ -180,12 +191,15 @@ pub fn Broker::close(b : Broker) -> Unit {
 
 ///|
 async fn Broker::expire(b : Broker) -> Unit {
+  if b.backend != "" && b.ttl == 0UL {
+    return
+  }
   let now = Json::number(@env.now().to_double())
   let mut compact = false
   for id in b.expires.keys().collect() {
     if cmp(b.expires[id], now) <= 0 {
-      if b.sid != "" {
-        let db = database(b.home + "/cas.db", true)
+      if b.persistent_cas() {
+        let db = database(b.cas_path(), true)
         defer db.close()
         db.exec("BEGIN IMMEDIATE")
         db.exec(

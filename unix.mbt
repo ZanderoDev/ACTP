@@ -213,7 +213,7 @@ async fn Gateway::unix_serve(g : Gateway, raw : String) -> Unit {
           }
           let stream = @raw_fd.RawFdStream(as_fd(c))
           defer stream.close()
-          @async.with_timeout(30000, async fn() { g.unix_request(stream) })
+          @async.with_timeout(75000, async fn() { g.unix_request(stream) })
         },
         allow_failure=true,
       )

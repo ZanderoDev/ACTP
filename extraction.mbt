@@ -1,5 +1,5 @@
 ///|
-fn entropy(schema : Json) -> Double raise {
+fn entropy(schema : Json, cap~ : Double = 24.0) -> Double raise {
   let mut bits = 0.0
   for key, domain in obj(schema) {
     guard !key.trim().is_empty() else { fail("UNSAFE_Q_SCHEMA") }
@@ -11,7 +11,7 @@ fn entropy(schema : Json) -> Double raise {
       _ => fail("UNSAFE_Q_SCHEMA")
     }
   }
-  guard bits <= 24.0 else { fail("UNSAFE_Q_SCHEMA") }
+  guard bits <= cap else { fail("UNSAFE_Q_SCHEMA") }
   bits
 }
 
@@ -132,17 +132,25 @@ fn default_extract(raw : Json, schema : Json) -> Json raise {
 
 ///|
 async fn Execution::extract(ctx : Execution, v : Json, schema : Json) -> Json {
-  let cost = entropy(schema)
-  guard ctx.bits + cost <= 36 && ctx.broker.bits + cost <= 128 else {
+  let cost = ctx.broker.schema_cost(schema)
+  guard ctx.bits + cost <= ctx.broker.max_q_entropy_per_plan &&
+    ctx.broker.bits + cost <= ctx.broker.max_q_entropy_per_session else {
     fail("Q_ENTROPY_BUDGET_EXCEEDED")
   }
   ctx.bits += cost
   ctx.broker.bits += cost
   if ctx.broker.extractor is Some(callback) {
-    let response = callback(
-      parse_json(v.stringify()),
-      parse_json(schema.stringify()),
-    )
+    let response = ctx.broker.timed("q_extract", async fn() {
+      callback(parse_json(v.stringify()), parse_json(schema.stringify()))
+    }) catch {
+      Fault("HANDLER_TIMEOUT") as err => raise err
+      err => {
+        if !@async.is_being_cancelled() {
+          ctx.broker.bits -= cost
+        }
+        raise err
+      }
+    }
     return checked_output(response, schema)
   }
   if ctx.broker.home != "" && ctx.broker.scope != "" {

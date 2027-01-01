@@ -77,11 +77,15 @@ fn pred_value(x : Expr, row : Json) -> Json raise {
 }
 
 ///|
-fn predicate(e : Expr, row : Json) -> Bool raise {
+fn predicate(
+  e : Expr,
+  row : Json,
+  budget~ : Ref[Int32] = Ref(65536),
+) -> Bool raise {
   match e {
-    Bin("and", l, r) => predicate(l, row) && predicate(r, row)
-    Bin("or", l, r) => predicate(l, row) || predicate(r, row)
-    Bin("not", l, _) => !predicate(l, row)
+    Bin("and", l, r) => predicate(l, row, budget~) && predicate(r, row, budget~)
+    Bin("or", l, r) => predicate(l, row, budget~) || predicate(r, row, budget~)
+    Bin("not", l, _) => !predicate(l, row, budget~)
     Bin(op, l, r) => {
       let a = pred_value(l, row)
       let b = pred_value(r, row)
@@ -112,7 +116,12 @@ fn predicate(e : Expr, row : Json) -> Bool raise {
       }
       match op {
         "contains" => display(v).contains(p)
-        "regex" => regex(p, display(v))
+        "regex" => {
+          let s = display(v)
+          guard s.char_length() <= budget.val else { fail("BUDGET_EXCEEDED") }
+          budget.val -= s.char_length()
+          regex(p, s)
+        }
         _ => fail("COMPILE_ERROR")
       }
     }
@@ -186,6 +195,7 @@ fn pipe(
   op : String,
   args : Array[Json],
   kw : Map[String, Json],
+  broker? : Broker,
 ) -> Json raise {
   match (op, args) {
     ("count", []) =>
@@ -224,7 +234,12 @@ fn pipe(
         } else {
           rank(value)
         }
-        guard kinds.get(key).unwrap_or(t) == t else { fail("PIPE_ERROR") }
+        guard kinds.get(key).unwrap_or(t) == t else {
+          if broker is Some(b) {
+            b.detail = "group_count() key collision. Normalize field types first."
+          }
+          fail("PIPE_ERROR")
+        }
         kinds[key] = t
         counts[key] = counts.get(key).unwrap_or(0) + 1
       }
@@ -255,7 +270,18 @@ fn pipe(
       for row in arr(v) {
         if row is Object(m) && m.contains(k) {
           for other in index.get(canonical(m[k])).unwrap_or([]) {
-            guard out.length() < 10000 else { fail("BUDGET_EXCEEDED") }
+            let limit = match broker {
+              Some(b) => b.max_join_rows
+              None => 50000
+            }
+            guard out.length() < limit else {
+              if broker is Some(b) {
+                b.detail = "join() exceeded J_max=" +
+                  limit.to_string() +
+                  " rows."
+              }
+              fail("BUDGET_EXCEEDED")
+            }
             let merged = m.copy()
             for key, val in other {
               merged[key] = val

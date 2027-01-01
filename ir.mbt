@@ -1,5 +1,5 @@
 ///|
-priv suberror Fault {
+pub(all) suberror Fault {
   Fault(String)
 }
 

@@ -29,15 +29,36 @@ pub async fn tiered_q_extract(@json.Json, @json.Json, callback? : async (String,
 pub async fn verify_record(String, String, String, String, String) -> Bool
 
 // Errors
+pub(all) suberror Fault {
+  Fault(String)
+}
 
 // Types and methods
 type Broker
+pub async fn Broker::attach_sqlite(Self, String) -> Unit
 pub fn Broker::close(Self) -> Unit
 pub fn Broker::find(Self, String, detail? : String, k? : Int32, ns_filter? : String) -> @json.Json raise
 pub fn Broker::issue_approval(Self, String, @json.Json) -> String raise
-pub fn Broker::new(caller? : String, extractor? : async (@json.Json, @json.Json) -> @json.Json, scorer? : (String, Array[String]) -> Map[String, Double], strict_types? : Bool, max_rows? : Int32, max_registers? : Int32, strict_registers? : Bool, max_sites? : Int32, fuse? : Bool, ram_limit? : Int32, disk_limit? : Int32) -> Self
+pub fn Broker::new(caller? : String, extractor? : async (@json.Json, @json.Json) -> @json.Json, scorer? : (String, Array[String]) -> Map[String, Double], strict_types? : Bool, max_rows? : Int32, max_join_rows? : Int32, max_pipeline_rows? : Int32, inline_cap_tokens? : Int32, max_regex_scan_chars? : Int32, max_q_entropy_per_call? : Double, max_q_entropy_per_plan? : Double, max_q_entropy_per_session? : Double, plan_timeout_sec? : Double, handler_timeout_sec? : Double, session_id? : String, session_secret? : Bytes, max_registers? : Int32, strict_registers? : Bool, max_sites? : Int32, fuse? : Bool, ram_limit? : Int32, disk_limit? : Int32) -> Self
+pub async fn Broker::put(Self, @json.Json, Label, pin? : Bool) -> String
+pub async fn Broker::read(Self, String) -> Value
 pub fn Broker::register(Self, String, async (@json.Json) -> @json.Json, allow_overwrite? : Bool, compensate? : async (@json.Json, @json.Json) -> Unit, guards? : Array[@json.Json], param_limits? : Map[String, Int32], schema? : @json.Json, summary? : String, risk? : Int32, integrity? : Int32, readers? : Array[String], egress? : String) -> Unit raise
-pub async fn Broker::run(Self, String, approval? : String, rollback_on_error? : Bool, allow_raw_untrusted_return? : Bool) -> @json.Json
+pub async fn Broker::run(Self, String, approval? : String, rollback_on_error? : Bool, idempotency_scope? : String, allow_raw_untrusted_return? : Bool) -> @json.Json
+pub fn Broker::validate_options(Self) -> Unit raise
+
+pub struct Label {
+  provenance : String
+  level : Int32
+  readers : Array[String]
+}
+pub fn Label::allows(Self, String) -> Bool
+pub fn Label::combine(Array[Self], String) -> Self
+pub fn Label::join(Self, Self) -> Self
+
+pub struct Value {
+  data : @json.Json
+  label : Label
+}
 
 type Vault
 pub async fn Vault::call(Self, String, async (String, @json.Json) -> @json.Json, @json.Json) -> @json.Json

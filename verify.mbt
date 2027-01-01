@@ -69,14 +69,14 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
             ignore(render(fmt, placeholders))
           }
           ("q_extract", [_]) if kw.length() == 1 && kw.contains("schema") => {
-            bits += entropy(literal(kw["schema"]))
-            guard bits <= 36 && b.bits + bits <= 128 else {
-              fail("Q_ENTROPY_BUDGET_EXCEEDED")
-            }
+            bits += b.schema_cost(literal(kw["schema"]))
+            b.check_entropy(bits)
           }
           (_, []) if b.tools.contains(op) => {
             sites += 1
-            guard sites <= b.max_sites else { fail("BUDGET_EXCEEDED") }
+            guard sites <= b.max_sites else {
+              b.reject("BUDGET_EXCEEDED", "Too many tool call sites in plan.")
+            }
           }
           _ => fail("UNKNOWN_TOOL")
         }

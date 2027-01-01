@@ -10,7 +10,7 @@ fn random_id() -> String raise {
 }
 
 ///|
-priv struct Label {
+pub struct Label {
   provenance : String
   level : Int32
   readers : Array[String]
@@ -22,12 +22,12 @@ fn trusted() -> Label {
 }
 
 ///|
-fn Label::allows(l : Label, p : String) -> Bool {
+pub fn Label::allows(l : Label, p : String) -> Bool {
   l.readers.contains("*") || l.readers.contains(p)
 }
 
 ///|
-fn Label::join(l : Label, r : Label) -> Label {
+pub fn Label::join(l : Label, r : Label) -> Label {
   let readers = if l.readers.contains("*") {
     r.readers
   } else {
@@ -44,7 +44,7 @@ fn Label::join(l : Label, r : Label) -> Label {
 }
 
 ///|
-priv struct Value {
+pub struct Value {
   data : Json
   label : Label
 }
@@ -77,6 +77,20 @@ struct Broker {
   expires : Map[String, Json]
   strict_types : Bool
   max_rows : Int32
+  max_join_rows : Int32
+  max_pipeline_rows : Int32
+  inline_cap_tokens : Int32
+  max_regex_scan_chars : Int32
+  max_q_entropy_per_call : Double
+  max_q_entropy_per_plan : Double
+  max_q_entropy_per_session : Double
+  plan_timeout_sec : Double
+  handler_timeout_sec : Double
+  mut detail : String
+  mut failed_step : Int32
+  mut wrote : Bool
+  completed : Map[String, Json]
+  mut backend : String
   max_registers : Int32
   strict_registers : Bool
   max_sites : Int32
@@ -116,28 +130,56 @@ pub fn Broker::new(
   extractor? : async (Json, Json) -> Json,
   scorer? : (String, Array[String]) -> Map[String, Double],
   strict_types~ : Bool = false,
-  max_rows~ : Int32 = 250000,
+  max_rows~ : Int32 = 100000,
+  max_join_rows~ : Int32 = 50000,
+  max_pipeline_rows~ : Int32 = 2147483647,
+  inline_cap_tokens~ : Int32 = 8000,
+  max_regex_scan_chars~ : Int32 = 65536,
+  max_q_entropy_per_call~ : Double = 24.0,
+  max_q_entropy_per_plan~ : Double = 36.0,
+  max_q_entropy_per_session~ : Double = 128.0,
+  plan_timeout_sec~ : Double = 5.0,
+  handler_timeout_sec~ : Double = 10.0,
+  session_id~ : String = "",
+  session_secret? : Bytes,
   max_registers~ : Int32 = 256,
   strict_registers~ : Bool = false,
-  max_sites~ : Int32 = 128,
+  max_sites~ : Int32 = 2147483647,
   fuse~ : Bool = false,
-  ram_limit~ : Int32 = 16777216,
-  disk_limit~ : Int32 = 67108864,
+  ram_limit~ : Int32 = 2097152,
+  disk_limit~ : Int32 = 20971520,
 ) -> Broker {
   {
     extractor,
     scorer,
     snapshot: Json::empty_object(),
     policy: Json::empty_object(),
-    key: @env.rand(32),
+    key: match session_secret {
+      Some(s) if s.length() > 0 => Some(s)
+      _ => @env.rand(32)
+    },
     ttl: 0UL,
-    sid: "",
+    sid: session_id,
     store_name: "",
     execution: None,
     lease: None,
     expires: Map([]),
     strict_types,
     max_rows,
+    max_join_rows,
+    max_pipeline_rows,
+    inline_cap_tokens,
+    max_regex_scan_chars,
+    max_q_entropy_per_call,
+    max_q_entropy_per_plan,
+    max_q_entropy_per_session,
+    plan_timeout_sec,
+    handler_timeout_sec,
+    detail: "",
+    failed_step: 0,
+    completed: Map([]),
+    wrote: false,
+    backend: "",
     max_registers,
     strict_registers,
     max_sites,
@@ -188,14 +230,20 @@ pub fn Broker::register(
   readers~ : Array[String] = ["*"],
   egress~ : String = "external",
 ) -> Unit raise {
-  guard name.contains(".") &&
-    name.split(".").all(x => name_ok(x.to_owned())) &&
-    (!b.tools.contains(name) || allow_overwrite) &&
-    !name.to_lower().has_prefix("actp.") &&
-    risk >= 0 &&
-    risk <= 2 &&
-    integrity >= 0 &&
-    integrity <= 2 else {
+  guard name.split(".").count() == 2 &&
+    name.split(".").all(x => name_ok(x.to_owned())) else {
+    fail("INVALID_TOOL_NAME")
+  }
+  guard !name.to_lower().has_prefix("actp.") else { fail("RESERVED_NAMESPACE") }
+  guard !b.tools.contains(name) || allow_overwrite else {
+    b.reject(
+      "TOOL_COLLISION",
+      "Tool '" +
+      name +
+      "' is already registered. Pass allow_overwrite=True to replace it.",
+    )
+  }
+  guard risk >= 0 && risk <= 2 && integrity >= 0 && integrity <= 2 else {
     fail("INVALID_TOOL")
   }
   guard schema is Object(_) else { fail("SCHEMA_VIOLATION") }
@@ -219,6 +267,8 @@ pub fn Broker::register(
 priv struct Execution {
   broker : Broker
   vars : Map[String, Value]
+  idempotency_scope : String
+  regex_left : Ref[Int32]
   approval : String
   mut bits : Double
   mut rows : Int32
@@ -285,7 +335,7 @@ fn Execution::filter_rows(ctx : Execution, v : Json, p : Expr) -> Json raise {
   for row in a {
     ctx.scans += row.stringify().length()
     guard ctx.scans <= 4194304 else { fail("BUDGET_EXCEEDED") }
-    if predicate(p, row) {
+    if predicate(p, row, budget=ctx.regex_left) {
       rows.push(row)
     }
   }
@@ -304,7 +354,10 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
   let b = ctx.broker
   let mut label = pc
   let data = match e {
-    Lit(v) => v
+    Lit(v) => {
+      label = pc.join({ ..trusted(), provenance: "lit", })
+      v
+    }
     Var(k) => {
       guard ctx.vars.get(k) is Some(x) else { fail("UNKNOWN_VARIABLE") }
       label = label.join(x.label)
@@ -312,50 +365,53 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
     }
     Seq(items) => {
       let a = []
+      let parts = []
       for item in items {
         let v = ctx.eval(item, pc)
         a.push(v.data)
-        label = label.join(v.label)
+        parts.push(v.label)
       }
+      label = pc.join(Label::combine(parts, "seq"))
       Json::array(a)
     }
     Dict(items) => {
       let m = Map([])
+      let parts = []
       for k, item in items {
         let v = ctx.eval(item, pc)
         m[k] = v.data
-        label = label.join(v.label)
+        parts.push({ ..trusted(), provenance: "lit", })
+        parts.push(v.label)
       }
+      label = pc.join(Label::combine(parts, "dict"))
       Json::object(m)
     }
     Bin("|", Bin("|", base, Call("filter", [p], _)), Call("count", [], _)) if b.fuse => {
       let v = ctx.eval(base, pc)
       label = label.join(v.label)
       if v.data is Array(rows) {
-        ctx.rows += rows.length()
-        guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
+        ctx.consume(v.data, "filter")
         let mut count = 0
         for row in rows {
           ctx.scans += row.stringify().length()
           guard ctx.scans <= 4194304 else { fail("BUDGET_EXCEEDED") }
-          if predicate(p, row) {
+          if predicate(p, row, budget=ctx.regex_left) {
             count += 1
           }
         }
-        ctx.rows += count
-        guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
+        ctx.charge(count)
         @json.to_json(count)
       } else {
-        pipe(ctx.filter_rows(v.data, p), "count", [], Map([]))
+        ctx.consume(v.data, "filter")
+        let result = ctx.filter_rows(v.data, p)
+        ctx.consume(result, "count")
+        pipe(result, "count", [], Map([]))
       }
     }
     Bin("|", left, Call(op, args, kw)) => {
       let v = ctx.eval(left, pc)
       label = label.join(v.label)
-      if v.data is Array(rows) {
-        ctx.rows += rows.length()
-      }
-      guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
+      ctx.consume(v.data, op)
       if op == "filter" && args is [p] && kw.is_empty() {
         ctx.filter_rows(v.data, p)
       } else {
@@ -372,10 +428,9 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
         let m : Value = { data: Json::object(values), label: combined, }
         label = label.join(a.label).join(m.label)
         if op == "join" && a.data is Array([Array(right)]) {
-          ctx.rows += right.length()
-          guard ctx.rows <= b.max_rows else { fail("BUDGET_EXCEEDED") }
+          ctx.consume(Json::array(right), "join_rhs")
         }
-        pipe(v.data, op, arr(a.data), obj(m.data))
+        pipe(v.data, op, arr(a.data), obj(m.data), broker=b)
       }
     }
     Call("branch", [cond, l, r], kw) if kw.is_empty() => {
@@ -414,7 +469,7 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
         }
         ("cap", [String(k)]) if kw.is_empty() => {
           let x = b.resolve(k)
-          label = label.join(x.label)
+          label = pc.join(x.label)
           x.data
         }
         ("template", [String(fmt)]) => render(fmt, obj(m.data)) |> Json::string
@@ -441,7 +496,21 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
             b.snapshot,
             op.split(".").next().unwrap_or("").to_owned(),
           )
-          let key = identity + text(source, "source_id")
+          let key = hash(
+            canonical(
+              @json.to_json(
+                (
+                  b.sid,
+                  ctx.idempotency_scope,
+                  identity,
+                  text(source, "source_id"),
+                  label.level,
+                  label.readers,
+                  labels.map((_, v) => (v.level, v.readers)),
+                ),
+              ),
+            ),
+          )
           if b.unavailable.contains(key) {
             fail("CACHED_RESULT_UNAVAILABLE")
           }
@@ -471,7 +540,13 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
               b.approvals.remove(ctx.approval)
             }
           }
-          label = label.join(tool.output)
+          let rt_pc = Label::combine(
+            [{ ..trusted(), provenance: "rt_pc_root", }],
+            "rt_pc",
+          ).join(pc)
+          let inputs = [tool.output, rt_pc]
+          inputs.append(labels.values().collect())
+          label = Label::combine(inputs, op)
           if tool.risk > 0 {
             if b.pending.contains(key) {
               if gated {
@@ -487,10 +562,15 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
             }
             b.pending[key] = true
           }
-          let output = @async.with_timeout(10000, async fn() {
-            (tool.invoke)(m.data)
-          }) catch {
-            Fault("SCHEMA_DRIFT") | Fault("UPSTREAM_TOOL_ERROR") as error => {
+          let output = b.timed(op, async fn() { (tool.invoke)(m.data) }) catch {
+            Fault("HANDLER_TIMEOUT") as err => {
+              if gated {
+                b.finish(ctx.approval, "UNKNOWN")
+              }
+              raise err
+            }
+            Fault("SECURITY_RUG_PULL_DETECTED")
+            | Fault("UPSTREAM_TOOL_ERROR") as error => {
               b.pending.remove(key)
               if gated {
                 b.finish(ctx.approval, "FAILED")
@@ -510,6 +590,18 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
               )
             }
           }
+          if tool.risk > 0 {
+            b.wrote = true
+            if tool.compensate is Some(undo) {
+              b.journal.push({
+                name: op,
+                key,
+                undo,
+                args: m.data,
+                result: output,
+              })
+            }
+          }
           validate_tree(output, 0) catch {
             _ => {
               if tool.risk > 0 {
@@ -523,15 +615,21 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
             }
           }
           if tool.risk > 0 {
-            if tool.compensate is Some(undo) {
-              b.journal.push({ key, undo, args: m.data, result: output, })
+            b.unavailable[key] = true
+            b.pending.remove(key)
+            b.check_rows(output, op)
+            ignore(b.save({ data: output, label, }))
+            b.unavailable.remove(key)
+            if b.cache.length() >= 1024 && b.cache.keys().next() is Some(old) {
+              b.cache.remove(old)
             }
-            b.cache[key] = (@env.now() + 60000UL, { data: output, label, })
+            b.cache[key] = (@env.now() + 3600000UL, { data: output, label, })
             b.pending.remove(key)
           }
           if gated {
             b.finish(ctx.approval, "EXECUTED")
           }
+          b.check_rows(output, op)
           output
         }
         _ => fail("UNKNOWN_TOOL")
@@ -563,20 +661,21 @@ async fn Broker::execute(
   plan : String,
   approval : String,
   raw : Bool,
+  idempotency_scope : String,
 ) -> Json {
   let ctx = {
     broker: b,
     vars: Map([]),
+    idempotency_scope,
+    regex_left: Ref(b.max_regex_scan_chars),
     approval,
     bits: 0.0,
     rows: 0,
     scans: 0,
   }
-  let caps : Map[String, String] = Map([])
-  b.stage = "compile"
-  guard b.max_registers >= 0 && b.max_registers <= 256 else {
-    fail("INVALID_PARAMS")
-  }
+  let caps = b.completed
+  b.stage = "preflight"
+  b.validate_options()
   let steps = compile(plan)
   b.stage = "preflight"
   b.verify(steps)
@@ -587,15 +686,17 @@ async fn Broker::execute(
   }
   b.check_flows(steps, approval, authorized)
   b.stage = "runtime"
-  for (k, e) in steps {
+  for idx, (k, e) in steps {
+    b.failed_step = idx
     let v = ctx.eval(e, trusted())
     guard v.label.allows(b.caller) else {
       fail("IFC_TERMINAL_CONFIDENTIALITY_BLOCK")
     }
+    b.check_rows(v.data, k)
     let id = b.save(v)
     if k != "return" {
       ctx.vars[k] = v
-      caps[k] = id
+      caps[k] = js(id)
       continue
     }
     if !b.regs.contains(id) && b.regs.length() < b.max_registers {
@@ -615,31 +716,26 @@ async fn Broker::execute(
         break
       }
     }
-    let size = @utf8.encode(v.data.stringify()).length()
+    let inline = estimate_tokens(v.data) <= b.inline_cap_tokens
     if raw && v.label.level == 2 {
       b.tainted = true
       m["control_plane_taint"] = "UNTRUSTED"
-    }
-    if (v.label.level == 2 && !raw) || estimate_tokens(v.data) > 8000 {
-      m["mode"] = "ref"
-      m["fp"] = {
-        "cap": Json::string(id),
-        "bytes": @json.to_json(size),
-        "storage": js(
-          if b.heap[id] is Disk(_, _, _) {
-            "disk_spill"
-          } else {
-            "ram"
-          },
-        ),
-        "integrity": Json::string(
-          ["TRUSTED", "ENDORSED", "UNTRUSTED"][v.label.level],
-        ),
-        "readers": @json.to_json(v.label.readers),
-        "content_withheld": @json.to_json(v.label.level == 2),
+      m["mode"] = "raw_tainted_return"
+      m["cap"] = js(id)
+      m["val"] = if inline {
+        v.data
+      } else {
+        js(String::from_array(display(v.data).iter().take(500).collect()))
       }
+    } else if v.label.level == 2 || !inline {
+      m["mode"] = "ref"
+      let fp = b.fingerprint(id, v)
+      if m.get("reg") is Some(reg) {
+        obj(fp)["reg"] = reg
+      }
+      m["fp"] = fp
     } else {
-      m["cap"] = Json::string(id)
+      m["cap"] = js(id)
       m["val"] = v.data
     }
     return out
@@ -653,6 +749,7 @@ pub async fn Broker::run(
   plan : String,
   approval~ : String = "",
   rollback_on_error~ : Bool = false,
+  idempotency_scope~ : String = "default",
   allow_raw_untrusted_return~ : Bool = false,
 ) -> Json {
   if b.closed {
@@ -665,6 +762,10 @@ pub async fn Broker::run(
   b.cache_hits = 0
   b.busy = true
   b.requested = ""
+  b.detail = ""
+  b.completed.clear()
+  b.failed_step = 0
+  b.wrote = false
   defer {
     b.journal.clear()
     b.release_execution()
@@ -689,8 +790,23 @@ pub async fn Broker::run(
     }
   })
   let response : Json = @async.with_timeout(
-    30000,
-    async fn() { b.execute(plan, approval, allow_raw_untrusted_return) },
+    milliseconds(b.plan_timeout_sec).max(1),
+    async fn() {
+      if milliseconds(b.plan_timeout_sec) == 0 {
+        b.stage = "runtime"
+        fail("EXECUTION_TIMEOUT")
+      }
+      b.execute(
+        plan,
+        approval,
+        allow_raw_untrusted_return,
+        if idempotency_scope == "" {
+          "default"
+        } else {
+          idempotency_scope
+        },
+      )
+    },
     error=Fault("EXECUTION_TIMEOUT"),
   ) catch {
     Fault("APPROVAL_REQUIRED") if b.requested != "" =>
@@ -699,8 +815,7 @@ pub async fn Broker::run(
         "code": "APPROVAL_REQUIRED",
         "approval_id": js(b.requested),
       }
-    Fault(code) =>
-      { "ok": false, "code": Json::string(code), "stage": js(b.stage) }
+    Fault(code) => b.failure(code)
     _ => { "ok": false, "code": "COMPILE_ERROR" }
   }
   if rollback_on_error && field(response, "ok") is False {

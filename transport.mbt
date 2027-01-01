@@ -93,7 +93,7 @@ async fn conversation(
   if !(pinned is Null) {
     let matches = tools.filter(t => text(t, "name") == text(pinned, "name"))
     guard matches.length() == 1 && pin_matches(matches[0], pinned) else {
-      fail("SCHEMA_DRIFT")
+      fail("SECURITY_RUG_PULL_DETECTED")
     }
     let call : Json = {
       "name": field(pinned, "name"),
