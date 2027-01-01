@@ -41,7 +41,7 @@ fn signed_cap(
   source : String,
 ) -> String {
   let readers = label.readers.copy()
-  readers.sort()
+  readers.sort_by(lexical)
   let tag = if readers.iter().all(r => r != "" && !r.contains_any(chars=",;")) {
     "i=" + label.level.to_string() + ";r=" + readers.join(",") + ";p=" + source
   } else {

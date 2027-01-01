@@ -21,7 +21,7 @@ fn cas_json(v : Json) -> String {
   match v {
     Object(m) => {
       let keys = m.keys().collect()
-      keys.sort()
+      keys.sort_by(lexical)
       "{" +
       keys.map(k => js(k).stringify() + ":" + cas_json(m[k])).join(",") +
       "}"
@@ -103,7 +103,7 @@ pub async fn Broker::read(b : Broker, handle : String) -> Value {
 fn Broker::fingerprint(b : Broker, id : String, v : Value) -> Json raise {
   let (kind, meta) = cas_info(v.data)
   let readers = v.label.readers.copy()
-  readers.sort()
+  readers.sort_by(lexical)
   let fp : Json = {
     "cap": js(id),
     "bytes": @json.to_json(@utf8.encode(cas_json(v.data)).length()),
@@ -130,4 +130,54 @@ fn Broker::fingerprint(b : Broker, id : String, v : Value) -> Json raise {
     obj(fp)["hint"] = "Use q_extract(handle, schema={...}) for safe finite-domain extraction."
   }
   fp
+}
+
+// MoonBit String.compare uses length first. Python orders Unicode scalar values.
+
+///|
+fn lexical(a : String, b : String) -> Int32 {
+  let right = b.iter()
+  for x in a {
+    guard right.next() is Some(y) else { return 1 }
+    if x != y {
+      return x.compare(y)
+    }
+  }
+  if right.next() is Some(_) {
+    -1
+  } else {
+    0
+  }
+}
+
+///|
+fn python_display(v : Json, nested~ : Bool = false) -> String {
+  match v {
+    String(s) if nested => {
+      let quote = if s.contains("'") && !s.contains("\"") { "\"" } else { "'" }
+      quote +
+      s
+      .replace_all(old="\\", new="\\\\")
+      .replace_all(old=quote, new="\\" + quote)
+      .replace_all(old="\n", new="\\n")
+      .replace_all(old="\r", new="\\r")
+      .replace_all(old="\t", new="\\t") +
+      quote
+    }
+    Array(a) =>
+      "[" + a.map(x => python_display(x, nested=true)).join(", ") + "]"
+    Object(m) =>
+      "{" +
+      m
+      .keys()
+      .map(k => {
+        python_display(js(k), nested=true) +
+        ": " +
+        python_display(m[k], nested=true)
+      })
+      .collect()
+      .join(", ") +
+      "}"
+    _ => display(v)
+  }
 }

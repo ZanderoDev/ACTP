@@ -90,6 +90,7 @@ struct Broker {
   mut failed_step : Int32
   mut wrote : Bool
   completed : Map[String, Json]
+  cap_labels : Map[String, Label]
   mut backend : String
   max_registers : Int32
   strict_registers : Bool
@@ -178,6 +179,7 @@ pub fn Broker::new(
     detail: "",
     failed_step: 0,
     completed: Map([]),
+    cap_labels: Map([]),
     wrote: false,
     backend: "",
     max_registers,
@@ -300,10 +302,21 @@ fn render(fmt : String, m : Map[String, Json]) -> String raise {
       i += 1
     }
     let k = String::from_array(a[start:i])
-    guard i < a.length() && name_ok(k) else { fail("UNSAFE_TEMPLATE") }
-    guard m.get(k) is Some(v) else { fail("TEMPLATE_KEY_ERROR") }
+    guard i < a.length() && !k.contains("{") else {
+      diagnostic("UNSAFE_TEMPLATE", "Unbalanced or nested template braces.")
+    }
+    guard name_ok(k) else {
+      diagnostic("UNSAFE_TEMPLATE", "Expected a simple placeholder name.")
+    }
+    guard m.get(k) is Some(v) else {
+      diagnostic("TEMPLATE_KEY_ERROR", "Missing template variable '" + k + "'.")
+    }
     count += 1
-    guard count <= 32 else { fail("BUDGET_EXCEEDED") }
+    guard count <= 32 else {
+      diagnostic(
+        "BUDGET_EXCEEDED", "template() permits at most 32 placeholders.",
+      )
+    }
     buf.write_string(display(v))
     i += 1
   }
@@ -355,7 +368,7 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
   let mut label = pc
   let data = match e {
     Lit(v) => {
-      label = pc.join({ ..trusted(), provenance: "lit", })
+      label = { ..pc, provenance: "lit", }
       v
     }
     Var(k) => {
@@ -415,27 +428,33 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
       if op == "filter" && args is [p] && kw.is_empty() {
         ctx.filter_rows(v.data, p)
       } else {
-        let a = ctx.eval(Seq(args), pc)
-        let values = Map([])
-        let labels = Map([])
-        let mut combined = pc
-        for k, expr in kw {
+        let inputs = [v.label]
+        let positional = []
+        for expr in args {
           let item = ctx.eval(expr, pc)
-          values[k] = item.data
-          labels[k] = item.label
-          combined = combined.join(item.label)
+          inputs.push(item.label)
+          positional.push(item.data)
         }
-        let m : Value = { data: Json::object(values), label: combined, }
-        label = label.join(a.label).join(m.label)
-        if op == "join" && a.data is Array([Array(right)]) {
+        if op == "join" && positional is [Array(right)] {
           ctx.consume(Json::array(right), "join_rhs")
         }
-        pipe(v.data, op, arr(a.data), obj(m.data), broker=b)
+        let values = Map([])
+        for k, expr in kw {
+          let item = ctx.eval(expr, pc)
+          inputs.push(item.label)
+          values[k] = item.data
+        }
+        if inputs.length() > 1 {
+          label = Label::combine(inputs, op)
+        }
+        pipe(v.data, op, positional, values, broker=b)
       }
     }
     Call("branch", [cond, l, r], kw) if kw.is_empty() => {
       let c = ctx.eval(cond, pc)
-      return ctx.eval(if truth(c.data) { l } else { r }, pc.join(c.label))
+      let result = ctx.eval(if truth(c.data) { l } else { r }, pc.join(c.label))
+      label = Label::combine([c.label, result.label], "branch")
+      result.data
     }
     Call("q_extract", [arg], kw) if kw.length() == 1 &&
       kw.get("schema") is Some(schema) => {
@@ -447,6 +466,17 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
         readers: v.label.readers,
       })
       ctx.extract(v.data, domain)
+    }
+    Call("get", [target, Lit(String(k))], kw) if kw.is_empty() => {
+      let v = ctx.eval(target, pc)
+      label = v.label
+      guard v.data is Object(o) else {
+        b.reject("TYPE_ERROR", "get(obj, 'key') expects a JSON object (dict).")
+      }
+      guard o.get(k) is Some(value) else {
+        b.reject("KEY_ERROR", "Key '" + k + "' not found in object.")
+      }
+      value
     }
     Call(op, args, kw) => {
       let op = b.resolve_name(op)
@@ -463,16 +493,17 @@ async fn Execution::eval(ctx : Execution, e : Expr, pc : Label) -> Value {
       let m : Value = { data: Json::object(values), label: combined, }
       label = label.join(a.label).join(m.label)
       match (op, arr(a.data)) {
-        ("get", [Object(o), String(k)]) if kw.is_empty() => {
-          guard o.get(k) is Some(x) else { fail("KEY_ERROR") }
-          x
-        }
         ("cap", [String(k)]) if kw.is_empty() => {
           let x = b.resolve(k)
           label = pc.join(x.label)
           x.data
         }
-        ("template", [String(fmt)]) => render(fmt, obj(m.data)) |> Json::string
+        ("template", [String(fmt)]) => {
+          let parts : Array[Label] = [{ ..pc, provenance: "lit", }]
+          parts.append(labels.values().collect())
+          label = Label::combine(parts, "template")
+          render(fmt, obj(m.data)) |> Json::string
+        }
         (_, []) if b.tools.get(op) is Some(tool) => {
           guard label.allows(tool.egress) else {
             fail("IFC_CONFIDENTIALITY_BLOCK")
@@ -679,6 +710,7 @@ async fn Broker::execute(
   let steps = compile(plan)
   b.stage = "preflight"
   b.verify(steps)
+  b.preflight_caps(steps)
   let authorized = if b.home != "" && approval != "" {
     field(read_state(b.home, "approvals"), approval)
   } else {
@@ -725,7 +757,9 @@ async fn Broker::execute(
       m["val"] = if inline {
         v.data
       } else {
-        js(String::from_array(display(v.data).iter().take(500).collect()))
+        js(
+          String::from_array(python_display(v.data).iter().take(500).collect()),
+        )
       }
     } else if v.label.level == 2 || !inline {
       m["mode"] = "ref"
@@ -764,6 +798,7 @@ pub async fn Broker::run(
   b.requested = ""
   b.detail = ""
   b.completed.clear()
+  b.cap_labels.clear()
   b.failed_step = 0
   b.wrote = false
   defer {
@@ -815,8 +850,12 @@ pub async fn Broker::run(
         "code": "APPROVAL_REQUIRED",
         "approval_id": js(b.requested),
       }
+    Diagnostic(code, message) => {
+      b.detail = message
+      b.failure(code)
+    }
     Fault(code) => b.failure(code)
-    _ => { "ok": false, "code": "COMPILE_ERROR" }
+    _ => b.failure("COMPILE_ERROR")
   }
   if rollback_on_error && field(response, "ok") is False {
     b.rollback(response)

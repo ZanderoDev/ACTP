@@ -93,7 +93,7 @@ fn rank_tools(
     }
   }
   let ranked = scores.keys().collect()
-  ranked.sort()
+  ranked.sort_by(lexical)
   ranked.mut_view().stable_sort_by((a, c) => scores[c].compare(scores[a]))
   ranked
 }

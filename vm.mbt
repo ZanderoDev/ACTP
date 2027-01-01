@@ -1,4 +1,5 @@
 // Each callback receives its own PC stack. Siblings cannot see or unwind it.
+
 ///|
 struct FuelBoundedAlgebraicVM {
   broker : Broker

@@ -37,6 +37,26 @@ pub fn Broker::validate_options(b : Broker) -> Unit raise {
 
 ///|
 fn Broker::schema_cost(b : Broker, schema : Json) -> Double raise {
+  for key, d in obj(schema) {
+    guard !key.trim().is_empty() else {
+      b.reject("UNSAFE_Q_SCHEMA", "Expected non-empty string field name.")
+    }
+    match d {
+      Array(a) =>
+        if a.is_empty() || a.length() > 64 {
+          b.reject(
+            "UNSAFE_Q_SCHEMA",
+            "Enum '" + key + "' must have 1..64 finite values.",
+          )
+        }
+      String("bool" | "int") => ()
+      _ =>
+        b.reject(
+          "UNSAFE_Q_SCHEMA",
+          "Free-text extraction disallowed in q_extract: '" + key + "'.",
+        )
+    }
+  }
   let cost = entropy(schema, cap=1.0e30)
   guard cost <= b.max_q_entropy_per_call else {
     b.reject(

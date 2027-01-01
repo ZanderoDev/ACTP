@@ -27,7 +27,9 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
     match x {
       Lit(_) => ()
       Var(k) => {
-        guard names.contains(k) else { fail("UNKNOWN_VARIABLE") }
+        guard names.contains(k) else {
+          b.reject("COMPILE_ERROR", "Undefined variable '" + k + "'.")
+        }
       }
       Seq(a) =>
         for item in a {
@@ -59,8 +61,22 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
       Call(op, a, kw) => {
         let op = b.resolve_name(op)
         match (op, a) {
-          ("cap", [_]) | ("get", [_, _]) | ("branch", [_, _, _]) if kw.is_empty() =>
+          ("cap", [Lit(String(_))]) | ("branch", [_, _, _]) if kw.is_empty() =>
             ()
+          ("cap", _) =>
+            b.reject("COMPILE_ERROR", "cap() requires a literal handle string.")
+          ("get", [_, Lit(String(k))]) if kw.is_empty() => {
+            guard k != "" && !k.has_prefix("__") else {
+              b.reject(
+                "AST_SANDBOX_VIOLATION",
+                "Disallowed key '" + k + "' in get().",
+              )
+            }
+          }
+          ("get", _) =>
+            b.reject(
+              "COMPILE_ERROR", "get(obj, 'key') requires 2 positional args (target, string literal key) and no keywords.",
+            )
           ("template", [Lit(String(fmt))]) => {
             let placeholders = Map([])
             for key, _ in kw {
@@ -78,7 +94,12 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
               b.reject("BUDGET_EXCEEDED", "Too many tool call sites in plan.")
             }
           }
-          _ => fail("UNKNOWN_TOOL")
+          _ if !op.contains(".") => bad_builtin(op)
+          _ if !a.is_empty() =>
+            b.reject(
+              "COMPILE_ERROR", "Tool calls must use named keyword arguments (ns.fn(k=v)).",
+            )
+          _ => b.reject("UNKNOWN_TOOL", "Tool '" + op + "' is not registered.")
         }
         visit(Seq(a), d + 1)
         visit(Dict(kw), d + 1)
@@ -196,6 +217,8 @@ fn Broker::check_flows(
           readers: v.readers,
         })
       }
+      Call("cap", [Lit(String(id))], _) =>
+        pc.join(b.cap_labels.get(id).unwrap_or(trusted()))
       Call(raw, a, kw) => {
         let name = b.resolve_name(raw)
         let mut inputs = flow(Seq(a), pc)

@@ -22,6 +22,8 @@ pub fn estimate_tokens(@json.Json) -> Int32
 
 pub async fn key_ids(String) -> Array[String]
 
+pub fn linear_regex_search(String, String) -> Bool raise
+
 pub fn make_run_metrics(String, String, String, Array[TurnTrace]) -> RunMetrics
 
 pub fn redact_sensitive(@json.Json) -> @json.Json
@@ -78,7 +80,6 @@ pub fn Label::allows(Self, String) -> Bool
 pub fn Label::combine(Array[Self], String) -> Self
 pub fn Label::join(Self, Self) -> Self
 
-#derive(@json.ToJson)
 pub struct RunMetrics {
   architecture : String
   workload : String
@@ -89,6 +90,7 @@ pub struct RunMetrics {
   total_output : Int32
   effective_cost : Double
 }
+pub impl @json.ToJson for RunMetrics
 
 #derive(@json.ToJson)
 pub struct TurnTrace {

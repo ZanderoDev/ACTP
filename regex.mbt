@@ -359,3 +359,8 @@ fn RegexParser::quantifier(p : RegexParser) -> Bool {
   }
   j > p.pos + 1 && p.chars.get(j) == Some('}')
 }
+
+///|
+pub fn linear_regex_search(pattern : String, input : String) -> Bool raise {
+  regex(pattern, input)
+}

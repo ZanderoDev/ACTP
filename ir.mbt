@@ -66,7 +66,12 @@ priv struct Parser {
 
 ///|
 fn tokenize(s : String) -> Parser raise {
-  guard s.length() <= 65536 else { fail("BUDGET_EXCEEDED") }
+  guard s.char_length() <= 16384 else {
+    diagnostic("BUDGET_EXCEEDED", "Plan source exceeds 16KB safety limit.")
+  }
+  guard !s.contains_char('\u0000') else {
+    diagnostic("COMPILE_ERROR", "Plan source must not contain null bytes.")
+  }
   let a = s.to_array()
   let ts = []
   let mut i = 0
@@ -177,6 +182,12 @@ fn Parser::need(p : Parser, s : String) -> Unit raise {
 fn Parser::expr(p : Parser, d : Int32, min_prec : Int32) -> Expr raise {
   guard d <= 48 else { fail("BUDGET_EXCEEDED") }
   let t = p.take()
+  if t == "-" || t.has_prefix("--") || t.has_prefix("+") {
+    diagnostic("TOTALITY_VIOLATION", "Disallowed expression node: 'UnaryOp'.")
+  }
+  if t.has_prefix("__") && p.peek() == "(" {
+    bad_builtin(t)
+  }
   let mut x : Expr = match t {
     "True" | "true" => Lit(true)
     "False" | "false" => Lit(false)
@@ -253,7 +264,9 @@ fn Parser::expr(p : Parser, d : Int32, min_prec : Int32) -> Expr raise {
     _ => {
       let j = parse_json(t)
       if j is Number(n, ..) && !n.is_finite() && t.contains_any(chars=".eE") {
-        fail("COMPILE_ERROR")
+        diagnostic(
+          "COMPILE_ERROR", "Non-finite float constant (NaN/Infinity) is disallowed.",
+        )
       }
       Lit(j)
     }
@@ -291,17 +304,40 @@ fn compile(plan : String) -> Array[(String, Expr)] raise {
     if p.accept(";") {
       continue
     }
-    guard !done && steps.length() < 32 else { fail("COMPILE_ERROR") }
-    let id = p.take()
-    if id == "return" {
+    guard !done else {
+      diagnostic(
+        "COMPILE_ERROR", "'return' must be the final statement in the DAG.",
+      )
+    }
+    let id = if p.accept("return") {
       done = true
-    } else {
-      guard name_ok(id) else { fail("COMPILE_ERROR") }
+      guard p.peek() != "" && p.peek() != ";" else {
+        diagnostic(
+          "COMPILE_ERROR", "Bare 'return' without expression is disallowed.",
+        )
+      }
+      "return"
+    } else if p.tokens.get(p.i + 1) == Some("=") {
+      let target = p.take()
+      guard name_ok(target) else { fail("COMPILE_ERROR") }
       p.need("=")
+      target
+    } else {
+      done = true
+      "return"
     }
     steps.push((id, p.expr(0, 1)))
     guard p.peek() == "" || p.accept(";") else { fail("COMPILE_ERROR") }
   }
-  guard !steps.is_empty() else { fail("COMPILE_ERROR") }
+  guard !steps.is_empty() else {
+    diagnostic("COMPILE_ERROR", "Empty ACTP plan.")
+  }
+  check_tree_budget(steps)
+  guard steps.length() <= 32 else {
+    diagnostic(
+      "BUDGET_EXCEEDED",
+      "Plan has " + steps.length().to_string() + " steps; max allowed is 32.",
+    )
+  }
   steps
 }

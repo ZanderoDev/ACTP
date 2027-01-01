@@ -223,7 +223,7 @@ pub fn ACTPSGIEIndex::search(
   let ids = Array::makei(n, i => i)
   ids.sort_by((a, b) => {
     if scores[a] == scores[b] {
-      index.docs[a].name.compare(index.docs[b].name)
+      lexical(index.docs[a].name, index.docs[b].name)
     } else {
       scores[b].compare(scores[a])
     }

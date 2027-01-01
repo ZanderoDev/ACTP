@@ -40,7 +40,10 @@ fn cmp(a : Json, b : Json) -> Int32 {
     }
     return 0
   }
-  canonical(a).compare(canonical(b))
+  if a is String(s) && b is String(t) {
+    return lexical(s, t)
+  }
+  lexical(canonical(a), canonical(b))
 }
 
 ///|
@@ -101,7 +104,7 @@ fn predicate(
           }
           found == (op == "in")
         }
-        _ if rank(a) != rank(b) || rank(a) > 2 => false
+        _ if rank(a) != rank(b) || rank(a) == 0 || rank(a) > 2 => false
         ">" => c > 0
         ">=" => c >= 0
         "<" => c < 0
@@ -118,7 +121,16 @@ fn predicate(
         "contains" => display(v).contains(p)
         "regex" => {
           let s = display(v)
-          guard s.char_length() <= budget.val else { fail("BUDGET_EXCEEDED") }
+          guard s.char_length() <= 4096 else {
+            diagnostic(
+              "BUDGET_EXCEEDED", "regex() input exceeds 4096 chars safety cap.",
+            )
+          }
+          guard s.char_length() <= budget.val else {
+            diagnostic(
+              "BUDGET_EXCEEDED", "Per-plan cumulative regex scan character budget exceeded.",
+            )
+          }
           budget.val -= s.char_length()
           regex(p, s)
         }
@@ -203,7 +215,13 @@ fn pipe(
         Array(a) => @json.to_json(a.length())
         Object(m) => @json.to_json(m.length())
         String(s) => @json.to_json(lines(s).length())
-        _ => fail("PIPE_ERROR")
+        _ =>
+          diagnostic(
+            "PIPE_ERROR",
+            "count() requires a list, dict, or string, got " +
+            cas_info(v).0 +
+            ".",
+          )
       }
     ("select", [_, ..]) => {
       let keys = args.map(x => str(x))

@@ -103,7 +103,6 @@ pub struct TurnTrace {
 }
 
 ///|
-#derive(ToJson)
 pub struct RunMetrics {
   architecture : String
   workload : String
@@ -169,5 +168,22 @@ pub fn make_run_metrics(
     total_cached_in: traces.fold(init=0, (n, t) => n + t.cached_in),
     total_output: traces.fold(init=0, (n, t) => n + t.output),
     effective_cost: (compute_effective_cost(traces) * 10.0).round() / 10.0,
+  }
+}
+
+///|
+pub impl ToJson for RunMetrics with fn to_json(m) {
+  {
+    "architecture": js(m.architecture),
+    "workload": js(m.workload),
+    "tokenizer": js(m.tokenizer),
+    "turns": @json.to_json(m.turns),
+    "total_uncached_in": @json.to_json(m.total_uncached_in),
+    "total_cached_in": @json.to_json(m.total_cached_in),
+    "total_output": @json.to_json(m.total_output),
+    "effective_cost": Json::number(
+      m.effective_cost,
+      repr=decimal_seconds(m.effective_cost),
+    ),
   }
 }
