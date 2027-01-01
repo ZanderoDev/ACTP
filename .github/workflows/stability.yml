@@ -61,7 +61,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/clients"
           source "$RUNNER_TEMP/clients/bin/activate"
-          python -m pip install mcp==1.30.0
+          python -m pip install mcp==1.30.0 PyYAML jsonschema
           ln -s "$PWD/_build/native/release/build/cmd/actp/actp.exe" "$VIRTUAL_ENV/bin/actp"
           python -I conformance/differential.py "$PWD/_build/native/release/build/cmd/parity/parity.exe" reference
           (cd reference && python -m unittest discover -s tests)
