@@ -99,6 +99,7 @@ async fn Broker::open_cas(b : Broker, name : String) -> Unit {
     b.bits = bits
   }
   db.exec("COMMIT")
+  b.store_name = name
 }
 
 ///|

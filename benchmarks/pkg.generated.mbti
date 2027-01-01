@@ -8,6 +8,14 @@ import {
 // Values
 pub async fn call_chat_llm(Array[@json.Json], Int32) -> (String, @json.Json, Int32)
 
+pub async fn comparison_rows() -> Array[@json.Json]
+
+pub fn generate_logs(total? : Int32, errors? : Int32) -> Array[@json.Json]
+
+pub fn generate_tool_catalog(Int32) -> Array[@json.Json]
+
+pub async fn measure_latency() -> @json.Json
+
 pub async fn paired_extraction(String, chat? : async (Array[@json.Json], Int32) -> (String, @json.Json, Int32)) -> @json.Json
 
 pub fn parse_extraction(String, @json.Json) -> @json.Json raise
@@ -15,6 +23,8 @@ pub fn parse_extraction(String, @json.Json) -> @json.Json raise
 pub async fn run_agentdojo_eval() -> @json.Json
 
 pub async fn run_fuzz_and_concurrency(seed? : Int32, compiler? : (String) -> Bool) -> @json.Json
+
+pub async fn run_head_to_head() -> @json.Json
 
 pub async fn run_live_benchmark(String, chat? : async (Array[@json.Json], Int32) -> (String, @json.Json, Int32)) -> @json.Json
 

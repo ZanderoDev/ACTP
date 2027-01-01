@@ -92,6 +92,7 @@ pub fn ACTPSGIEIndex::search(Self, String, k? : Int32) -> Array[String]
 type Broker
 pub fn Broker::allocate_register(Self, String) -> String raise
 pub async fn Broker::attach_sqlite(Self, String) -> Unit
+pub fn Broker::cas_counters(Self) -> (Int32, Int32)
 pub fn Broker::close(Self) -> Unit
 pub fn Broker::discard_approval(Self, String) -> Unit
 pub async fn Broker::evaluate_value_guards(Self, Array[@json.Json], @json.Json, egress? : String) -> Unit

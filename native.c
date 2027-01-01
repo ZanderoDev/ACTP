@@ -136,3 +136,10 @@ moonbit_bytes_t actp_hostname(void) {
     return bytes;
 }
 int actp_process_exists(int pid) {return kill(pid,0)==0 || errno!=ESRCH;}
+
+#include <time.h>
+double actp_monotonic_ms(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t)) return -1.0;
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1000000.0;
+}

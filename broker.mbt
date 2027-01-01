@@ -110,6 +110,8 @@ struct Broker {
   pins : Map[String, Int32]
   heap : Map[String, Payload]
   mut closed : Bool
+  mut spill_events : Int32
+  mut dedup_hits : Int32
   mut spill : @fs.File?
   mut disk_bytes : Int32
   ram_limit : Int32
@@ -168,7 +170,13 @@ pub fn Broker::new(
       _ => @env.rand(32)
     },
     ttl: 0UL,
-    sid: session_id,
+    sid: if session_id != "" {
+      session_id
+    } else if @env.rand(6) is Some(bytes) {
+      "sess_" + @hex.encode(bytes)
+    } else {
+      ""
+    },
     store_name: "",
     execution: None,
     lease: None,
@@ -205,6 +213,8 @@ pub fn Broker::new(
     pins: Map([]),
     heap: Map([]),
     closed: false,
+    spill_events: 0,
+    dedup_hits: 0,
     spill: None,
     disk_bytes: 0,
     ram_limit,

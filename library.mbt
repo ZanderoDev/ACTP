@@ -42,7 +42,7 @@ fn Broker::cas_path(b : Broker) -> String {
 
 ///|
 fn Broker::persistent_cas(b : Broker) -> Bool {
-  b.sid != "" && (b.backend != "" || b.home != "")
+  b.sid != "" && (b.backend != "" || (b.home != "" && b.store_name != ""))
 }
 
 // The caller owns the file and supplies the same secret and ID after restart.

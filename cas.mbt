@@ -56,8 +56,12 @@ async fn Broker::spill_value(b : Broker, id : String, v : Value) -> Unit {
   guard size <= b.disk_limit - b.disk_bytes else { fail("BUDGET_EXCEEDED") }
   let offset = b.disk_bytes.to_int64()
   b.file().at(offset).write(bytes)
+  b.spill_events += 1
   b.disk_bytes += size
-  b.heap[id] = Disk(offset, size, v.label)
+  b.heap[id] = Disk(offset, size, {
+    ..v.label,
+    readers: v.label.readers.copy(),
+  })
 }
 
 ///|
@@ -98,6 +102,7 @@ async fn Broker::save(b : Broker, v : Value, pin~ : Bool = false) -> String {
       guard entry is Ram(_) else { fail("RAM_BUDGET_EXCEEDED") }
       b.pins[id] = size
     }
+    b.dedup_hits += 1
     b.heap.remove(id)
     b.heap[id] = entry
     return id
@@ -120,7 +125,10 @@ async fn Broker::save(b : Broker, v : Value, pin~ : Bool = false) -> String {
       }
     }
     b.bytes += size
-    b.heap[id] = Ram(v)
+    b.heap[id] = Ram({
+      data: parse_json(raw),
+      label: { ..v.label, readers: v.label.readers.copy(), },
+    })
     if pin {
       b.pins[id] = size
     }
@@ -156,7 +164,7 @@ async fn Broker::resolve(b : Broker, key : String) -> Value {
     fail("INVALID_HANDLE")
   }
   let v = match b.heap.get(id) {
-    Some(Ram(x)) => x
+    Some(Ram(x)) => { data: parse_json(x.data.stringify()), label: x.label, }
     Some(Disk(offset, size, label)) => {
       let raw = @utf8.decode(b.file().at(offset).read_exactly(size))
       guard b.handle(raw, label) == id else { fail("INVALID_HANDLE") }
@@ -243,4 +251,9 @@ async fn Broker::expire(b : Broker) -> Unit {
     b.spill = Some(next)
     old.close()
   }
+}
+
+///|
+pub fn Broker::cas_counters(b : Broker) -> (Int32, Int32) {
+  (b.spill_events, b.dedup_hits)
 }

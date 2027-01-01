@@ -126,3 +126,26 @@ async test "unambiguous reader labels and persistent disk accounting" {
   assert_true(db.query("SELECT cid FROM cas_objects").is_empty())
   assert_true(db.query("SELECT handle FROM cas_meta").is_empty())
 }
+
+///|
+async test "session capabilities are signed and isolated from caller mutations" {
+  let b = Broker::new(caller="owner")
+  defer b.close()
+  assert_true(b.sid.has_prefix("sess_") && b.sid.length() == 17)
+  let value : Json = { "entry": [1, 2] }
+  let readers = ["owner"]
+  let id = b.put(value, { readers, level: 0, provenance: "source", })
+  assert_eq(id.length(), 71)
+  assert_eq(id[38], '.')
+  readers[0] = "other"
+  obj(value)["entry"] = false
+  let snapshot = b.read(id)
+  assert_eq(snapshot.data, { "entry": [1, 2] })
+  obj(snapshot.data)["entry"] = false
+  snapshot.label.readers[0] = "other"
+  assert_eq(b.read(id).data, { "entry": [1, 2] })
+  let other = Broker::new(caller="owner")
+  defer other.close()
+  let forged = other.run("return cap('" + id + "')")
+  assert_eq(text(forged, "code"), "CAP_FORGERY_DETECTED")
+}

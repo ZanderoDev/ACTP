@@ -26,6 +26,8 @@ async fn Broker::restore(b : Broker) -> Unit {
   if !obj(state).is_empty() {
     let key = @hex.decode(str(field(state, "key")))
     guard key.length() == 32 else { fail("INVALID_STATE") }
+    // Old JSON sessions use the original unsegmented local MAC.
+    b.sid = ""
     b.key = Some(key)
     for id, entry in obj(field(state, "heap")) {
       let expiry = field(entry, "expiry")
