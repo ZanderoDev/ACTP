@@ -10,6 +10,10 @@ pub fn canonicalize_text(String) -> String
 
 pub async fn cli(Array[String]) -> Unit
 
+pub fn code_mode_kernel() -> @json.Json
+
+pub fn compute_effective_cost(Array[TurnTrace], alpha? : Double, beta? : Double) -> Double
+
 pub async fn derive_secret(String, String, String, String, purpose? : String, key_id? : String, length? : Int32) -> (String, Bytes)
 
 pub fn estimate_bpe_approx(@json.Json) -> Int32
@@ -18,15 +22,23 @@ pub fn estimate_tokens(@json.Json) -> Int32
 
 pub async fn key_ids(String) -> Array[String]
 
+pub fn make_run_metrics(String, String, String, Array[TurnTrace]) -> RunMetrics
+
 pub fn redact_sensitive(@json.Json) -> @json.Json
 
 pub async fn rotate_key(String) -> String
 
 pub async fn sign_record(String, String, String, key_id? : String) -> (String, String)
 
+pub fn simulate_append_only_conversation(Int32, Array[(Int32, Int32)], Int32, Bool) -> Array[TurnTrace]
+
 pub async fn tiered_q_extract(@json.Json, @json.Json, callback? : async (String, @json.Json) -> (@json.Json, Int32)) -> (@json.Json, @json.Json)
 
+pub fn tool_search_kernel() -> @json.Json
+
 pub async fn verify_record(String, String, String, String, String) -> Bool
+
+pub fn vmp_v2_kernel() -> @json.Json
 
 // Errors
 pub(all) suberror Fault {
@@ -34,6 +46,9 @@ pub(all) suberror Fault {
 }
 
 // Types and methods
+type ACTPSGIEIndex
+pub fn ACTPSGIEIndex::search(Self, String, k? : Int32) -> Array[String]
+
 type Broker
 pub async fn Broker::attach_sqlite(Self, String) -> Unit
 pub fn Broker::close(Self) -> Unit
@@ -44,7 +59,15 @@ pub async fn Broker::put(Self, @json.Json, Label, pin? : Bool) -> String
 pub async fn Broker::read(Self, String) -> Value
 pub fn Broker::register(Self, String, async (@json.Json) -> @json.Json, allow_overwrite? : Bool, compensate? : async (@json.Json, @json.Json) -> Unit, guards? : Array[@json.Json], param_limits? : Map[String, Int32], schema? : @json.Json, summary? : String, risk? : Int32, integrity? : Int32, readers? : Array[String], egress? : String) -> Unit raise
 pub async fn Broker::run(Self, String, approval? : String, rollback_on_error? : Bool, idempotency_scope? : String, allow_raw_untrusted_return? : Bool) -> @json.Json
+pub fn Broker::sgie_index(Self) -> ACTPSGIEIndex
 pub fn Broker::validate_options(Self) -> Unit raise
+
+type FuelBoundedAlgebraicVM
+pub async fn FuelBoundedAlgebraicVM::branch(Self, Value, async (Self) -> Value, async (Self) -> Value) -> Value
+pub async fn FuelBoundedAlgebraicVM::call_tool(Self, String, Map[String, Value]) -> Value
+pub async fn FuelBoundedAlgebraicVM::converge(Self, Value, async (Self, Value, Int32) -> Value, async (Self, Value) -> Value, max_fuel? : Int32) -> (Value, Int32, Bool)
+pub fn FuelBoundedAlgebraicVM::current_pc(Self) -> Label
+pub fn FuelBoundedAlgebraicVM::new(Broker) -> Self
 
 pub struct Label {
   provenance : String
@@ -54,6 +77,25 @@ pub struct Label {
 pub fn Label::allows(Self, String) -> Bool
 pub fn Label::combine(Array[Self], String) -> Self
 pub fn Label::join(Self, Self) -> Self
+
+#derive(@json.ToJson)
+pub struct RunMetrics {
+  architecture : String
+  workload : String
+  tokenizer : String
+  turns : Int32
+  total_uncached_in : Int32
+  total_cached_in : Int32
+  total_output : Int32
+  effective_cost : Double
+}
+
+#derive(@json.ToJson)
+pub struct TurnTrace {
+  uncached_in : Int32
+  cached_in : Int32
+  output : Int32
+}
 
 pub struct Value {
   data : @json.Json
