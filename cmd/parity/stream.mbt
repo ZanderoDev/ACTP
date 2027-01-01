@@ -1,5 +1,6 @@
 // Local test harness only. A callback is an RPC to a unittest fixture, never
 // a subprocess, shell command or external tool selected by a plan.
+
 ///|
 fn string(v : Json, k : String, fallback~ : String = "") -> String {
   if field(v, k) is String(s) {
@@ -54,6 +55,38 @@ async fn dispatch(b : @actp.Broker, row : Json) -> Json {
           name == "codex",
           string(row, "original"),
           string(row, "snippet"),
+        ),
+      )
+    "redact" => @actp.redact_sensitive(value)
+    "authenticate" =>
+      Json::string(@actp.authenticate(name, string(row, "header"), "native"))
+    "active_key" => Json::string(@actp.active_key_id(name))
+    "key_ids" => @json.to_json(@actp.key_ids(name))
+    "rotate" => Json::string(@actp.rotate_key(name))
+    "derive" => {
+      let id = if field(row, "kid") is String(k) { Some(k) } else { None }
+      let (kid, bytes) = @actp.derive_secret(
+        name,
+        string(row, "gateway"),
+        string(row, "principal"),
+        string(row, "session"),
+        purpose=string(row, "purpose"),
+        key_id?=id,
+      )
+      [Json::string(kid), Json::string(@hex.encode(bytes))]
+    }
+    "sign" =>
+      @json.to_json(
+        @actp.sign_record(name, string(row, "purpose"), string(row, "data")),
+      )
+    "verify" =>
+      Json::boolean(
+        @actp.verify_record(
+          name,
+          string(row, "purpose"),
+          string(row, "data"),
+          string(row, "kid"),
+          string(row, "sig"),
         ),
       )
     "taint" => @json.to_json(b.control_plane_taint())

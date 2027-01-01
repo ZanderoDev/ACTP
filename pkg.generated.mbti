@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub async fn active_key_id(String) -> String
+
 pub async fn authenticate(String, String, String) -> String
 
 pub fn autogate_infer_policy(@json.Json, trusted_namespaces? : Array[String], default_readers? : Array[String]) -> @json.Json raise

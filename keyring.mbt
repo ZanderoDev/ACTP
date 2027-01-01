@@ -189,3 +189,8 @@ pub async fn verify_record(
   @subtle.constant_time_compare(@utf8.encode(actual), @utf8.encode(signature)) ==
   1
 }
+
+///|
+pub async fn active_key_id(home : String) -> String {
+  str(field(key_document(home), "active_key_id"))
+}
