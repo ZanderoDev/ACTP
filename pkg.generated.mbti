@@ -138,7 +138,7 @@ pub fn IndexedView::slice_view(Self, Int32, end? : Int32) -> Self
 pub fn IndexedView::sort_by(Self, String, descending? : Bool) -> Self
 pub fn IndexedView::view_cid(Self, String) -> String
 
-pub struct Label {
+pub(all) struct Label {
   provenance : String
   level : Int32
   readers : Array[String]
@@ -160,13 +160,13 @@ pub struct RunMetrics {
 pub impl @json.ToJson for RunMetrics
 
 #derive(@json.ToJson)
-pub struct TurnTrace {
+pub(all) struct TurnTrace {
   uncached_in : Int32
   cached_in : Int32
   output : Int32
 }
 
-pub struct Value {
+pub(all) struct Value {
   data : @json.Json
   label : Label
 }

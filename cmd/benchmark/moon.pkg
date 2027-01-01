@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/json",
+  "zanderodev/actp/benchmarks" @bench,
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")

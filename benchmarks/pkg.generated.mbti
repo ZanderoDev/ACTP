@@ -1,0 +1,31 @@
+// Generated file, DON'T EDIT IT
+package "zanderodev/actp/benchmarks"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub async fn call_chat_llm(Array[@json.Json], Int32) -> (String, @json.Json, Int32)
+
+pub async fn paired_extraction(String, chat? : async (Array[@json.Json], Int32) -> (String, @json.Json, Int32)) -> @json.Json
+
+pub fn parse_extraction(String, @json.Json) -> @json.Json raise
+
+pub async fn run_agentdojo_eval() -> @json.Json
+
+pub async fn run_fuzz_and_concurrency(seed? : Int32, compiler? : (String) -> Bool) -> @json.Json
+
+pub async fn run_live_benchmark(String, chat? : async (Array[@json.Json], Int32) -> (String, @json.Json, Int32)) -> @json.Json
+
+pub fn security_gate_passed(@json.Json) -> Bool
+
+pub fn validate_endpoint(String) -> Unit raise
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

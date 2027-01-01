@@ -10,7 +10,7 @@ fn random_id() -> String raise {
 }
 
 ///|
-pub struct Label {
+pub(all) struct Label {
   provenance : String
   level : Int32
   readers : Array[String]
@@ -44,7 +44,7 @@ pub fn Label::join(l : Label, r : Label) -> Label {
 }
 
 ///|
-pub struct Value {
+pub(all) struct Value {
   data : Json
   label : Label
 }

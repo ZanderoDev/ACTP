@@ -96,7 +96,7 @@ pub fn tool_search_kernel() -> Json {
 
 ///|
 #derive(ToJson)
-pub struct TurnTrace {
+pub(all) struct TurnTrace {
   uncached_in : Int32
   cached_in : Int32
   output : Int32

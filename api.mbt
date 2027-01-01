@@ -1,4 +1,5 @@
 // Opaque plans retain the original text for dispatch under the current policy.
+
 ///|
 struct CompiledPlan {
   source : String
