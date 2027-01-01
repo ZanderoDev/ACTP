@@ -26,15 +26,21 @@ pub fn compute_effective_cost(Array[TurnTrace], alpha? : Double, beta? : Double)
 
 pub async fn decision(String, String, String) -> @json.Json
 
+pub fn default_q_llm_extractor(@json.Json, @json.Json) -> @json.Json raise
+
 pub async fn derive_secret(String, String, String, String, purpose? : String, key_id? : String, length? : Int32) -> (String, Bytes)
 
 pub async fn discover_tools(@json.Json) -> Array[@json.Json]
 
 pub async fn doctor(String, String, Bool) -> @json.Json
 
+pub fn effective_rule(@json.Json, String, @json.Json) -> @json.Json
+
 pub fn estimate_bpe_approx(@json.Json) -> Int32
 
 pub fn estimate_tokens(@json.Json) -> Int32
+
+pub fn extract_fields(@json.Json, @json.Json) -> @json.Json raise
 
 pub async fn generate_skills(Broker, String, String, Bool) -> @json.Json
 
@@ -50,11 +56,17 @@ pub async fn load_broker(String, String, Bool) -> Broker
 
 pub fn make_run_metrics(String, String, String, Array[TurnTrace]) -> RunMetrics
 
+pub fn merge_client(Bool, String, String) -> String raise
+
+pub fn normalize_input_schema(@json.Json) -> @json.Json raise
+
 pub fn parse_policy(String) -> @json.Json raise
 
 pub async fn read_policy(String) -> @json.Json
 
 pub fn redact_sensitive(@json.Json) -> @json.Json
+
+pub fn regex_size(String) -> (Int32, Int32) raise
 
 pub async fn remove_catalog_source(String, String) -> @json.Json
 
@@ -70,9 +82,13 @@ pub async fn tiered_q_extract(@json.Json, @json.Json, callback? : async (String,
 
 pub async fn token_create(String, String, String, Array[String]) -> @json.Json
 
+pub fn tool_alias(String) -> String raise
+
 pub fn tool_search_kernel() -> @json.Json
 
 pub fn validate_object_against_schema(@json.Json, @json.Json) -> Unit raise
+
+pub fn validate_q_extract_output(@json.Json, @json.Json) -> @json.Json raise
 
 pub fn validate_safe_regex(String) -> Unit raise
 
@@ -81,6 +97,10 @@ pub async fn verify_record(String, String, String, String, String) -> Bool
 pub fn vmp_v2_kernel() -> @json.Json
 
 // Errors
+pub(all) suberror Diagnostic {
+  Diagnostic(String, String)
+}
+
 pub(all) suberror Fault {
   Fault(String)
 }
@@ -94,6 +114,7 @@ pub fn Broker::allocate_register(Self, String) -> String raise
 pub async fn Broker::attach_sqlite(Self, String) -> Unit
 pub fn Broker::cas_counters(Self) -> (Int32, Int32)
 pub fn Broker::close(Self) -> Unit
+pub fn Broker::control_plane_taint(Self) -> Int32
 pub fn Broker::discard_approval(Self, String) -> Unit
 pub async fn Broker::evaluate_value_guards(Self, Array[@json.Json], @json.Json, egress? : String) -> Unit
 pub async fn Broker::execute_plan(Self, CompiledPlan, approval? : String, idempotency_scope? : String, rollback_on_error? : Bool, allow_raw_untrusted_return? : Bool) -> @json.Json

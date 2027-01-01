@@ -1,5 +1,5 @@
 ///|
-priv suberror Diagnostic {
+pub(all) suberror Diagnostic {
   Diagnostic(String, String)
 }
 

@@ -291,14 +291,26 @@ fn Nfa::compile(n : Nfa, expr : Pattern) -> (Int32, Int32) raise {
 // Visit each state at most once per input position, even for nullable loops.
 
 ///|
-fn regex(pattern : String, text : String) -> Bool raise {
-  guard pattern.length() <= 128 else { fail("UNSAFE_REGEX") }
-  guard text.length() <= 65536 else { fail("BUDGET_EXCEEDED") }
+fn compile_regex(pattern : String) -> (Nfa, Int32, Int32) raise {
+  guard pattern.char_length() <= 128 else { fail("UNSAFE_REGEX") }
   let parser : RegexParser = { chars: pattern.to_array(), pos: 0, }
   let expr = parser.alternatives(0)
   guard parser.peek() is None else { fail("INVALID_REGEX") }
   let n : Nfa = { edges: [], epsilon: 0, }
   let (start, end) = n.compile(expr)
+  (n, start, end)
+}
+
+///|
+pub fn regex_size(pattern : String) -> (Int32, Int32) raise {
+  let (n, _, _) = compile_regex(pattern)
+  (n.edges.length(), n.epsilon)
+}
+
+///|
+fn regex(pattern : String, text : String) -> Bool raise {
+  guard text.char_length() <= 65536 else { fail("BUDGET_EXCEEDED") }
+  let (n, start, end) = compile_regex(pattern)
   let seen = Array::make(n.edges.length(), -1)
   let input = text.to_array()
   let mut front = []

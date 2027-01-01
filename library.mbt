@@ -317,3 +317,35 @@ pub fn autogate_infer_policy(
     "output_readers": @json.to_json(readers),
   }
 }
+
+///|
+pub fn normalize_input_schema(schema : Json) -> Json raise {
+  guard schema is Object(_) else { fail("SCHEMA_VIOLATION") }
+  let copy = parse_json(schema.stringify())
+  if !obj(copy).contains("properties") {
+    obj(copy)["properties"] = Json::empty_object()
+  }
+  ignore(schema_nodes(copy)) catch {
+    _ => fail("SCHEMA_VIOLATION")
+  }
+  copy
+}
+
+///|
+pub fn validate_q_extract_output(output : Json, schema : Json) -> Json raise {
+  checked_output(output, schema)
+}
+
+///|
+pub fn default_q_llm_extractor(raw : Json, schema : Json) -> Json raise {
+  default_extract(raw, schema)
+}
+
+///|
+pub fn Broker::control_plane_taint(b : Broker) -> Int32 {
+  if b.tainted {
+    2
+  } else {
+    0
+  }
+}

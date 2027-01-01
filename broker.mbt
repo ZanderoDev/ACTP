@@ -276,14 +276,7 @@ pub fn Broker::register(
   guard risk >= 0 && risk <= 2 && integrity >= 0 && integrity <= 2 else {
     fail("INVALID_TOOL")
   }
-  guard schema is Object(props) else { fail("SCHEMA_VIOLATION") }
-  let schema = parse_json(Json::object(props).stringify())
-  if !obj(schema).contains("properties") {
-    obj(schema)["properties"] = Json::empty_object()
-  }
-  ignore(schema_nodes(schema)) catch {
-    _ => fail("SCHEMA_VIOLATION")
-  }
+  let schema = normalize_input_schema(schema)
   b.tools[name] = {
     guards,
     param_limits,

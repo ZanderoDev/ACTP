@@ -91,7 +91,7 @@ async fn read_state(home : String, table : String) -> Json {
 }
 
 ///|
-fn tool_alias(raw : String) -> String raise {
+pub fn tool_alias(raw : String) -> String raise {
   guard raw.length() > 0 &&
     raw.length() <= 64 &&
     raw

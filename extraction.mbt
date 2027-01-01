@@ -162,7 +162,7 @@ async fn Execution::extract(ctx : Execution, v : Json, schema : Json) -> Json {
 
 ///|
 /// The offline gateway only accepts explicit fields. The standalone broker also supports heuristics.
-fn extract_fields(raw : Json, schema : Json) -> Json raise {
+pub fn extract_fields(raw : Json, schema : Json) -> Json raise {
   let value = if field(raw, "structuredContent") is Object(o) {
     Json::object(o)
   } else if field(raw, "content") is Array([item]) &&

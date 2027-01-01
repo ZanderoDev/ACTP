@@ -85,7 +85,11 @@ fn config_map(toml : Bool, source : String) -> Map[String, Json] raise {
 }
 
 ///|
-fn merge_client(toml : Bool, input : String, snippet : String) -> String raise {
+pub fn merge_client(
+  toml : Bool,
+  input : String,
+  snippet : String,
+) -> String raise {
   let original = input.replace_all(old="\r\n", new="\n")
   if original.trim().is_empty() {
     return snippet

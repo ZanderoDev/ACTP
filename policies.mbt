@@ -143,7 +143,7 @@ fn policy_scopes(data : Json, name : String) -> (Json, Json) {
 }
 
 ///|
-fn effective_rule(policy : Json, name : String, tool : Json) -> Json {
+pub fn effective_rule(policy : Json, name : String, tool : Json) -> Json {
   let data = field(policy, "$toml")
   if data is Null {
     return field(policy, name)
