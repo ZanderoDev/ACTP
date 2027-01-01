@@ -99,7 +99,10 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
             b.reject(
               "COMPILE_ERROR", "Tool calls must use named keyword arguments (ns.fn(k=v)).",
             )
-          _ => b.reject("UNKNOWN_TOOL", "Tool '" + op + "' is not registered.")
+          _ => {
+            b.missing_tool = op
+            b.reject("UNKNOWN_TOOL", "Tool '" + op + "' is not registered.")
+          }
         }
         visit(Seq(a), d + 1)
         visit(Dict(kw), d + 1)
@@ -119,60 +122,93 @@ fn Broker::verify(b : Broker, steps : Array[(String, Expr)]) -> Unit raise {
 
 ///|
 fn infer(e : Expr, types : Map[String, String]) -> String raise {
+  fn accepts(kind : String, allowed : Array[String]) -> Bool {
+    kind.split(",").all(t => t == "?" || allowed.contains(t.to_owned()))
+  }
   match e {
     Var(k) => types.get(k).unwrap_or("?")
-    Lit(String(_)) | Call("template", _, _) => "string"
-    Lit(_) => "scalar"
-    Call("branch", [_, l, r], _) => {
-      let left = infer(l, types)
-      let right = infer(r, types)
-      if left == right {
-        left
+    Lit(String(_)) => "string"
+    Lit(True) | Lit(False) => "bool"
+    Lit(Null) => "null"
+    Lit(Number(_, ..)) =>
+      if literal(e).stringify().contains_any(chars=".eE") {
+        "float"
       } else {
-        left + "," + right
+        "int"
       }
+    Dict(m) => {
+      for _, v in m {
+        ignore(infer(v, types))
+      }
+      "object"
     }
-    Dict(_) | Call("q_extract", _, _) => "object"
-    Seq(_) => "array"
-    Call("get", [src, _], _) => {
-      guard infer(src, types).split(",").all(t => t == "?" || t == "object") else {
-        fail("TYPE_ERROR")
+    Seq(items) => {
+      for item in items {
+        ignore(infer(item, types))
       }
-      "?"
+      "array"
+    }
+    Call(op, args, kw) => {
+      let kinds = args.map(x => infer(x, types))
+      for _, v in kw {
+        ignore(infer(v, types))
+      }
+      match op {
+        "template" => "string"
+        "q_extract" => "object"
+        "get" if kinds.length() > 0 && !accepts(kinds[0], ["object"]) =>
+          diagnostic("TYPE_ERROR", "get() requires an object.")
+        "branch" if kinds.length() == 3 =>
+          if kinds[1] == kinds[2] {
+            kinds[1]
+          } else if args[0] is Lit(v) {
+            if truth(v) {
+              kinds[1]
+            } else {
+              kinds[2]
+            }
+          } else {
+            kinds[1] + "," + kinds[2]
+          }
+        _ => "?"
+      }
     }
     Bin("|", left, Call(op, args, opts)) => {
-      if op == "sort" &&
-        opts.get("desc") is Some(Lit(v)) &&
-        !(v is True || v is False) {
-        fail("TYPE_ERROR")
-      }
-      if op == "slice" || op == "lines" {
-        for arg in args {
-          if arg is Lit(Number(_, ..)) &&
-            literal(arg).stringify().contains_any(chars=".eE") {
-            fail("TYPE_ERROR")
-          }
-          guard infer(arg, types).split(",").all(k => k == "scalar" || k == "?") else {
-            fail("TYPE_ERROR")
-          }
-        }
-      }
       let kind = infer(left, types)
       let allowed = match op {
         "count" => ["array", "object", "string"]
         "select" => ["array", "object"]
         "filter" | "slice" => ["array", "string"]
-        "lines" => ["array", "string", "object", "scalar"]
+        "lines" => []
         _ => ["array"]
       }
-      guard kind.split(",").all(t => t == "?" || allowed.contains(t.to_owned())) else {
-        fail("TYPE_ERROR")
+      if !allowed.is_empty() && !accepts(kind, allowed) {
+        diagnostic("TYPE_ERROR", op + "() cannot consume this input type.")
+      }
+      if op != "filter" {
+        let kinds = args.map(x => infer(x, types))
+        for key, v in opts {
+          let ty = infer(v, types)
+          if op == "sort" && key == "desc" && !accepts(ty, ["bool"]) {
+            diagnostic("TYPE_ERROR", "sort desc must be boolean.")
+          }
+        }
+        if op == "slice" || op == "lines" {
+          for i, k in kinds {
+            guard accepts(k, if i == 1 { ["int", "null"] } else { ["int"] }) else {
+              diagnostic("TYPE_ERROR", "Expected integer bounds.")
+            }
+          }
+        }
+        if op == "join" && !kinds.is_empty() && !accepts(kinds[0], ["array"]) {
+          diagnostic("TYPE_ERROR", "join() requires a list on the right.")
+        }
       }
       match op {
-        "count" => "scalar"
+        "count" => "int"
         "group_count" => "object"
-        "lines" => "string"
         "sort" | "join" => "array"
+        "lines" => "string"
         _ => kind
       }
     }

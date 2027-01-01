@@ -280,9 +280,7 @@ pub fn Broker::find(
         (t.egress == "EXTERNAL_UNVERIFIED" && t.output.level == 2)
       tainted = tainted || external
       if detail == "full" {
-        let summary = t.summary
-          .to_array()
-          .filter(c => c >= ' ' && c != '\u{007f}')
+        let summary = clean_summary(t.summary)
         items.push({
           "name": js(name),
           "summary": js(
@@ -325,7 +323,52 @@ pub fn Broker::find(
   if tainted {
     b.tainted = true
     result["control_plane_taint"] = "UNTRUSTED"
-    result["untrusted_metadata"] = true
+    if detail != "full" || query.trim() == "*" {
+      result["untrusted_metadata"] = true
+    }
   }
   out
+}
+
+///|
+fn clean_summary(text : String) -> Array[Char] {
+  let out = StringBuilder()
+  let mut control = false
+  for ch in text {
+    if ch < ' ' || ch == '\u{007f}' {
+      if !control {
+        out.write_char(' ')
+      }
+      control = true
+    } else {
+      control = false
+      out.write_char(ch)
+    }
+  }
+  out.to_string().trim().to_owned().to_array()
+}
+
+///|
+fn Broker::suggest_tools(b : Broker, missing : String) -> Array[String] {
+  let target = triples(missing)
+  let scores = b.tools
+    .keys()
+    .map(name => {
+      let grams = triples(name)
+      let common = grams.keys().filter(g => target.contains(g)).count()
+      (
+        name,
+        common.to_double() /
+        (target.length() + grams.length() - common).max(1).to_double(),
+      )
+    })
+    .collect()
+  scores.sort_by((x, y) => {
+    if x.1 == y.1 {
+      lexical(y.0, x.0)
+    } else {
+      y.1.compare(x.1)
+    }
+  })
+  scores.iter().take(2).map(x => x.0).collect()
 }

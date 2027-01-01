@@ -176,6 +176,19 @@ fn Execution::consume(ctx : Execution, data : Json, op : String) -> Unit raise {
 fn Broker::failure(b : Broker, code : String) -> Json raise {
   let out : Json = { "ok": false, "code": js(code), "stage": js(b.stage) }
   let fields = obj(out)
+  if code == "UNKNOWN_TOOL" && b.missing_tool != "" && !b.tools.is_empty() {
+    fields["suggestions"] = @json.to_json(b.suggest_tools(b.missing_tool))
+  }
+  if code == "REGISTER_LIMIT_EXCEEDED" {
+    fields["error"] = js(
+      "Session register limit (" +
+      b.max_registers.to_string() +
+      ") exhausted; silent eviction is disallowed.",
+    )
+    fields["rolled_back"] = []
+    fields["rollback_errors"] = []
+    return out
+  }
   if b.stage == "preflight" {
     fields["side_effects"] = 0
   }

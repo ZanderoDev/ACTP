@@ -189,9 +189,9 @@ fn Parser::expr(p : Parser, d : Int32, min_prec : Int32) -> Expr raise {
     bad_builtin(t)
   }
   let mut x : Expr = match t {
-    "True" | "true" => Lit(true)
-    "False" | "false" => Lit(false)
-    "None" | "null" => Lit(@json.null)
+    "True" => Lit(true)
+    "False" => Lit(false)
+    "None" => Lit(@json.null)
     "not" => Bin("not", p.expr(d + 1, 4), Lit(@json.null))
     "(" => {
       let e = p.expr(d + 1, 1)

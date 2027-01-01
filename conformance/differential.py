@@ -30,6 +30,10 @@ def reference(case):
                     metrics=asdict(baselines.make_run_metrics("a","w","t",traces)))
     opts = PlanOptions(**{k:data.pop(k) for k in PlanOptions.__annotations__ if k in data})
     tools = data.pop("tools", [])
+    search = data.pop("find",None)
+    detail = data.pop("detail",None)
+    namespace = data.pop("namespace",None)
+    plans = data.pop("plans",None)
     query = data.pop("query", None)
     k = data.pop("k", 5)
     raw = data.pop("raw", False)
@@ -41,7 +45,11 @@ def reference(case):
             b.register_tool(ToolSpec(name, name.partition(".")[0], tool.get("summary",""),
                 tool.get("schema",{}), IntegrityLevel(tool.get("integrity",0)),
                 PUBLIC_READERS, RiskLevel(tool.get("risk",0)),
-                lambda _, t=tool: t.get("value")))
+                lambda _, t=tool: t.get("value"), untrusted_metadata=tool.get("untrusted_metadata",False)))
+        if search is not None:
+            return b.find(search,detail,k,namespace=namespace)
+        if plans is not None:
+            return [b.run(p) for p in plans]
         if query is not None:
             return ACTPSGIEIndex(list(b.tools.values())).search(query,k)
         return b.run(plan,allow_raw_untrusted_return=raw)
@@ -100,6 +108,34 @@ def cases():
     for q in ["","STRIPE","invoice","helm","vermilion","database","scale pod","oncall","crm","pay","USD","pay invoice"]:
         yield "sgie",dict(query=q,tools=[dict(name="aa.other",schema={"properties":{"color":{"enum":["vermilion"]}}}),
                      *[dict(name=n) for n in ("aa.next","zz.stripe","zz.k8s","zz.getInvoice","data.sql","demo.page")]])
+    tools = [dict(name="data.read",value=[dict(id=1)],summary="Read DB records"),
+             dict(name="logs.query",summary="Search production error logs"),
+             dict(name="ops.ticket",summary="Open incident",risk=1),
+             dict(name="ext.logs",summary="  Public\t\nresults\x7f " + "α"*165,
+                  integrity=2,untrusted_metadata=True,
+                  schema={"type":"object","properties":{"name":{"type":"string","enum":["A","B"]},
+                          "count":{"type":["integer","null"]}},"required":["name"]})]
+    for q in ("*","", "db", "logs", "bug report", "ext.logs", "data.read","zzzz"):
+        for detail in ("compact","full","catalog"):
+            for ns in (None,"ext","data","missing"):
+                for k in (-1,0,1,5):
+                    yield "find",dict(tools=tools,find=q,detail=detail,namespace=ns,k=k)
+    for limit in [0,1,2,10,256]:
+        for strict in [False,True]:
+            yield "registers",dict(plans=["return 1","return 1","return 2","return 3",
+                                      "return cap('$0')","return cap('$1')","return cap('$255')"],
+                                      max_registers=limit,strict_registers=strict)
+    for raw in ("'alpha'","[1,2,3]","{'x':2}","[{'x':1},{'x':2}]"):
+        for ram in (0,6,32):
+            for disk in (5,128):
+                yield "spill",dict(plan="return "+raw,inline_cap_tokens=0,max_ram_bytes=ram,max_disk_bytes=disk)
+    for q in ("return logs.fake()","return data.rea()","return aaa.bbb()","return ops.tickets()",
+              "return true","return false","return null","return True","return None",
+              "return branch(True, data.read(), data.read())","x=data.read(); return data.read()",
+              "return 1 | count()","return {'a':1}|count()","return data.read()|count()",
+              "return data.read()|filter(id>0)|count()","return data.read()|group_count('id')"):
+        for strict in (False,True):
+            yield "planner",dict(tools=tools,plan=q,strict_types=strict,max_tool_sites=1)
     for cache in [True,False]:
         for count in [0,1,3,20]:
             yield "billing",dict(prefix=120,steps=[dict(call=i+1,response=5*i+3) for i in range(count)],final=10,cache=cache)

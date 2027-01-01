@@ -47,6 +47,11 @@ async fn run(row : Json) -> Json {
     max_q_entropy_per_plan=int(row, "max_q_entropy_per_plan", 36).to_double(),
     max_q_entropy_per_session=int(row, "max_q_entropy_per_session", 128).to_double(),
     max_pipeline_rows=int(row, "max_pipeline_rows", 2147483647),
+    max_sites=int(row, "max_tool_sites", 2147483647),
+    max_registers=int(row, "max_registers", 256),
+    strict_registers=field(row, "strict_registers") is True,
+    ram_limit=int(row, "max_ram_bytes", 2097152),
+    disk_limit=int(row, "max_disk_bytes", 20971520),
     strict_types=field(row, "strict_types") is True,
     fuse=field(row, "fuse_filter_count") is True,
   )
@@ -66,12 +71,26 @@ async fn run(row : Json) -> Json {
           @async.pause()
           field(t, "value")
         },
+        egress="internal_ops",
+        untrusted_metadata=field(t, "untrusted_metadata") is True,
         summary~,
         schema~,
         integrity=int(t, "integrity", 0),
         risk=int(t, "risk", 0),
       )
     }
+  }
+  if field(row, "find") is String(q) && field(row, "detail") is String(detail) {
+    let ns = if field(row, "namespace") is String(s) { s } else { "" }
+    return b.find(q, detail~, k=int(row, "k", 5), ns_filter=ns)
+  }
+  if field(row, "plans") is Array(plans) {
+    let replies = []
+    for p in plans {
+      guard p is String(s) else { fail("invalid plan") }
+      replies.push(b.run(s))
+    }
+    return Json::array(replies)
   }
   if field(row, "query") is String(q) {
     return @json.to_json(b.sgie_index().search(q, k=int(row, "k", 5)))

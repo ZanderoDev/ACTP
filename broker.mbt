@@ -104,6 +104,7 @@ struct Broker {
   mut scope : String
   mut revision : String
   mut reservation : String
+  mut missing_tool : String
   mut requested : String
   caller : String
   tools : Map[String, Tool]
@@ -207,6 +208,7 @@ pub fn Broker::new(
     scope: "",
     revision: "",
     reservation: "",
+    missing_tool: "",
     requested: "",
     caller,
     tools: Map([]),
@@ -846,6 +848,7 @@ pub async fn Broker::run(
   b.cache_hits = 0
   b.plans += 1
   b.busy = true
+  b.missing_tool = ""
   b.requested = ""
   b.detail = ""
   b.completed.clear()
